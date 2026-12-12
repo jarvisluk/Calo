@@ -5,13 +5,11 @@ import ImageIO
 import simd
 import GRFilmCore
 
-/// 原生命令行自检与 `.cube` 3D LUT 批量烘焙基准工具
 @main
 struct GRFilmCLI {
     static func main() throws {
         print("=== GRFilmCamera Linear Display P3 + OKLab Engine Verification ===")
 
-        // 1. 验证行和归一化 3x3 色彩矩阵中性灰守恒
         for preset in BuiltinPresets.all {
             let gray = SIMD3<Float>(0.5, 0.5, 0.5)
             let mappedGray = preset.recipe.colorMatrix.apply(to: gray)
@@ -22,7 +20,6 @@ struct GRFilmCLI {
         }
         print("[PASS] 1/6 全部 7 款预设行和归一化 3x3 矩阵中性灰白平衡守恒")
 
-        // 2. 验证理光正负片、黑白及 OKLab 三原色中性灰不变性
         let negBlack = CubeLUTGenerator.evaluateColor(srgb: .zero, recipe: BuiltinPresets.ricohNegative.recipe)
         precondition(negBlack.y > 0.012 && negBlack.y < 0.030, "理光负片哑光黑位抬升异常: \(negBlack)")
 
@@ -46,7 +43,6 @@ struct GRFilmCLI {
         )
         print(String(format: "[PASS] 2/6 理光负片 D_min=%.3f / OKLab 中性灰零偏色 / 黑白银盐通道校验", negBlack.y))
 
-        // 3. 测试全部 8 条独立管线的 33³ 与 17³ Display P3 3D LUT 烘焙耗时
         for preset in BuiltinPresets.all {
             let t0 = CFAbsoluteTimeGetCurrent()
             let cube33 = CubeLUTGenerator.bakeCoreImageCubeData(
@@ -69,7 +65,6 @@ struct GRFilmCLI {
         }
         print("[PASS] 3/6 全部 8 条独立色彩管线 33³ & 17³ LUT 烘焙基准校验通过")
 
-        // 4. 验证自定义预设保存、线程安全快照、持久化与 .cube 导出闭环
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("GRFilmCLI_Verify_\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -99,7 +94,6 @@ struct GRFilmCLI {
         precondition(cubeContent.contains("LUT_3D_SIZE 33"), ".cube 头部信息缺失")
         print("[PASS] 4/6 自定义预设保存、渲染快照同步、磁盘重加载与 33³ .cube 导出校验")
 
-        // 5. 验证 Metal + Core Image 线性 Display P3 统一渲染管线（单遍输出无 Alpha HEIC + 副底片 + 缩略图）
         let pipeline = FilmRenderPipeline()
         let sampleCG = makeSampleCGImage(width: 320, height: 240)
         guard let inputEncoded = FilmRenderPipeline.encodeCGImage(sampleCG, utType: .jpeg, quality: 0.95) else {

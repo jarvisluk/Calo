@@ -6,10 +6,6 @@ import ImageIO
 import os
 import GRFilmCore
 
-/// 脱离 SwiftUI 视图树刷新的零拷贝 GPU 实时滤镜渲染控制器（遵循 Apple AVCamFilter 标准架构）
-/// - 复用 `FilmRenderPipeline` 的同一个 `MTLDevice` 与 `MTLCommandQueue`
-/// - 使用 `CIRenderDestination` 惰性获取 `CAMetalLayer` drawable，并配置 Display P3 广色域显示
-/// - 在 GPU 端完成方向旋转（无需 AVFoundation 连接层做昂贵的像素缓冲拷贝旋转）
 public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked Sendable {
     public let renderPipeline: FilmRenderPipeline
 
@@ -74,13 +70,11 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
         view.delegate = self
     }
 
-    /// 在硬件 `videoZoomFactor` 同步切换时调用，直接对齐虚拟裁切倍率，杜绝 1.5× ↔ 2× 切换出现跳变过冲
     public func snapSoftwareZoom(_ factor: CGFloat) {
         let clamped = max(1.0, factor)
         lock.withLock { $0.pendingSnapZoom = clamped }
     }
 
-    /// 由 `AVCaptureVideoDataOutputSampleBufferDelegate` 在视频队列直接调用，绝不触碰 SwiftUI `@Observable`
     public func enqueueFrame(
         pixelBuffer: CVPixelBuffer,
         orientation: CGImagePropertyOrientation,
@@ -97,7 +91,6 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
         )
 
         let shouldDispatch: Bool = lock.withLock { slot in
-            // 原子替换为最新帧，旧未绘制帧立刻释放回 AVFoundation buffer pool，绝不饿死缓冲池
             slot.latestFrame = payload
             if slot.drawScheduled {
                 return false
@@ -118,7 +111,6 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
         mtkView?.draw()
     }
 
-    /// 导出最近一帧取景画面用于真机画质对齐审计（所见 vs 所得对比）
     public func captureLatestPreviewJPEG(quality: Float = 0.90) -> Data? {
         let latest: CIImage? = lock.withLock { $0.lastRenderedCIImage }
         guard let ci = latest, !ci.extent.isEmpty else { return nil }
@@ -160,7 +152,6 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
         let drawableSize = view.drawableSize
         guard drawableSize.width > 0, drawableSize.height > 0 else { return }
 
-        // 仅在硬件未变焦（如 1× ↔ 1.5× 超采样虚拟取景）时做 60fps 丝滑缓动
         let targetZoom = frame.softwareZoomFactor
         let zoomDelta = targetZoom - displayedSoftwareZoom
         if abs(zoomDelta) < 0.008 {
@@ -169,7 +160,6 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
             displayedSoftwareZoom += zoomDelta * 0.34
         }
 
-        // 1. GPU 端直接对原生 YUV PixelBuffer 做方向校正与中心虚拟裁切（在 LUT/暗角前裁切，确保与成片 1:1 所见即所得）
         var ciImage = CIImage(cvPixelBuffer: frame.pixelBuffer).oriented(frame.orientation)
         if displayedSoftwareZoom > 1.001 {
             ciImage = renderPipeline.centerCrop(ciImage, factor: displayedSoftwareZoom)
@@ -187,7 +177,6 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
         let imgExtent = ciImage.extent
         guard imgExtent.width > 0, imgExtent.height > 0 else { return }
 
-        // 2. Aspect-Fill 居中铺满取景窗（当取景窗为 4:3 且视频流为 4:3 时精确 1:1 零裁切）
         let scaleX = drawableSize.width / imgExtent.width
         let scaleY = drawableSize.height / imgExtent.height
         let scale = max(scaleX, scaleY)
@@ -201,7 +190,6 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
             .transformed(by: CGAffineTransform(scaleX: scale, y: scale))
             .transformed(by: CGAffineTransform(translationX: offsetX, y: offsetY))
 
-        // 3. 使用 Apple 推荐的 CIRenderDestination 惰性获取 drawable，避免阻塞 CAMetalLayer 池
         guard let drawable = view.currentDrawable else { return }
         let destination = CIRenderDestination(
             width: Int(drawableSize.width),
@@ -218,7 +206,6 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
         do {
             _ = try renderPipeline.ciContext.startTask(toRender: transformed, to: destination)
 
-            // 按 12Hz 节流在同一次 GPU 提交内顺带渲染 96×72 直方图采样，绝不阻塞主线程或取景帧率
             let now = CFAbsoluteTimeGetCurrent()
             let (shouldSampleHist, histHandler): (Bool, (@Sendable (ImageHistogram) -> Void)?) = lock.withLock { slot in
                 guard slot.histogramEnabled,
@@ -291,7 +278,6 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
             commandBuffer.present(drawable)
             commandBuffer.commit()
         } catch {
-            // 渲染失败时安全丢弃本帧，避免卡死取景流
         }
 
         #if DEBUG
@@ -323,7 +309,6 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
     }
 }
 
-/// 极简 SwiftUI 包装器：仅负责创建与托管 `MTKView`，永不因帧率更新触发 SwiftUI `body` 重绘
 public struct LiveFilteredPreviewView: UIViewRepresentable {
     public let renderer: MetalPreviewRenderer
 
@@ -338,7 +323,6 @@ public struct LiveFilteredPreviewView: UIViewRepresentable {
     }
 
     public func updateUIView(_ uiView: MTKView, context: Context) {
-        // 渲染全部由 MetalPreviewRenderer 在视频队列与 MTKView 之间直连完成，此处无需触发重绘
     }
 }
 #endif

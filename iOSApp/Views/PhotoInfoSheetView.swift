@@ -6,7 +6,6 @@ import CoreLocation
 import simd
 import GRFilmCore
 
-/// 原生 iOS 系统照片风格的照片详情面板（展示 EXIF 曝光参数、机身镜头、色彩空间、胶片配方、GPS 地图与文件信息）
 public struct PhotoInfoSheetView: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -107,7 +106,6 @@ public struct PhotoInfoSheetView: View {
         }
     }
 
-    // MARK: - 1. 顶部拍摄日期与重冲标记
     private var headerDateBlock: some View {
         let displayDate = info?.dateTimeOriginal ?? item.capturedAt
         return HStack(alignment: .center, spacing: 10) {
@@ -147,7 +145,6 @@ public struct PhotoInfoSheetView: View {
         .padding(.top, 2)
     }
 
-    // MARK: - 2. 胶片预设卡片 + 快捷进入全屏调色
     private var presetSummaryCard: some View {
         HStack(spacing: 12) {
             PresetBrandBadgeView(presetName: item.presetNameAtCapture, recipe: item.recipeAtCapture)
@@ -193,12 +190,10 @@ public struct PhotoInfoSheetView: View {
         .background(cardSurface)
     }
 
-    // MARK: - 3. 原生系统相册风格机身与曝光参数双段卡片
     private func cameraExposureCard(_ info: PhotoDetailedInfo) -> some View {
         let telemetrySlots = buildExposureTelemetrySlots(info)
 
         return VStack(spacing: 0) {
-            // 上半段：设备、镜头、格式徽章、尺寸与文件大小
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .center, spacing: 8) {
                     Text(info.cameraDisplayName ?? "GR Film Cam")
@@ -251,7 +246,6 @@ public struct PhotoInfoSheetView: View {
             Divider()
                 .overlay(Color.white.opacity(0.10))
 
-            // 下半段：ISO · 焦距 · 曝光补偿 · 光圈 · 快门
             if telemetrySlots.isEmpty {
                 Text(L10n.tr("info.no_exposure"))
                     .font(.caption)
@@ -281,7 +275,6 @@ public struct PhotoInfoSheetView: View {
         .background(cardSurface)
     }
 
-    // MARK: - 4. 拍摄光学与文件详情列表
     private func opticalAndFileDetailsCard(_ info: PhotoDetailedInfo) -> some View {
         let rows = buildOpticalRows(info)
         return VStack(alignment: .leading, spacing: 0) {
@@ -315,7 +308,6 @@ public struct PhotoInfoSheetView: View {
         .background(cardSurface)
     }
 
-    // MARK: - 5. 胶片配方参数摘要
     private var recipeParametersCard: some View {
         let items = buildRecipeBadges(item.recipeAtCapture)
         return VStack(alignment: .leading, spacing: 10) {
@@ -353,7 +345,6 @@ public struct PhotoInfoSheetView: View {
         .background(cardSurface)
     }
 
-    // MARK: - 6. 拍摄地点与原生地图卡片
     @ViewBuilder
     private func locationCard(_ info: PhotoDetailedInfo) -> some View {
         if info.hasValidLocation, let lat = info.latitude, let lon = info.longitude {
@@ -432,7 +423,6 @@ public struct PhotoInfoSheetView: View {
         }
     }
 
-    // MARK: - 7. 关键词与 EXIF 原始注释（可展开）
     private func rawMetadataCard(_ info: PhotoDetailedInfo) -> some View {
         DisclosureGroup(isExpanded: $isTechnicalExpanded) {
             VStack(alignment: .leading, spacing: 10) {
@@ -467,8 +457,6 @@ public struct PhotoInfoSheetView: View {
         .padding(14)
         .background(cardSurface)
     }
-
-    // MARK: - 辅助视图与数据装配
 
     private var cardSurface: some View {
         RoundedRectangle(cornerRadius: 16, style: .continuous)

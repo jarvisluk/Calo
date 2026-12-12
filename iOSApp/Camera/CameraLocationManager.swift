@@ -4,10 +4,6 @@ import CoreLocation
 import os
 import GRFilmCore
 
-/// 相机前台地理位置与罗盘方位管理器（遵循 Swift 6 严格并发隔离）：
-/// - 仅在相机前台活跃且用户开启“写入位置信息”时启动定位，切后台或看图弹窗立刻停流省电
-/// - 自动将 `CLLocation` + `CLHeading` 转换为线程安全 `Sendable` 的 `PhotoLocationMetadata`
-/// - 同步反馈定位授权状态与水平精度，供主界面菜单遥测透明展示
 @MainActor
 public final class CameraLocationManager: NSObject {
     public var onStatusChange: ((_ statusDescription: String, _ isAuthorized: Bool) -> Void)?
@@ -67,7 +63,6 @@ public final class CameraLocationManager: NSObject {
         }
     }
 
-    /// 同步“是否写入位置”开关与相机前台活跃状态；仅在两者都为 true 时运行硬件定位
     public func updateTracking(enabled: Bool, isCameraActive: Bool, requestPermissionIfNeeded: Bool = false) {
         self.isEnabled = enabled
         self.isCameraActive = isCameraActive
@@ -101,7 +96,6 @@ public final class CameraLocationManager: NSObject {
         notifyStatus()
     }
 
-    /// 供设置页等显式授权按钮主动触发系统定位权限弹窗（不依赖取景器是否处于前台活跃态）
     public func requestWhenInUseAuthorizationDirectly() {
         isEnabled = true
         stateLock.withLock { $0.isEnabled = true }
@@ -112,18 +106,15 @@ public final class CameraLocationManager: NSObject {
         notifyStatus()
     }
 
-    /// 拍照瞬间零阻塞获取最近一次有效定位快照（包含坐标、海拔、水平精度、移动速度与罗盘方位）
     public nonisolated func currentLocationMetadata() -> PhotoLocationMetadata? {
         stateLock.withLock { state in
             guard state.isEnabled, state.isAuthorized, let loc = state.latestLocation else {
                 return nil
             }
-            // 丢弃超过 15 分钟的陈旧缓存，防止跨城后误标旧位置
             guard abs(loc.timestamp.timeIntervalSinceNow) <= 900, loc.isValidCoordinate else {
                 return nil
             }
 
-            // 仅叠加 30 秒内的新鲜罗盘朝向
             var heading: Double? = loc.headingDegrees
             var isTrue = loc.headingIsTrueNorth
             if let h = state.latestHeadingDegrees,
@@ -146,7 +137,6 @@ public final class CameraLocationManager: NSObject {
         }
     }
 
-    /// 将 `PhotoLocationMetadata` 重建为 `CLLocation`，供 `PHAssetCreationRequest.location` 索引地图
     public nonisolated static func makeCLLocation(from meta: PhotoLocationMetadata) -> CLLocation {
         let coord = CLLocationCoordinate2D(latitude: meta.latitude, longitude: meta.longitude)
         let alt = meta.altitude ?? 0.0
@@ -264,7 +254,6 @@ extension CameraLocationManager: CLLocationManagerDelegate {
     }
 
     public nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        // 定位暂不可用时静默保留上次有效快照，绝不打断相机拍摄
     }
 }
 #endif

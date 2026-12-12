@@ -2,9 +2,6 @@
 import SwiftUI
 import GRFilmCore
 
-/// 原生 iOS 设置子页面（替代旧版超载下拉菜单）：
-/// - 采用系统标准 `NavigationStack` + `.grouped` `Form` + `LabeledContent` + `Section` 页脚说明
-/// - 全范围跟随系统 Dynamic Type 无障碍字号缩放与 VoiceOver 朗读规范
 public struct CameraSettingsSheetView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -23,7 +20,6 @@ public struct CameraSettingsSheetView: View {
     public var body: some View {
         NavigationStack {
             Form {
-                // 1. 拍摄与画质
                 Section {
                     Picker(L10n.tr("settings.format"), selection: formatBinding) {
                         ForEach(CaptureFormatMode.allCases, id: \.self) { mode in
@@ -73,7 +69,6 @@ public struct CameraSettingsSheetView: View {
                     Text(L10n.tr("settings.capture_footer"))
                 }
 
-                // 2. 变焦与超分采样
                 Section {
                     Toggle(L10n.tr("settings.zoom_48mp"), isOn: Binding(
                         get: { camera.captureConfig.superSamplingZoomEnabled },
@@ -96,7 +91,6 @@ public struct CameraSettingsSheetView: View {
                     Text(L10n.tr("settings.zoom_footer"))
                 }
 
-                // 3. 取景器与元数据
                 Section {
                     Picker(L10n.tr("settings.stabilization"), selection: viewfinderStabBinding) {
                         ForEach(ViewfinderStabilizationMode.allCases, id: \.self) { mode in
@@ -144,7 +138,6 @@ public struct CameraSettingsSheetView: View {
                     Text(L10n.tr("settings.viewfinder_footer"))
                 }
 
-                // 4. 硬件与渲染管线遥测
                 Section(L10n.tr("settings.section.info")) {
                     LabeledContent(L10n.tr("settings.info_preset"), value: L10n.presetDisplayName(camera.presetStore.activePreset.name))
                     LabeledContent(L10n.tr("settings.info_color_space"), value: camera.telemetry.activeColorSpaceDescription)

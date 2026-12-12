@@ -6,9 +6,6 @@ import ImageIO
 import Metal
 import os
 
-/// 在线性光 Display P3 空间执行 HDR Gain Map 重建与高光延展的 GPU/CPU 处理器内核：
-/// - 保持胶片 LUT 对暗部、中间调、黑白通道纯度、颗粒与暗角的精准控制
-/// - 仅从传感器的光学 HDR/SDR 高光比（或高光合成曲线）安全恢复超过 1.0 的线性亮度余量
 public final class HDRReconstructProcessorKernel: CIImageProcessorKernel {
     private enum Mode: Int {
         case optical = 0
@@ -147,7 +144,6 @@ public final class HDRReconstructProcessorKernel: CIImageProcessorKernel {
 
     public override class var synchronizeInputs: Bool { false }
 
-    /// 光学 HDR 重建：按原底片 HDR/SDR 真实高光比率，在胶片调色基础上恢复超过 1.0 的线性亮度
     public static func applyOptical(
         gradedSDR: CIImage,
         baseSDR: CIImage,
@@ -179,7 +175,6 @@ public final class HDRReconstructProcessorKernel: CIImageProcessorKernel {
         )) ?? gradedSDR
     }
 
-    /// 无原生 Gain Map 时的高光延展：保持暗部与中间调 1:1 零改动，仅对 > 0.58 线性高亮区做平滑辉光延展
     public static func applySynthetic(
         gradedSDR: CIImage,
         syntheticHeadroom: Float
@@ -241,8 +236,6 @@ public final class HDRReconstructProcessorKernel: CIImageProcessorKernel {
         )
     }
 
-    // MARK: - Metal GPU 加速路径
-
     private static func compiledPipelines(for device: MTLDevice) -> PipelineBundle? {
         let key = ObjectIdentifier(device)
         if let cached = pipelineCache.withLock({ $0[key] }) {
@@ -261,7 +254,6 @@ public final class HDRReconstructProcessorKernel: CIImageProcessorKernel {
     }
 
     private static func pixelOffset(outputRegion: CGRect, inputRegion: CGRect) -> SIMD2<Int32> {
-        // Core Image 纹理 row 0 对应 region.maxY，x 对应 region.origin.x
         let ox = Int32((outputRegion.origin.x - inputRegion.origin.x).rounded())
         let oy = Int32((inputRegion.maxY - outputRegion.maxY).rounded())
         return SIMD2<Int32>(ox, oy)
@@ -335,8 +327,6 @@ public final class HDRReconstructProcessorKernel: CIImageProcessorKernel {
         let gridSize = MTLSize(width: width, height: height, depth: 1)
         encoder.dispatchThreads(gridSize, threadsPerThreadgroup: threadsPerGroup)
     }
-
-    // MARK: - 纯 Swift CPU 回退路径
 
     private static func processCPU(
         mode: Mode,
@@ -495,9 +485,7 @@ public final class HDRReconstructProcessorKernel: CIImageProcessorKernel {
     }
 }
 
-/// HDR 增益图检测、线性高光峰值测算与向后兼容色调映射工具
 public enum HDRPipelineHelper {
-    /// 检测图像容器内是否内嵌 ISO 21496-1 或 Apple HDR Gain Map
     public static func hasEmbeddedGainMap(in data: Data) -> Bool {
         guard let src = CGImageSourceCreateWithData(
             data as CFData,
@@ -517,7 +505,6 @@ public enum HDRPipelineHelper {
         return CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeHDRGainMap) != nil
     }
 
-    /// 快速测算图像在线性工作空间内的峰值亮度余量（供 HDR Gain Map 元数据与 UI 遥测使用）
     public static func measureLinearPeak(
         of image: CIImage,
         using ciContext: CIContext,
@@ -566,7 +553,6 @@ public enum HDRPipelineHelper {
         return peak.isFinite ? max(1.0, peak) : 1.0
     }
 
-    /// 将高动态范围线性图像安全压回 SDR（供缩略图与旧系统回退使用）
     public static func toneMapToSDR(_ linearHDR: CIImage) -> CIImage {
         let extent = linearHDR.extent
         guard !extent.isEmpty, !extent.isInfinite else { return linearHDR }

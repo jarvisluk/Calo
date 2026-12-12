@@ -5,10 +5,6 @@ import UIKit
 import simd
 import GRFilmCore
 
-/// 全屏原生系统相册风格胶片调色编辑器：
-/// - 纯黑全屏画布 + 支持双指 1x~6x 缩放与双击放大（拖滑块/色轮实时渲染绝不重置缩放）+ 长按或一键对比原片
-/// - 底部原生暗房操控区：实时缩略图预设条 + 圆形进度弧转盘 + `PrecisionRulerSlider` + 2D 白平衡矩阵 + 360° 双色轮色调分离，彻底告别二级表单列表
-/// - 支持对称双向高光/暗部（左压暗、右提亮）、17³→33³ 双级异步 60fps 渲染、相册进入点「完成」全分辨率重冲覆盖、存为直出预设与 `.cube` 导出
 public struct PhotoLabEditorView: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -249,7 +245,6 @@ public struct PhotoLabEditorView: View {
         }
     }
 
-    // MARK: - 1. 顶部原生相册风格操作栏
     private var topEditorBar: some View {
         HStack(spacing: 12) {
             Button {
@@ -567,7 +562,6 @@ public struct PhotoLabEditorView: View {
         }
     }
 
-    // MARK: - 2. 中央全幅可缩放实时画布（支持 XDR HDR 显示、HDR 快捷开关与实时直方图）
     private var photoCanvasArea: some View {
         let displayImage: UIImage? = {
             if isShowingOriginal {
@@ -701,7 +695,6 @@ public struct PhotoLabEditorView: View {
         .clipped()
     }
 
-    // MARK: - 3. 底部原生系统相册风格调色操控区
     private var bottomEditorDock: some View {
         VStack(spacing: 0) {
             Rectangle()
@@ -725,7 +718,6 @@ public struct PhotoLabEditorView: View {
         .background(Color.black)
     }
 
-    // MARK: - 3A. 胶片预设实时缩略图条（对标 iOS Photos 滤镜页）
     private var presetStripDock: some View {
         let presetsList: [FilmPreset] = [BuiltinPresets.neutral] + presetStore.userPresets + BuiltinPresets.filmPresets
 
@@ -897,7 +889,6 @@ public struct PhotoLabEditorView: View {
         .accessibilityLabel(L10n.tr("lab.pipeline_a11y"))
     }
 
-    // MARK: - 3B. 2D 白平衡矩阵 + 360° 双色轮色调分离暗房操控区
     private var colorToneMatrixAndWheelsDock: some View {
         let isWBModified = abs(workingRecipe.wbTemperatureShift) > 0.005 || abs(workingRecipe.wbTintShift) > 0.005
         let isSplitModified = simd_length(workingRecipe.shadowTint) > 0.002
@@ -1026,7 +1017,6 @@ public struct PhotoLabEditorView: View {
         }
     }
 
-    // MARK: - 3C. 圆形参数刻度转盘 + 精密标尺滑轨（对标 iOS Photos 调节页）
     private var adjustmentDialsAndRulerDock: some View {
         let dials = dialsForTab(activeTab)
         let activeDial = currentSelectedDial
@@ -1148,7 +1138,6 @@ public struct PhotoLabEditorView: View {
         }
     }
 
-    // MARK: - 3D. 最底部 6 项编辑模式切换栏
     private var modeTabBar: some View {
         HStack(spacing: 0) {
             ForEach(EditorModeTab.allCases) { tab in
@@ -1192,7 +1181,6 @@ public struct PhotoLabEditorView: View {
         .padding(.bottom, 6)
     }
 
-    // MARK: - 参数映射与读写（对齐对称双向高光/暗部）
     private var currentSelectedDial: AdjustmentDialID {
         let dials = dialsForTab(activeTab).filter { $0 != .monochrome }
         if let saved = selectedDialByTab[activeTab], dials.contains(saved) {
@@ -1258,8 +1246,8 @@ public struct PhotoLabEditorView: View {
         switch dial {
         case .exposure:    return workingRecipe.exposureEV
         case .contrast:    return workingRecipe.contrast
-        case .highlights:  return -workingRecipe.highlightRollOff // 左压暗、右提亮
-        case .shadows:     return -workingRecipe.shadowToe        // 左压暗、右提亮
+        case .highlights:  return -workingRecipe.highlightRollOff
+        case .shadows:     return -workingRecipe.shadowToe
         case .whitePoint:  return workingRecipe.whitePoint
         case .blackPoint:  return workingRecipe.blackFloorLift
         case .monochrome:  return workingRecipe.isMonochrome ? 1.0 : 0.0
@@ -1324,7 +1312,6 @@ public struct PhotoLabEditorView: View {
         }
     }
 
-    // MARK: - 异步加载底片、双级实时渲染与预设缩略图生成
     private struct MasterCIPair: @unchecked Sendable {
         let sdr: CIImage?
         let hdr: CIImage?
@@ -1571,7 +1558,6 @@ public struct PhotoLabEditorView: View {
         }
     }
 
-    // MARK: - 保存直出预设与全分辨率重冲覆盖照片
     private func prepareDraftPresetNameForSave() {
         if let matched = ([BuiltinPresets.neutral] + presetStore.allPresets).first(where: { $0.recipe == workingRecipe }) {
             if matched.id == BuiltinPresets.neutralID {
@@ -1642,7 +1628,7 @@ public struct PhotoLabEditorView: View {
         let redevelopMeta = PhotoCaptureMetadata(
             capturedAt: item.capturedAt,
             timeZone: .current,
-            location: nil, // 保留副底片中已有的原始 GPS 位置信息
+            location: nil,
             softwareName: "GR Film Cam",
             softwareVersion: appVersion,
             presetName: title,
@@ -1863,7 +1849,6 @@ public struct PhotoLabEditorView: View {
     }
 }
 
-// MARK: - 编辑模式分类枚举
 private enum EditorModeTab: String, CaseIterable, Identifiable, Hashable {
     case presets
     case tone
@@ -1897,16 +1882,13 @@ private enum EditorModeTab: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
-// MARK: - 调色转盘参数定义
 private enum AdjustmentDialID: String, Identifiable, Hashable {
-    // 影调
     case exposure
     case contrast
     case highlights
     case shadows
     case whitePoint
     case blackPoint
-    // 色彩
     case monochrome
     case monoRed
     case monoGreen
@@ -1914,11 +1896,9 @@ private enum AdjustmentDialID: String, Identifiable, Hashable {
     case midtoneSat
     case dirPurity
     case colorChrome
-    // OKLab 三原色
     case redHue
     case greenHue
     case blueHue
-    // 光学质感
     case vignette
     case grain
     case halation
@@ -2100,7 +2080,6 @@ private enum AdjustmentDialID: String, Identifiable, Hashable {
     }
 }
 
-// MARK: - 原生 iOS Photos 风格圆形进度弧转盘按钮
 private struct NativePhotoDialButton: View {
     let dial: AdjustmentDialID
     let value: Float
@@ -2172,7 +2151,6 @@ private struct NativePhotoDialButton: View {
     }
 }
 
-/// 黑白胶片模式专属圆形切换转盘
 private struct MonochromeDialButton: View {
     let isMonochromeOn: Bool
     let onTap: () -> Void
@@ -2208,7 +2186,6 @@ private struct MonochromeDialButton: View {
     }
 }
 
-/// 缩略图尚未生成前的三段胶片色卡占位
 private struct PresetFallbackSwatch: View {
     let recipe: FilmRecipe
 
@@ -2229,9 +2206,6 @@ private struct PresetFallbackSwatch: View {
     }
 }
 
-/// 全屏编辑页专用无级缩放画布：
-/// - 拖滑块高频刷新 `image` 时仅替换纹理，绝不重置缩放倍率与平移位置
-/// - 支持双击定点放大、长按即时对比原片
 private struct EditableZoomablePhotoCanvas: UIViewRepresentable {
     let image: UIImage
     let layoutToken: Int

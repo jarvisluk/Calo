@@ -10,7 +10,6 @@ import simd
 
 @Suite("GRFilmCore 广色域 OKLab 色彩科学与直出渲染管线测试")
 struct GRFilmCoreTests {
-
     @Test("行和归一化 3x3 色彩矩阵严格保持中性灰不偏色")
     func rowNormalizedMatrixPreservesNeutralGray() {
         for preset in BuiltinPresets.all {
@@ -33,7 +32,6 @@ struct GRFilmCoreTests {
         #expect(abs(gray.x - gray.y) < 1e-4)
         #expect(abs(gray.y - gray.z) < 1e-4)
 
-        // 扫描绿->黄渐变，检查最大相邻阶跃平滑无 C¹ 撕裂
         var greenRecipe = FilmRecipe.neutral
         greenRecipe.greenHueShift = 0.6
         var prev = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(0.45, 0.60, 0.15), recipe: greenRecipe)
@@ -91,7 +89,6 @@ struct GRFilmCoreTests {
                 #expect(luma >= prevL - 1e-5, "\(preset.name) 灰阶非单调")
                 prevL = luma
             }
-            // 白场清亮不压成灰泥
             let white = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(repeating: 1.0), recipe: preset.recipe)
             let whiteLuma = 0.229 * white.x + 0.692 * white.y + 0.079 * white.z
             #expect(whiteLuma > 0.96, "\(preset.name) 白场过灰: \(whiteLuma)")
@@ -192,7 +189,6 @@ struct GRFilmCoreTests {
 
         let baseCube = store.cubeData(for: store.effectiveActivePreset)
 
-        // 在默认「无预设」下调整参数，activePresetID 必须保持 neutralID，绝不能跳回 GR Positive！
         store.updateLiveRecipe {
             $0.contrast = 0.25
             $0.whitePoint = 0.12
@@ -226,7 +222,6 @@ struct GRFilmCoreTests {
             }
         }
 
-        // 正白点提亮高光且不抬黑，负白点压低纸白上限且不抬黑
         let hiBase = CubeLUTGenerator.applyMonotonicToneCurve(0.80, contrast: 0, shadowToe: 0, whitePoint: 0.0, blackFloorLift: 0)
         let hiUp   = CubeLUTGenerator.applyMonotonicToneCurve(0.80, contrast: 0, shadowToe: 0, whitePoint: 0.25, blackFloorLift: 0)
         let wDown  = CubeLUTGenerator.applyMonotonicToneCurve(1.00, contrast: 0, shadowToe: 0, whitePoint: -0.25, blackFloorLift: 0)
@@ -235,7 +230,6 @@ struct GRFilmCoreTests {
         #expect(wDown < 0.92 && wDown > 0.85)
         #expect(blkWp == 0.0)
 
-        // 负黑点压深暗部但不拉低纯白，正黑点抬升黑场
         let shBase = CubeLUTGenerator.applyMonotonicToneCurve(0.12, contrast: 0, shadowToe: 0, whitePoint: 0, blackFloorLift: 0)
         let shDeep = CubeLUTGenerator.applyMonotonicToneCurve(0.12, contrast: 0, shadowToe: 0, whitePoint: 0, blackFloorLift: -0.12)
         let shLift = CubeLUTGenerator.applyMonotonicToneCurve(0.00, contrast: 0, shadowToe: 0, whitePoint: 0, blackFloorLift: 0.08)
@@ -248,9 +242,9 @@ struct GRFilmCoreTests {
     @Test("双向高光调节（负压暗找回 / 正提亮通透）与 2D 色调分离色轮映射精度")
     func bidirectionalHighlightsAndSplitToneWheel() {
         var hiCompress = FilmRecipe.neutral
-        hiCompress.highlightRollOff = 0.65 // UI 高光拉左（压暗找回）
+        hiCompress.highlightRollOff = 0.65
         var hiLift = FilmRecipe.neutral
-        hiLift.highlightRollOff = -0.65    // UI 高光拉右（提亮通透）
+        hiLift.highlightRollOff = -0.65
 
         let inHi = SIMD3<Float>(repeating: 0.80)
         let outDown = CubeLUTGenerator.evaluateColor(srgb: inHi, recipe: hiCompress).x
@@ -258,7 +252,6 @@ struct GRFilmCoreTests {
         #expect(outDown < 0.78, "高光压暗未生效: \(outDown)")
         #expect(outUp > 0.84, "高光提亮未生效: \(outUp)")
 
-        // 验证高光提亮严格单调且不触碰纯黑
         var prev: Float = -1.0
         for i in 0...50 {
             let v = Float(i) / 50.0
@@ -268,12 +261,10 @@ struct GRFilmCoreTests {
         }
         #expect(CubeLUTGenerator.evaluateColor(srgb: .zero, recipe: hiLift).x < 1e-4)
 
-        // 验证 2D 色调分离色轮双向映射与亮度中性
         for deg in stride(from: Float(0), to: 360, by: 45) {
             let rad = deg * .pi / 180.0
             let pt = SIMD2<Float>(0.65 * cosf(rad), 0.65 * sinf(rad))
             let tint = SplitToneWheelMapper.rgbTint(fromWheelPoint: pt)
-            // 亮度加权和严格接近 0
             let luma = 0.22897456 * tint.x + 0.69173852 * tint.y + 0.07928691 * tint.z
             #expect(abs(luma) < 1e-4, "色轮偏移破坏亮度中性: \(luma)")
             let back = SplitToneWheelMapper.wheelPoint(fromRGBTint: tint)
@@ -283,7 +274,6 @@ struct GRFilmCoreTests {
 
     @Test("变焦超分采样策略在 48MP/12MP、1×/1.5×/2×、开关切换、暗光回退与 Bayer RAW 下全部准确")
     func zoomSuperSamplingPlanCoversAllHardwareAndFormatCases() throws {
-        // 1. 1× 原生广角
         let p1x = ZoomSuperSamplingPlan.resolve(
             requestedZoomFactor: 1.0, superSamplingEnabled: true, outputMode: .supersampled12MP,
             formatMode: .heif, qualityMode: .balanced,
@@ -294,7 +284,6 @@ struct GRFilmCoreTests {
         #expect(p1x.captureTier == .standard12MP)
         #expect(p1x.postProcess == .none)
 
-        // 2. 48MP 机型 + 1.5× + 超采开（默认超采 12MP）
         let p15xSuper = ZoomSuperSamplingPlan.resolve(
             requestedZoomFactor: 1.5, superSamplingEnabled: true, outputMode: .supersampled12MP,
             formatMode: .heif, qualityMode: .balanced,
@@ -305,7 +294,6 @@ struct GRFilmCoreTests {
         #expect(p15xSuper.captureTier == .full48MP)
         #expect(p15xSuper.postProcess == .cropAndSupersample(factor: 1.5, targetLongEdge: 4032.0, allowMetalFXFallback: true))
 
-        // 3. 48MP 机型 + 1.5× + 保留高像素裁切（21.7MP）
         let p15xHighRes = ZoomSuperSamplingPlan.resolve(
             requestedZoomFactor: 1.5, superSamplingEnabled: true, outputMode: .highResCrop,
             formatMode: .proRAW, qualityMode: .quality,
@@ -315,7 +303,6 @@ struct GRFilmCoreTests {
         #expect(p15xHighRes.captureTier == .full48MP)
         #expect(p15xHighRes.postProcess == .cropOnly(factor: 1.5))
 
-        // 4. 48MP 机型 + 1.5× + 暗光高 ISO 自动回退 12MP，且硬件倍率保持 1.0 不引起取景跳变
         let p15xLowLight = ZoomSuperSamplingPlan.resolve(
             requestedZoomFactor: 1.5, superSamplingEnabled: true, outputMode: .supersampled12MP,
             formatMode: .heif, qualityMode: .balanced,
@@ -326,7 +313,6 @@ struct GRFilmCoreTests {
         #expect(p15xLowLight.captureTier == .standard12MP)
         #expect(p15xLowLight.postProcess == .cropAndUpscale(factor: 1.5, useMetalFX: true))
 
-        // 5. 48MP 机型 + 2× 命中硬件原生 Secondary Native 12MP
         let p2xNative = ZoomSuperSamplingPlan.resolve(
             requestedZoomFactor: 2.0, superSamplingEnabled: true, outputMode: .supersampled12MP,
             formatMode: .heif, qualityMode: .balanced,
@@ -337,7 +323,6 @@ struct GRFilmCoreTests {
         #expect(p2xNative.captureTier == .standard12MP)
         #expect(p2xNative.postProcess == .none)
 
-        // 6. 12MP 老机型 + 2× 走 MetalFX 空间超分
         let p2xLegacy = ZoomSuperSamplingPlan.resolve(
             requestedZoomFactor: 2.0, superSamplingEnabled: true, outputMode: .supersampled12MP,
             formatMode: .heif, qualityMode: .balanced,
@@ -348,7 +333,6 @@ struct GRFilmCoreTests {
         #expect(p2xLegacy.captureTier == .standard12MP)
         #expect(p2xLegacy.postProcess == .cropAndUpscale(factor: 2.0, useMetalFX: true))
 
-        // 7. 开关关闭时直接退回标准硬件变焦
         let pDisabled = ZoomSuperSamplingPlan.resolve(
             requestedZoomFactor: 1.5, superSamplingEnabled: false, outputMode: .supersampled12MP,
             formatMode: .heif, qualityMode: .balanced,
@@ -359,7 +343,6 @@ struct GRFilmCoreTests {
         #expect(pDisabled.captureTier == .standard12MP)
         #expect(pDisabled.postProcess == .none)
 
-        // 8. 纯 Bayer RAW 无论开关开/关均严守 hardwareZoomFactor == 1.0 防止 AVFoundation 崩溃
         for enabled in [true, false] {
             let pRaw = ZoomSuperSamplingPlan.resolve(
                 requestedZoomFactor: 2.0, superSamplingEnabled: enabled, outputMode: .supersampled12MP,
@@ -371,13 +354,11 @@ struct GRFilmCoreTests {
             #expect(pRaw.captureTier == .standard12MP)
         }
 
-        // 9. 虚拟裁切对焦坐标反向映射校验
         let center = ZoomSuperSamplingPlan.mapViewfinderPointToDevicePoint(CGPoint(x: 0.5, y: 0.5), softwareCropFactor: 1.5)
         #expect(abs(center.x - 0.5) < 1e-6 && abs(center.y - 0.5) < 1e-6)
         let topLeft2x = ZoomSuperSamplingPlan.mapViewfinderPointToDevicePoint(CGPoint(x: 0.0, y: 0.0), softwareCropFactor: 2.0)
         #expect(abs(topLeft2x.x - 0.25) < 1e-6 && abs(topLeft2x.y - 0.75) < 1e-6)
 
-        // 10. 旧版 CapturePipelineConfig JSON 向后兼容解码
         let legacyJSON = #"{"formatMode":"HEIF","qualityMode":"BALANCED","viewfinderStabilization":"OFF"}"#.data(using: .utf8)!
         let decoded = try JSONDecoder().decode(CapturePipelineConfig.self, from: legacyJSON)
         #expect(decoded.superSamplingZoomEnabled == true)
@@ -413,7 +394,6 @@ struct GRFilmCoreTests {
         ]
         let inputData = try #require(FilmRenderPipeline.encodeCGImage(cg, utType: .jpeg, quality: 0.95, metadata: sourceMeta))
 
-        // 验证南纬西经负海拔 GPS 符号映射
         let southWest = PhotoLocationMetadata(
             latitude: -33.8688,
             longitude: -151.2093,
@@ -428,7 +408,6 @@ struct GRFilmCoreTests {
         #expect((southWest[kCGImagePropertyGPSAltitudeRef as String] as? Int) == 1)
         #expect((southWest[kCGImagePropertyGPSImgDirectionRef as String] as? String) == "M")
 
-        // 构造带完整定位与手动白平衡的拍摄元数据（东京 +09:00）
         let tokyoTZ = try #require(TimeZone(secondsFromGMT: 9 * 3600))
         let fixedDate = Date(timeIntervalSince1970: 1_765_543_210.456)
         let location = PhotoLocationMetadata(
@@ -483,7 +462,6 @@ struct GRFilmCoreTests {
         let outSrc = try #require(CGImageSourceCreateWithData(bundle.bakedData as CFData, nil))
         let outProps = try #require(CGImageSourceCopyPropertiesAtIndex(outSrc, 0, nil) as? [String: Any])
 
-        // 1. GPS 回读校验
         let gps = try #require(outProps[kCGImagePropertyGPSDictionary as String] as? [String: Any])
         #expect(abs(((gps[kCGImagePropertyGPSLatitude as String] as? NSNumber)?.doubleValue ?? 0) - 35.6595) < 1e-3)
         #expect((gps[kCGImagePropertyGPSLatitudeRef as String] as? String) == "N")
@@ -496,7 +474,6 @@ struct GRFilmCoreTests {
         #expect((gps[kCGImagePropertyGPSDateStamp as String] as? String)?.isEmpty == false)
         #expect((gps[kCGImagePropertyGPSTimeStamp as String] as? String)?.isEmpty == false)
 
-        // 2. EXIF 回读校验（传感器原生 + 更新尺寸/裁切焦距/时区/白平衡/UserComment）
         let exif = try #require(outProps[kCGImagePropertyExifDictionary as String] as? [String: Any])
         #expect((exif[kCGImagePropertyExifLensModel as String] as? String) == "iPhone 16 Pro back camera 6.765mm f/1.78")
         #expect(abs(((exif[kCGImagePropertyExifFNumber as String] as? NSNumber)?.doubleValue ?? 0) - 1.78) < 1e-2)
@@ -511,7 +488,6 @@ struct GRFilmCoreTests {
         #expect(comment.contains(BuiltinPresets.ricohPositive.name))
         #expect(comment.contains("5600K"))
 
-        // 3. TIFF & IPTC 回读校验
         let tiff = try #require(outProps[kCGImagePropertyTIFFDictionary as String] as? [String: Any])
         #expect((tiff[kCGImagePropertyTIFFMake as String] as? String) == "Apple")
         #expect((tiff[kCGImagePropertyTIFFModel as String] as? String) == "iPhone 16 Pro")
@@ -524,7 +500,6 @@ struct GRFilmCoreTests {
         #expect(keywords.contains("GR Film Cam"))
         #expect(keywords.contains("SuperSampling"))
 
-        // 4. 副底片保留 GPS/EXIF，且重冲后不丢失原始位置和原始拍摄时间
         let redevelopMeta = PhotoCaptureMetadata(
             capturedAt: Date(),
             location: nil,
@@ -558,7 +533,6 @@ struct GRFilmCoreTests {
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
             space: p3, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
         )!
-        // 填充均匀高亮暖灰，校验 Lanczos 边缘 clamp 不产生暗边
         ctx.setFillColor(red: 0.85, green: 0.82, blue: 0.78, alpha: 1.0)
         ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
         let cg = ctx.makeImage()!
@@ -577,7 +551,6 @@ struct GRFilmCoreTests {
         let store = PresetStore(storageDirectory: tempDir, lutDimension: 17)
         let pipeline = FilmRenderPipeline()
 
-        // 模拟 48MP→12MP 超采样降采（600×450 裁 1.5× 得 400×300，再 Lanczos 降至长边 300 → 300×225）
         let supersampled = try #require(pipeline.developCapturedPhoto(
             rawOrCompressedData: inputData,
             isRAW: false,
@@ -588,18 +561,15 @@ struct GRFilmCoreTests {
         #expect(supersampled.sourcePixelSize == CGSize(width: 600, height: 450))
         #expect(supersampled.pixelSize == CGSize(width: 300, height: 225))
 
-        // 校验 EXIF 35mm 等效焦距同步缩放为 24 * 1.5 = 36
         let outSrc = try #require(CGImageSourceCreateWithData(supersampled.bakedData as CFData, nil))
         let outProps = try #require(CGImageSourceCopyPropertiesAtIndex(outSrc, 0, nil) as? [String: Any])
         let exif = outProps[kCGImagePropertyExifDictionary as String] as? [String: Any]
         #expect((exif?[kCGImagePropertyExifFocalLenIn35mmFilm as String] as? NSNumber)?.intValue == 36)
 
-        // 校验左上角与边缘像素无暗框振铃
         let outCG = try #require(CGImageSourceCreateImageAtIndex(outSrc, 0, nil))
         let cornerRGBA = sampleRGBA(of: outCG, x: 0, y: 0)
         #expect(cornerRGBA.r > 190 && cornerRGBA.g > 180 && cornerRGBA.b > 170, "边缘出现暗框: \(cornerRGBA)")
 
-        // 校验保留高像素裁切模式（600×450 裁 1.5× 精确输出 400×300）
         let highResCrop = try #require(pipeline.developCapturedPhoto(
             rawOrCompressedData: inputData,
             isRAW: false,
@@ -619,7 +589,6 @@ struct GRFilmCoreTests {
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
             space: p3, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
         )!
-        // CGContext 原点在左下角：y ∈ [0, 90) 为画面下半部（暖红橙），y ∈ [90, 180) 为画面上半部（天蓝）
         ctx.setFillColor(red: 0.88, green: 0.42, blue: 0.25, alpha: 1.0)
         ctx.fill(CGRect(x: 0, y: 0, width: width, height: height / 2))
         ctx.setFillColor(red: 0.18, green: 0.50, blue: 0.88, alpha: 1.0)
@@ -646,7 +615,6 @@ struct GRFilmCoreTests {
 
             let outSrc = try #require(CGImageSourceCreateWithData(bundle.bakedData as CFData, nil))
             let outCG = try #require(CGImageSourceCreateImageAtIndex(outSrc, 0, nil))
-            // 图像像素坐标（顶部为 y=0）：顶部 y=25 应为蓝，底部 y=155 应为暖红橙
             let topPixel = sampleRGBA(of: outCG, x: width / 2, y: 25)
             let bottomPixel = sampleRGBA(of: outCG, x: width / 2, y: height - 25)
             #expect(topPixel.b > topPixel.r + 60, "顶部颜色异常或发生上下翻转 (factor=\(factor)): \(topPixel)")
@@ -794,7 +762,6 @@ struct GRFilmCoreTests {
         #expect(info.userComment?.contains("??") == false)
         #expect(info.keywords.contains("SuperSampling"))
 
-        // 校验南纬西经、负海拔与磁北解析
         let swLoc = PhotoLocationMetadata(
             latitude: -33.8688,
             longitude: -151.2093,
@@ -838,7 +805,6 @@ struct GRFilmCoreTests {
         info.shutterSpeedSeconds = 2.0
         #expect(info.formattedShutterSpeed == "2 s")
 
-        // 非法数据回退不崩溃
         let fallbackDate = Date(timeIntervalSince1970: 1_700_000_000)
         let broken = PhotoFileInspector.inspect(data: Data([0x00, 0x01, 0x02]), fileName: "broken.heic", fallbackDate: fallbackDate)
         #expect(broken.formatBadge == "HEIC")
@@ -863,7 +829,6 @@ struct GRFilmCoreTests {
             return buf
         }
 
-        // 1. 纯黑溢出
         let blackBuf = makeSolidRGBA8(r: 0, g: 0, b: 0)
         let blackHist = blackBuf.withUnsafeBufferPointer { ptr in
             HistogramCalculator.compute(
@@ -875,7 +840,6 @@ struct GRFilmCoreTests {
         #expect(blackHist.meanLuminance < 0.02)
         #expect(blackHist.red[0] == 1.0 && blackHist.luminance[0] == 1.0)
 
-        // 2. 纯白溢出
         let whiteBuf = makeSolidRGBA8(r: 255, g: 255, b: 255)
         let whiteHist = whiteBuf.withUnsafeBufferPointer { ptr in
             HistogramCalculator.compute(
@@ -887,7 +851,6 @@ struct GRFilmCoreTests {
         #expect(whiteHist.meanLuminance > 0.98)
         #expect(whiteHist.red[bins - 1] == 1.0 && whiteHist.luminance[bins - 1] == 1.0)
 
-        // 3. 纯红/纯绿/纯蓝通道严格隔离
         let redBuf = makeSolidRGBA8(r: 255, g: 0, b: 0)
         let redHist = redBuf.withUnsafeBufferPointer { ptr in
             HistogramCalculator.compute(
@@ -916,7 +879,6 @@ struct GRFilmCoreTests {
         #expect(blueHist.blue[bins - 1] == 1.0)
         #expect(blueHist.red[0] == 1.0 && blueHist.green[0] == 1.0)
 
-        // 4. 中灰与 90% 纯黑 + 10% 中灰稳健归一化（边界黑场尖峰绝不压扁中间调曲线）
         var mixedBuf = makeSolidRGBA8(r: 0, g: 0, b: 0)
         let midStart = Int(Double(total) * 0.90)
         for i in midStart..<total {
@@ -933,7 +895,6 @@ struct GRFilmCoreTests {
         #expect(mixedHist.luminance[expectedMidIdx] > 0.99, "90% 黑场下中间调峰值不应被压扁: \(mixedHist.luminance[expectedMidIdx])")
         #expect(abs(mixedHist.shadowClipFraction - 0.90) < 0.02)
 
-        // 5. HDR 线性浮点直方图（一半 0.21 线性中灰 + 一半 2.4 线性高光）
         var floatBuf = [Float](repeating: 1.0, count: total * 4)
         for i in 0..<total {
             let v: Float = (i < total / 2) ? 0.21 : 2.4
@@ -953,7 +914,6 @@ struct GRFilmCoreTests {
 
     @Test("端到端自适应照片 HDR 管线保留胶片色彩、ISO 21496-1 增益图、EXIF/GPS、黑白纯度与旧配置兼容解码")
     func endToEndPhotoHDRAndLegacyConfigDecoding() throws {
-        // 1. 旧版 CapturePipelineConfig JSON 默认启用 HDR 与直方图
         let legacyJSON = #"{"formatMode":"HEIF","qualityMode":"BALANCED","viewfinderStabilization":"OFF"}"#.data(using: .utf8)!
         let decodedConfig = try JSONDecoder().decode(CapturePipelineConfig.self, from: legacyJSON)
         #expect(decodedConfig.hdrMode == .standard)
@@ -970,7 +930,6 @@ struct GRFilmCoreTests {
         let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
         let linP3 = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)!
 
-        // 2. 构造纯 SDR 亮场图：HDR 关闭输出纯 SDR；HDR 标准模式输出自然合成高光余量
         let w = 160
         let h = 120
         let ctx = CGContext(
@@ -1014,7 +973,6 @@ struct GRFilmCoreTests {
             #expect(sdrToHDRBundle.hdrHeadroom > 1.1)
         }
 
-        // 3. 构造带 2.6× 真实光学 HDR 高光的输入底片，校验 .standard / .vivid / 黑白 / 副底片重冲
         if #available(macOS 15.0, *) {
             let rect = CGRect(x: 0, y: 0, width: w, height: h)
             let midBase = CIImage(color: CIColor(red: 0.22, green: 0.20, blue: 0.18, alpha: 1.0, colorSpace: linP3)!).cropped(to: rect)
@@ -1071,7 +1029,6 @@ struct GRFilmCoreTests {
             #expect(stdInfo.keywords.contains("HDR"))
             #expect(stdInfo.caption?.contains("HDR") == true)
 
-            // 展开 HDR 验证高光真实突破 1.2 线性光，并校验磁盘直方图识别 HDR 余量
             let expandedCI = try #require(CIImage(data: hdrStdBundle.bakedData, options: [.expandToHDR: true]))
             let expandedPeak = HDRPipelineHelper.measureLinearPeak(
                 of: expandedCI, using: pipeline.ciContext, workingColorSpace: pipeline.workingColorSpace
@@ -1084,7 +1041,6 @@ struct GRFilmCoreTests {
             #expect(fileHist.hasHDRHeadroom)
             #expect(fileHist.hdrPeakHeadroom > 1.2)
 
-            // 4. 黑白预设开启 HDR 时，SDR 与展开 HDR 均严格保持中性灰度零偏色
             let bwHDRBundle = try #require(pipeline.developCapturedPhoto(
                 rawOrCompressedData: hdrInputHEIC,
                 isRAW: false,
@@ -1106,7 +1062,6 @@ struct GRFilmCoreTests {
             #expect(abs(bwPixel[0] - bwPixel[1]) < 0.03 && abs(bwPixel[1] - bwPixel[2]) < 0.03,
                     "黑白 HDR 高光出现偏色: \(bwPixel)")
 
-            // 5. 从 HDR 副底片重冲保留 HDR Gain Map 与原始 GPS/镜头 EXIF
             let redevelopedHDR = try #require(pipeline.renderStraightOutOfCameraPhoto(
                 rawOrCompressedData: hdrStdBundle.masterJPEGData,
                 isRAW: false,
@@ -1124,7 +1079,6 @@ struct GRFilmCoreTests {
 
     @Test("点测白平衡解算器准确中和偏色、满足中性灰不动点并过滤过暗/过曝区域与坐标翻转")
     func spotWhiteBalanceSolverPhysicsAndGeometry() {
-        // 1. 暖黄偏色白纸（R 高 B 低）→ 应降低 R 增益、抬升 B 增益进行冷补偿
         let baseGains = SIMD3<Float>(2.0, 1.0, 1.6)
         let warmOutcome = WhiteBalanceSpotSolver.solveNeutralizingGains(
             currentGains: baseGains,
@@ -1140,7 +1094,6 @@ struct GRFilmCoreTests {
         #expect(abs(min(warmGains.x, min(warmGains.y, warmGains.z)) - 1.0) < 1e-4)
         #expect(max(warmGains.x, max(warmGains.y, warmGains.z)) <= 4.0 + 1e-4)
 
-        // 2. 绿偏荧光灯（G 偏高）→ R 与 B 相对 G 同向抬升（洋红补偿）
         let greenOutcome = WhiteBalanceSpotSolver.solveNeutralizingGains(
             currentGains: baseGains,
             sampledLinearRGB: SIMD3<Float>(0.45, 0.60, 0.45),
@@ -1153,7 +1106,6 @@ struct GRFilmCoreTests {
         #expect(greenGains.x / greenGains.y > baseGains.x / baseGains.y)
         #expect(greenGains.z / greenGains.y > baseGains.z / baseGains.y)
 
-        // 3. 中性灰/纯白不动点：再次点测已中和区域应保持增益零漂移
         let neutralOutcome = WhiteBalanceSpotSolver.solveNeutralizingGains(
             currentGains: baseGains,
             sampledLinearRGB: SIMD3<Float>(0.50, 0.50, 0.50),
@@ -1165,7 +1117,6 @@ struct GRFilmCoreTests {
         }
         #expect(simd_distance(neutralGains, baseGains) < 1e-4)
 
-        // 4. 极暗噪点与高光截断保护
         #expect(WhiteBalanceSpotSolver.solveNeutralizingGains(
             currentGains: baseGains,
             sampledLinearRGB: SIMD3<Float>(0.005, 0.008, 0.004),
@@ -1177,7 +1128,6 @@ struct GRFilmCoreTests {
             maxGain: 4.0
         ) == .clippedHighlights)
 
-        // 5. Core Image 坐标系 Y 轴翻转映射：点击取景窗顶部(vy=0.1)应映射到图像高 Y 区域
         let extent = CGRect(x: 0, y: 0, width: 1200, height: 1600)
         let viewSize = CGSize(width: 420, height: 560)
         let topRect = WhiteBalanceSpotSolver.sampleRectInCIImage(
@@ -1193,14 +1143,14 @@ struct GRFilmCoreTests {
     @Test("全部 8 条独立色彩管线在完全相同的中性滑块下产生本质不同的输出，且均满足灰阶单调与亮白守恒")
     func allEightPipelinesProduceDistinctOutputsWithIdenticalNeutralSliders() {
         let probeSwatches: [SIMD3<Float>] = [
-            SIMD3<Float>(0.18, 0.18, 0.18), // 深暗灰
-            SIMD3<Float>(0.50, 0.50, 0.50), // 中灰
-            SIMD3<Float>(0.82, 0.82, 0.82), // 高光灰
-            SIMD3<Float>(0.78, 0.22, 0.20), // 高饱和红
-            SIMD3<Float>(0.20, 0.42, 0.22), // 暗部树叶绿
-            SIMD3<Float>(0.52, 0.78, 0.44), // 亮部树叶绿
-            SIMD3<Float>(0.22, 0.48, 0.86), // 蓝天
-            SIMD3<Float>(0.82, 0.62, 0.50)  // 暖肤色
+            SIMD3<Float>(0.18, 0.18, 0.18),
+            SIMD3<Float>(0.50, 0.50, 0.50),
+            SIMD3<Float>(0.82, 0.82, 0.82),
+            SIMD3<Float>(0.78, 0.22, 0.20),
+            SIMD3<Float>(0.20, 0.42, 0.22),
+            SIMD3<Float>(0.52, 0.78, 0.44),
+            SIMD3<Float>(0.22, 0.48, 0.86),
+            SIMD3<Float>(0.82, 0.62, 0.50)
         ]
 
         var signatures: [(FilmColorPipeline, [SIMD3<Float>])] = []
@@ -1209,7 +1159,6 @@ struct GRFilmCoreTests {
             var recipe = FilmRecipe.neutral
             recipe.pipeline = engine
 
-            // 1. 校验 101 级灰阶严格单调递增与清亮白场
             var prevL: Float = -1.0
             for i in 0...100 {
                 let v = Float(i) / 100.0
@@ -1226,7 +1175,6 @@ struct GRFilmCoreTests {
             signatures.append((engine, outs))
         }
 
-        // 2. 任意两条不同管线在完全相同的中性参数下都必须有显著可测的色彩/影调结构差异
         for i in 0..<signatures.count {
             for j in (i + 1)..<signatures.count {
                 let (eA, outA) = signatures[i]
@@ -1242,7 +1190,6 @@ struct GRFilmCoreTests {
         var stdRecipe = FilmRecipe.neutral
         stdRecipe.pipeline = .standard
 
-        // 1. 富士 Classic Neg.：暗部绿向冷翠青（更强 B/G 偏青）的扭转显著强于亮部树叶绿
         var cnRecipe = FilmRecipe.neutral
         cnRecipe.pipeline = .fujiClassicNeg
         let darkGreenIn = SIMD3<Float>(0.14, 0.34, 0.16)
@@ -1255,7 +1202,6 @@ struct GRFilmCoreTests {
         let brightCyanShift = (brightGreenCN.z - brightGreenCN.x) - (brightGreenStd.z - brightGreenStd.x)
         #expect(darkCyanShift > brightCyanShift + 0.015, "Classic Neg. 暗部绿冷翠偏移(\(darkCyanShift))应显著强于亮部绿(\(brightCyanShift))")
 
-        // 2. 富士 Classic Chrome：选择性压制高饱和红色纯度 + Color Chrome FX Blue 压深蓝天明度
         var ccRecipe = FilmRecipe.neutral
         ccRecipe.pipeline = .fujiClassicChrome
         let vividRed = SIMD3<Float>(0.84, 0.22, 0.20)
@@ -1272,7 +1218,6 @@ struct GRFilmCoreTests {
         let blueLumaCC = 0.229 * blueCC.x + 0.692 * blueCC.y + 0.079 * blueCC.z
         #expect(blueLumaCC < blueLumaStd - 0.025, "Classic Chrome FX Blue 应压深高饱和蓝天明度")
 
-        // 3. 理光正片 ISP：三次多项式曲线(pivot=0.44)压紧暗部同时提亮中亮通透度
         var grPosRecipe = FilmRecipe.neutral
         grPosRecipe.pipeline = .ricohPositive
         let grShadow = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(repeating: 0.22), recipe: grPosRecipe).y
@@ -1280,9 +1225,6 @@ struct GRFilmCoreTests {
         #expect(grShadow < 0.21, "GR Positive 暗部应低于线性基准: \(grShadow)")
         #expect(grUpper > 0.73, "GR Positive 中亮部应高于线性基准: \(grUpper)")
 
-        // 4. 柯达 Portra 400 (E-4050 + Endura RA-4) vs Kodachrome 64 (E-88 K-14 反转片)：
-        //    两者在 18% 中灰均严格锚定在 ~0.46 附近；而在暗部 (0.20) 与亮部 (0.80)，Portra 负片印相保留更多暗部与柔顺高光宽容度，
-        //    Kodachrome 64 反转片在暗部下潜更深、且高饱和红/蓝经 K-14 减色染料吸收后呈现更深邃的光学密度（更低明度）
         var portraRecipe = FilmRecipe.neutral
         portraRecipe.pipeline = .kodakPortraRA4
         var k14Recipe = FilmRecipe.neutral
@@ -1303,14 +1245,12 @@ struct GRFilmCoreTests {
         let k14RedLuma = 0.229 * k14Red.x + 0.692 * k14Red.y + 0.079 * k14Red.z
         #expect(k14RedLuma < portraRedLuma - 0.03, "Kodachrome 64 减色染料高饱和红应比 Portra 负片更深邃浓重: \(k14RedLuma) vs \(portraRedLuma)")
 
-        // 5. 理光 GR III 高反差黑白 (DPReview ColorChecker 实测灰阶)：严格无色且暗部深邃下潜
         var bwRecipe = FilmRecipe.neutral
         bwRecipe.pipeline = .ricohHiBW
         let bwDark = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(repeating: 0.20), recipe: bwRecipe)
         #expect(abs(bwDark.x - bwDark.y) < 1e-5 && abs(bwDark.y - bwDark.z) < 1e-5)
         #expect(bwDark.y < 0.04, "GR III Hi-BW 暗部下潜应贴合实测 ColorChecker 基准 (~0.016): \(bwDark.y)")
 
-        // 6. 校验 PCHIP 保单调样条精确过实测节点且在全部实测数据表上零过冲、严格单调
         #expect(abs(EmpiricalFilmData.fujiClassicChromeRelativeTone.evaluate(0.25) - 0.22688) < 1e-4)
         #expect(abs(EmpiricalFilmData.ricohGR3PositiveLuma.evaluate(0.50) - 0.48348) < 1e-4)
         #expect(abs(EmpiricalFilmData.ricohGR3NegativeLuma.evaluate(0.50) - 0.55650) < 1e-4)
@@ -1326,7 +1266,6 @@ struct GRFilmCoreTests {
             data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
             space: p3, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
         )!
-        // 深灰背景 + 中央高亮白块（同时测试锐利边缘微反差与极高光片基光晕）
         ctx.setFillColor(red: 0.22, green: 0.22, blue: 0.22, alpha: 1.0)
         ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
         ctx.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
@@ -1335,7 +1274,6 @@ struct GRFilmCoreTests {
 
         let pipeline = FilmRenderPipeline()
 
-        // 1. GR Hi-BW 开启强光晕 + 颗粒：全图必须保持严格无色（绝不能出现红色光晕污染）
         var bwRecipe = BuiltinPresets.ricohMoriyamaBW.recipe
         bwRecipe.halationAmount = 0.60
         bwRecipe.grainIntensity = 0.45
@@ -1348,14 +1286,12 @@ struct GRFilmCoreTests {
             }
         }
 
-        // 2. Portra 400 开启片基光晕：纯白高亮块外缘应呈现暖红橙物理片基散射 (R > B)
         var portraRecipe = BuiltinPresets.kodakPortra400.recipe
         portraRecipe.halationAmount = 0.55
         let portraOut = try #require(pipeline.renderGradedCGImage(from: testCG, recipe: portraRecipe, lutDimension: 17))
-        let haloPx = sampleRGBA(of: portraOut, x: 53, y: 80) // 紧贴纯白块左侧 3px 处
+        let haloPx = sampleRGBA(of: portraOut, x: 53, y: 80)
         #expect(Int(haloPx.r) > Int(haloPx.b) + 12, "Portra 400 极高光外缘未产生红橙片基光晕: \(haloPx)")
 
-        // 3. GR Positive 固有 28mm 微反差：白块外缘暗侧更压实（或亮侧更提亮），产生清晰的边缘局部反差增益
         let grRecipe = BuiltinPresets.ricohPositive.recipe
         let ciIn = CIImage(cgImage: testCG)
         let grNoSpatial = pipeline.applyFilmRecipe(to: ciIn, recipe: grRecipe, lutDimension: 17, applySpatialEffects: false)
@@ -1371,7 +1307,6 @@ struct GRFilmCoreTests {
 
     @Test("配方管线字段 JSON 向后兼容解码、全管线序列化往返、.cube 头部标识与 EXIF Engine 字段写入")
     func recipePipelineSerializationBackwardCompatAndExifCubeExport() throws {
-        // 1. 旧版无 pipeline 字段的彩色 / 黑白 JSON 向后兼容
         let legacyColorJSON = #"{"exposureEV":0.1,"contrast":0.2,"isMonochrome":false}"#.data(using: .utf8)!
         let decodedColor = try JSONDecoder().decode(FilmRecipe.self, from: legacyColorJSON)
         #expect(decodedColor.pipeline == .standard)
@@ -1380,7 +1315,6 @@ struct GRFilmCoreTests {
         let decodedMono = try JSONDecoder().decode(FilmRecipe.self, from: legacyMonoJSON)
         #expect(decodedMono.pipeline == .ricohHiBW)
 
-        // 2. 全部 8 种管线往返编解码与 .cube 头部标识
         for engine in FilmColorPipeline.allCases {
             var recipe = FilmRecipe.neutral
             recipe.pipeline = engine
@@ -1392,7 +1326,6 @@ struct GRFilmCoreTests {
             #expect(cubeText.contains("# Pipeline: \(engine.asciiIdentifier)"))
         }
 
-        // 3. EXIF UserComment 包含 Engine 字段并可被 PhotoFileInspector 准确解析
         let meta = PhotoCaptureMetadata(
             presetName: BuiltinPresets.kodakPortra400.name,
             recipe: BuiltinPresets.kodakPortra400.recipe
@@ -1464,7 +1397,6 @@ struct GRFilmCoreTests {
         let store = PresetStore(storageDirectory: tempDir, lutDimension: 17)
         let pipeline = FilmRenderPipeline()
 
-        // 1. SDR 直出 JPG
         let sdrJPEGBundle = try #require(pipeline.developCapturedPhoto(
             rawOrCompressedData: inputData,
             isRAW: false,
@@ -1486,11 +1418,9 @@ struct GRFilmCoreTests {
         #expect(sdrJPEGInfo.lensModel == "iPhone 16 Pro back camera 6.765mm f/1.78")
         #expect(abs((sdrJPEGInfo.latitude ?? 0) - 35.6595) < 1e-3)
 
-        // 2. 已有 JPG 传入 exportImageDataAsJPEG 时必须零重压缩原样直通
         let passthrough = try #require(pipeline.exportImageDataAsJPEG(from: sdrJPEGBundle.bakedData))
         #expect(passthrough == sdrJPEGBundle.bakedData)
 
-        // 3. SDR HEIC 按需导出为 JPG（保留 Display P3、EXIF 与 GPS）
         let sdrHEICBundle = try #require(pipeline.developCapturedPhoto(
             rawOrCompressedData: inputData,
             isRAW: false,
@@ -1513,7 +1443,6 @@ struct GRFilmCoreTests {
         #expect(exportedSDRInfo.lensModel == "iPhone 16 Pro back camera 6.765mm f/1.78")
         #expect(abs((exportedSDRInfo.latitude ?? 0) - 35.6595) < 1e-3)
 
-        // 4. HDR Gain Map 直出 JPG + HDR HEIC→JPG 转换（macOS 15+）
         if #available(macOS 15.0, *) {
             let rect = CGRect(x: 0, y: 0, width: w, height: h)
             let midBase = CIImage(color: CIColor(red: 0.22, green: 0.20, blue: 0.18, alpha: 1.0, colorSpace: linP3)!).cropped(to: rect)
@@ -1553,7 +1482,6 @@ struct GRFilmCoreTests {
             #expect(hdrJPEGInfo.lensModel == "iPhone 16 Pro back camera 6.765mm f/1.78")
             #expect(abs((hdrJPEGInfo.latitude ?? 0) - 35.6595) < 1e-3)
 
-            // HDR HEIC -> 按需导出 JPG 同样保留 ISO Gain Map、P3 与 EXIF/GPS
             let hdrHEICBundle = try #require(pipeline.developCapturedPhoto(
                 rawOrCompressedData: hdrInputHEIC,
                 isRAW: false,

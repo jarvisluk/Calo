@@ -3,7 +3,6 @@ import SwiftUI
 import UIKit
 import GRFilmCore
 
-/// 二级菜单：原生 iOS 暗色抽屉风格的胶片预设选择器（全范围 Dynamic Type 缩放 + 原生列表行高亮 + 原生按钮样式）
 public struct PresetPickerSheet: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -26,7 +25,6 @@ public struct PresetPickerSheet: View {
     public var body: some View {
         NavigationStack {
             List {
-                // 若一级界面有现场微调，提供原生按钮操作栏（大字号下自动纵向换行避免截断）
                 if presetStore.hasLiveRecipeModifications {
                     Section {
                         ViewThatFits(in: .horizontal) {
@@ -45,12 +43,10 @@ public struct PresetPickerSheet: View {
                     }
                 }
 
-                // 0. 默认项：无预设（标准原色）
                 Section {
                     neutralPresetRow
                 }
 
-                // 1. 用户自定义直出预设
                 if !presetStore.userPresets.isEmpty {
                     Section(L10n.tr("presets.my_presets")) {
                         ForEach(presetStore.userPresets) { preset in
@@ -65,7 +61,6 @@ public struct PresetPickerSheet: View {
                     }
                 }
 
-                // 2. 内置胶片预设库
                 Section(L10n.tr("presets.ricoh_gr")) {
                     ForEach(BuiltinPresets.filmPresets.filter { $0.inspiration == .ricohGR }) { preset in
                         presetRow(preset)
@@ -84,7 +79,6 @@ public struct PresetPickerSheet: View {
                     }
                 }
 
-                // 3. 深度调色台入口
                 Section {
                     Button {
                         Haptics.tap()
@@ -277,7 +271,6 @@ public struct PresetPickerSheet: View {
     }
 }
 
-/// 预设品牌官方 Logo 徽标（理光 RICOH / 富士 FUJI / 柯达 KODAK 矢量标，原色与自定义预设使用清晰系统图标）
 struct PresetBrandBadgeView: View {
     enum Kind: Equatable {
         case neutral

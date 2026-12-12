@@ -4,13 +4,11 @@ import UIKit
 import simd
 import GRFilmCore
 
-/// 苹果原生相机标准激活黄（与系统 Camera / Photos 编辑界面严格一致）
 public extension Color {
     static let appleCameraYellow = Color(uiColor: .systemYellow)
     static let appleElevatedSurface = Color(uiColor: .secondarySystemGroupedBackground)
 }
 
-/// 取景画面与样张上方的无玻璃态高对比度暗色承托样式（避免玻璃态在画面上折射/泛白导致文字消失或干扰色彩判断）
 public extension View {
     nonisolated func viewfinderScrimSurface<S: InsettableShape>(
         in shape: S,
@@ -23,7 +21,6 @@ public extension View {
     }
 }
 
-/// 相机界面统一触控按压反馈样式（保持稳定视图身份，绝不在切换状态时销毁/重建按钮导致文字闪失）
 public struct CameraPressButtonStyle: ButtonStyle {
     public var pressedScale: CGFloat = 0.94
 
@@ -39,15 +36,11 @@ public struct CameraPressButtonStyle: ButtonStyle {
     }
 }
 
-/// 苹果原生照片（Apple Photos）风格的圆形参数调节钮：
-/// - 全部字号与圆环尺寸跟随系统 Dynamic Type 缩放
-/// - 使用原生 `.buttonStyle(.borderless)` 保留系统按压高亮反馈
 public struct AppleCircularDialButton: View {
     let title: String
     let symbol: String
     let isSelected: Bool
     let isModified: Bool
-    /// 相对基准值的归一化偏移，范围 [-1.0, +1.0]；0 表示未偏离基准
     let normalizedDelta: Float
     let action: () -> Void
 
@@ -84,7 +77,6 @@ public struct AppleCircularDialButton: View {
                             lineWidth: 1.25
                         )
 
-                    // 苹果照片同款正负环形进度弧（从顶部 12 点钟起笔）
                     if isModified {
                         let mag = CGFloat(min(1.0, max(0.04, abs(normalizedDelta))))
                         Circle()
@@ -127,7 +119,6 @@ public struct AppleCircularDialButton: View {
     }
 }
 
-/// 苹果原生相机 / 照片编辑风格的精密垂直刻度标尺（跟随系统字号缩放热区高度 + 双击恢复默认 + 机械触觉震动）
 public struct PrecisionRulerSlider: View {
     @Binding var value: Float
     let range: ClosedRange<Float>
@@ -170,7 +161,6 @@ public struct PrecisionRulerSlider: View {
         self.onDoubleTapReset = onDoubleTapReset
     }
 
-    /// 是否将基准原点严格锁定在标尺正中（当基准严格位于区间内部时启用分段线性中心映射，区间端点则回退线性映射）
     private var usesCenteredBaseline: Bool {
         let span = range.upperBound - range.lowerBound
         guard span > 1e-5 else { return false }
@@ -388,7 +378,6 @@ public struct PrecisionRulerSlider: View {
         let ratio = Float(clampedX / width)
         let baseRatio = Float(normalizedPosition(for: baseline))
 
-        // 在归一化轨道空间做零点吸附滞回防抖：左右进入/退出物理距离严格对称，绝不跳变抖动
         let snapRatioThreshold: Float = snappedToBaseline ? 0.024 : 0.014
         let nearBase = abs(ratio - baseRatio) < snapRatioThreshold
         var nextVal = value(forNormalizedRatio: ratio)
@@ -421,7 +410,6 @@ public struct PrecisionRulerSlider: View {
     }
 }
 
-/// 苹果 Photographic Styles 风格二维白平衡点阵面板（B 冷蓝 ↔ A 暖琥珀 × G 青绿 ↔ M 洋红）
 public struct WhiteBalanceMatrixPad: View {
     @Binding var xValue: Float
     @Binding var yValue: Float
@@ -708,7 +696,6 @@ public struct WhiteBalanceMatrixPad: View {
     }
 }
 
-/// 苹果暗色精工风格 360° 色调分离色轮（全部文案跟随 Dynamic Type 缩放 + 双击复位）
 public struct ColorGradingWheel: View {
     @Binding var rgbTint: SIMD3<Float>
     let title: String
@@ -947,9 +934,6 @@ public struct ColorGradingWheel: View {
     }
 }
 
-/// 苹果相机风格对数无极变焦刻度尺（1.0× ~ 10.0× / 26mm ~ 260mm）：
-/// - 对数映射保证 26mm–52mm 与 52mm–260mm 手感同样细腻
-/// - 全经典焦段（1× / 1.5× / 2× / 5× / 10×）带归一化对数滞回磁吸与清脆机械顿挫震动，支持单击跳档与双击归回 1.0×
 public struct ContinuousZoomRuler: View {
     let zoomFactor: CGFloat
     let minZoom: CGFloat
@@ -1058,7 +1042,6 @@ public struct ContinuousZoomRuler: View {
                             ctx.stroke(p, with: .color(color), lineWidth: isMajor ? 1.2 : 1.0)
                         }
 
-                        // 经典焦段磁吸定位点（首尾点内缩防边缘半裁）
                         let dotY = size.height * 0.62
                         for anchor in visibleAnchors {
                             let isAtAnchor = abs(zoomFactor - anchor.zoom) < max(0.035, anchor.zoom * 0.022)
@@ -1073,7 +1056,6 @@ public struct ContinuousZoomRuler: View {
                         }
                     }
 
-                    // 经典焦段微标（1× / 1.5× / 2× / 5× / 10×）清晰标示每个磁吸卡位
                     ForEach(visibleAnchors, id: \.zoom) { anchor in
                         let ax = normalized(for: anchor.zoom) * width
                         let isAtAnchor = abs(zoomFactor - anchor.zoom) < max(0.035, anchor.zoom * 0.022)
@@ -1215,7 +1197,6 @@ public struct ContinuousZoomRuler: View {
         var target = zoom(forNormalized: t)
         var hitAnchor: CGFloat? = nil
 
-        // 1. 若当前已磁吸在某经典焦段，使用更宽的退出阈值形成清晰阻尼感
         if let currentSnapped = snappedAnchor {
             let currentAnchorT = normalized(for: currentSnapped)
             if abs(t - currentAnchorT) < anchorExitRadius {
@@ -1224,7 +1205,6 @@ public struct ContinuousZoomRuler: View {
             }
         }
 
-        // 2. 未锁定时检查是否进入任意经典焦段磁吸区（1× / 1.5× / 2× / 5× / 10×）
         if hitAnchor == nil {
             for anchor in visibleAnchors {
                 let anchorT = normalized(for: anchor.zoom)
@@ -1243,7 +1223,6 @@ public struct ContinuousZoomRuler: View {
                 Haptics.zoomDetent()
             }
         } else {
-            // 3. 若单帧高速划过某经典焦段且未停留，依然补发一次清脆卡位震动
             let crossedAnchor: CGFloat? = {
                 guard !animated, let prevT else { return nil }
                 let low = min(prevT, t)

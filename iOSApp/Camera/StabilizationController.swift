@@ -3,13 +3,7 @@ import Foundation
 import AVFoundation
 import GRFilmCore
 
-/// 遵循 Apple AVFoundation 标准行为的拍照设置、分辨率与防抖控制器：
-/// - 静态拍照始终走标准 `AVCapturePhotoSettings`（由系统硬件光学防抖 OIS 自动保障，绝不滥用 Bracket 破坏现代 ISP 与画质）
-/// - 严格区分 `HEIF` / `Apple ProRAW` / `Bayer RAW`，绝不因切换其他开关在格式间暗中横跳
-/// - 按硬件 48MP 能力与 `secondaryNativeResolutionZoomFactors` 动态协商每帧 `maxPhotoDimensions`（1×/原生 2× 用 12MP，1.5× 超采样请求 48MP）
-/// - 如实将 `photoQualityPrioritization` 映射为计算摄影质量档位，将 `preferredVideoStabilizationMode` 限定为取景器视频流防抖
 public enum StabilizationController {
-
     public struct DeviceCapabilities: Sendable {
         public let supportsProRAW: Bool
         public let supportsBayerRAW: Bool
@@ -47,15 +41,12 @@ public enum StabilizationController {
                 Int64($0.width) * Int64($0.height) < Int64($1.width) * Int64($1.height)
             }
 
-        // 标准 12MP（≤16MP，避开需 autoDeferredPhotoDelivery 才会真正生效的 24MP 档位）
         let standard12MP = fourByThree.last { Int64($0.width) * Int64($0.height) <= 16_000_000 }
             ?? fourByThree.first
             ?? supportedDims.first
 
-        // 48MP 高像素档位（≥40MP，如 8064×6048）
         let full48MP = fourByThree.last { Int64($0.width) * Int64($0.height) >= 40_000_000 }
 
-        // 检查传感器是否支持硬件 Secondary Native 2× 中心点对点 12MP 读出
         let nativeZooms = device?.activeFormat.secondaryNativeResolutionZoomFactors ?? []
         let supportsHardware2x = nativeZooms.contains { abs($0 - 2.0) < 0.05 }
 
@@ -184,12 +175,10 @@ public enum StabilizationController {
             expectsProRAW = false
         }
 
-        // iOS 16+ 按本帧焦段策略精确请求 maxPhotoDimensions（绝不超过 photoOutput.maxPhotoDimensions，且必须匹配 supportedMaxPhotoDimensions）
         let outputMax = photoOutput.maxPhotoDimensions
         if outputMax.width > 0 && outputMax.height > 0 {
             let desiredDim: CMVideoDimensions? = {
                 if expectsRAW && !expectsProRAW {
-                    // 纯 Bayer RAW 仅支持 12MP 原生传感器尺寸
                     return caps.standard12MPDimensions
                 }
                 if zoomPlan?.captureTier == .full48MP, let dim48 = caps.full48MPDimensions {
@@ -208,7 +197,6 @@ public enum StabilizationController {
             }
         }
 
-        // 严格遵循 AVFoundation 约束：纯 Bayer RAW 仅支持 .speed；HEIF 与 ProRAW 支持全部优先级；48MP 至少需要 .balanced
         if !expectsRAW || expectsProRAW {
             var desired: AVCapturePhotoOutput.QualityPrioritization
             switch config.qualityMode {

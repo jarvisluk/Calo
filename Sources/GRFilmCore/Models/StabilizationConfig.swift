@@ -1,13 +1,9 @@
 import Foundation
 import CoreGraphics
 
-/// 静态拍照采集格式模式（严格区分 HEIF、Apple ProRAW 与纯 Bayer RAW，绝不暗中跨格式跳变）
 public enum CaptureFormatMode: String, Codable, CaseIterable, Sendable {
-    /// Display P3 广色域 HEIF（默认：充分利用 Apple 硬件光学防抖 + Smart HDR / Deep Fusion，所见即所得）
     case heif = "HEIF"
-    /// Apple ProRAW 12-bit 线性 DNG（仅在支持 ProRAW 的机型可用，保留宽容度同时去过度锐化）
     case proRAW = "ProRAW"
-    /// 纯传感器 Bayer RAW 12-bit DNG（最小化 ISP 介入，适合追求原始传感器质感）
     case bayerRAW = "RAW"
 
     public var shortBadge: String {
@@ -53,13 +49,9 @@ public enum RAWDevelopMode: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// 静态抓拍计算摄影优先级（如实对应 AVFoundation `photoQualityPrioritization`）
 public enum PhotoQualityMode: String, Codable, CaseIterable, Sendable {
-    /// 单帧高速优先（延迟最低，最少多帧合成涂抹，适合抓拍）
     case speed = "SPEED"
-    /// 速度与画质均衡（默认推荐）
     case balanced = "BALANCED"
-    /// 最高画质多帧融合（暗光更纯净，快门后处理略慢）
     case quality = "QUALITY"
 
     public var displayTitle: String {
@@ -79,7 +71,6 @@ public enum PhotoQualityMode: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// 取景器电子防抖档位（仅作用于实时视频预览流，默认关闭以保证取景视野与成片 1:1 零裁切一致）
 public enum ViewfinderStabilizationMode: String, Codable, CaseIterable, Sendable {
     case off = "OFF"
     case standard = "STANDARD"
@@ -92,11 +83,8 @@ public enum ViewfinderStabilizationMode: String, Codable, CaseIterable, Sendable
     }
 }
 
-/// 变焦超分采样成片输出策略（主要控制 48MP 机型在 1.5× 时的最终输出分辨率）
 public enum SuperSamplingOutputMode: String, Codable, CaseIterable, Sendable {
-    /// 48MP 中心 1.5× 裁切（21.7MP）后在线性光空间下 Lanczos 超采样降采至标准 12MP（画质扎实、体积小、各焦段尺寸一致）
     case supersampled12MP = "SUPERSAMPLED_12MP"
-    /// 48MP 中心 1.5× 裁切后直接保留 21.7MP（5376×4032）原生像素直出
     case highResCrop = "HIGH_RES_CROP"
 
     public var displayTitle: String {
@@ -111,13 +99,9 @@ public enum SuperSamplingOutputMode: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// 照片 HDR（ISO 21496-1 / Apple 自适应增益图）拍摄与直出模式
 public enum PhotoHDRMode: String, Codable, CaseIterable, Sendable {
-    /// 关闭 HDR，输出标准动态范围 (SDR) Display P3 成片
     case off = "OFF"
-    /// 标准 HDR：自然胶片高光肩部 + 自适应增益图（默认推荐，兼容 iOS 相册与 SDR 设备回退）
     case standard = "STANDARD"
-    /// 鲜明 HDR：保留更宽广的 XDR 高光动态范围余量
     case vivid = "VIVID"
 
     public var isEnabled: Bool {
@@ -140,7 +124,6 @@ public enum PhotoHDRMode: String, Codable, CaseIterable, Sendable {
         }
     }
 
-    /// 光学 HDR 重建允许的线性峰值余量上限
     public var maxHeadroom: Float {
         switch self {
         case .off: return 1.0
@@ -149,7 +132,6 @@ public enum PhotoHDRMode: String, Codable, CaseIterable, Sendable {
         }
     }
 
-    /// 传感器真实高光增益注入强度
     public var gainStrength: Float {
         switch self {
         case .off: return 0.0
@@ -158,7 +140,6 @@ public enum PhotoHDRMode: String, Codable, CaseIterable, Sendable {
         }
     }
 
-    /// 无原生增益图底片（如普通 SDR JPEG/HEIF）下的高光立体感扩展余量
     public var syntheticHeadroom: Float {
         switch self {
         case .off: return 1.0
@@ -167,7 +148,6 @@ public enum PhotoHDRMode: String, Codable, CaseIterable, Sendable {
         }
     }
 
-    /// CIRAWFilter 线性扩展动态范围系数
     public var rawEDRAmount: Float {
         switch self {
         case .off: return 0.0
@@ -177,21 +157,15 @@ public enum PhotoHDRMode: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// 传感器采集分辨率档位
 public enum ZoomCaptureTier: String, Equatable, Sendable {
     case standard12MP
     case full48MP
 }
 
-/// 冲印阶段中心裁切与超分采样后处理策略
 public enum ZoomPostProcessMode: Equatable, Sendable {
-    /// 已由硬件变焦完成构图（1× 或硬件原生 2× 或关闭超采时的标准变焦）
     case none
-    /// 仅做精确中心裁切，保留裁切后原生像素尺寸
     case cropOnly(factor: CGFloat)
-    /// 48MP 中心裁切后在线性光下用 Lanczos 超采样降采至目标长边（如系统回退 12MP 则平滑超分回 12MP）
     case cropAndSupersample(factor: CGFloat, targetLongEdge: CGFloat, allowMetalFXFallback: Bool)
-    /// 12MP 传感器底片中心裁切后用 MetalFX 或线性光 Lanczos 超分放大回原始尺寸
     case cropAndUpscale(factor: CGFloat, useMetalFX: Bool)
 
     public var cropFactor: CGFloat {
@@ -206,11 +180,8 @@ public enum ZoomPostProcessMode: Equatable, Sendable {
     }
 }
 
-/// 变焦与超分采样决策计划（纯值类型、与 AVFoundation 解耦，供实时取景、静态拍照与单测共享单一事实来源）
 public struct ZoomSuperSamplingPlan: Equatable, Sendable {
-    /// 48MP 模式暗光回退 ISO 门限（超过时自动改走 12MP 四合一多帧融合以控制噪点）
     public static let lowLight48MPISOThreshold: Float = 2400.0
-    /// 标准 12MP 4:3 长边像素
     public static let standard12MPLongEdge: CGFloat = 4032.0
 
     public let requestedZoomFactor: CGFloat
@@ -244,7 +215,6 @@ public struct ZoomSuperSamplingPlan: Equatable, Sendable {
         return String(format: "%.1f×", rounded)
     }
 
-    /// 将开启软件裁切取景时的归一化点击坐标 `(vx, vy) ∈ [0,1]²` 映射为后置竖屏传感器的 `devicePoint`
     public static func mapViewfinderPointToDevicePoint(
         _ normalizedViewPoint: CGPoint,
         softwareCropFactor: CGFloat
@@ -272,7 +242,6 @@ public struct ZoomSuperSamplingPlan: Equatable, Sendable {
         let zoom = max(1.0, requestedZoomFactor)
         let label = formatZoomLabel(zoom)
 
-        // 1. 1× 广角原生：始终走标准 12MP 管线
         if zoom <= 1.02 {
             return ZoomSuperSamplingPlan(
                 requestedZoomFactor: 1.0,
@@ -284,7 +253,6 @@ public struct ZoomSuperSamplingPlan: Equatable, Sendable {
             )
         }
 
-        // 2. 纯 Bayer RAW：AVFoundation 严格要求 videoZoomFactor == 1.0，必须走虚拟取景 + 冲印裁切防止崩溃
         if formatMode == .bayerRAW {
             if superSamplingEnabled {
                 return ZoomSuperSamplingPlan(
@@ -310,7 +278,6 @@ public struct ZoomSuperSamplingPlan: Equatable, Sendable {
             }
         }
 
-        // 3. 用户关闭超分采样开关：直接走硬件变焦 + 标准 12MP
         if !superSamplingEnabled {
             return ZoomSuperSamplingPlan(
                 requestedZoomFactor: zoom,
@@ -326,7 +293,6 @@ public struct ZoomSuperSamplingPlan: Equatable, Sendable {
             && qualityMode != .speed
             && (currentISO <= 0 || currentISO <= lowLight48MPISOThreshold)
 
-        // 4. 2× 及以上档位：优先命中硬件 Secondary Native 2× 传感器点对点 12MP 读出
         if zoom >= 1.95 {
             if supportsHardware2xNative && abs(zoom - 2.0) < 0.05 {
                 return ZoomSuperSamplingPlan(
@@ -383,7 +349,6 @@ public struct ZoomSuperSamplingPlan: Equatable, Sendable {
             )
         }
 
-        // 5. 1.5× 中焦主力超采样档位：硬件锁定 1.0×，避免 AVFoundation 非原生焦段静默降级
         if supports48MP {
             if canUse48MPNow {
                 switch outputMode {
@@ -439,7 +404,6 @@ public struct ZoomSuperSamplingPlan: Equatable, Sendable {
     }
 }
 
-/// 成片导出封装格式（HEIC 高效省空间；JPG 通用兼容全平台；两种格式均完整支持 Display P3、EXIF/GPS 与自适应 HDR 增益图）
 public enum PhotoExportFormat: String, Codable, CaseIterable, Sendable {
     case heic = "HEIC"
     case jpeg = "JPEG"
@@ -466,7 +430,6 @@ public enum PhotoExportFormat: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// 相机采集与防抖配置（遵循 Apple AVFoundation 标准行为，绝不滥用 Bracket 破坏正常画质）
 public struct CapturePipelineConfig: Codable, Equatable, Sendable {
     public var formatMode: CaptureFormatMode
     public var exportFormat: PhotoExportFormat
@@ -536,7 +499,6 @@ public struct CapturePipelineConfig: Codable, Equatable, Sendable {
     }
 }
 
-/// 硬件能力与采集运行态遥测（如实反馈当前机型支持情况与最近一次成片的硬件 OIS、超采样与定位状态）
 public struct CaptureRuntimeTelemetry: Equatable, Sendable {
     public var supportsProRAW: Bool
     public var supportsBayerRAW: Bool

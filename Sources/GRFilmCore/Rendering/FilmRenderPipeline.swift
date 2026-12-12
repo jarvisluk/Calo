@@ -10,7 +10,6 @@ import MetalFX
 import UniformTypeIdentifiers
 import simd
 
-/// 一次拍照冲洗产生的完整产物（单遍解码，零重复解 RAW，格式与扩展名严格一致）
 public struct DevelopedPhotoBundle: Sendable {
     public let bakedData: Data
     public let bakedFileExtension: String
@@ -45,7 +44,6 @@ public struct DevelopedPhotoBundle: Sendable {
     }
 }
 
-/// 单遍解码得到的 SDR / 光学 HDR 源图像对（供静态直出冲印与全屏调色台复用）
 public struct DecodedPhotoSources: @unchecked Sendable {
     public let sdr: CIImage
     public let hdr: CIImage?
@@ -65,13 +63,6 @@ public struct DecodedPhotoSources: @unchecked Sendable {
     }
 }
 
-/// 统一 Metal + Core Image 广色域线性渲染管线（实时取景、静态直出、调色台、单测全部共用单一事实来源）
-///
-/// 关键设计遵循 Apple 官方 Core Image 最佳实践：
-/// - `workingColorSpace`: `extendedLinearDisplayP3` + `.RGBAh`（16-bit 浮点线性光，保留 RAW 高光动态范围与 Display P3 广色域）
-/// - `outputColorSpace`: `displayP3`（完整匹配 iPhone 摄像头与广色域 OLED 屏幕）
-/// - 与 `MTKView` 共享同一个 `MTLDevice` 和 `MTLCommandQueue`（通过 `CIContext(mtlCommandQueue:)`）
-/// - 导出 HEIC 严格使用无 Alpha 通道（`noneSkipLast`）并完整保留 EXIF / TIFF / GPS 元数据与 Display P3 ICC 配置文件
 public final class FilmRenderPipeline: @unchecked Sendable {
     public let metalDevice: MTLDevice?
     public let commandQueue: MTLCommandQueue?
@@ -130,7 +121,6 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         ])
     }
 
-    /// 当前 GPU 是否支持 Apple MetalFX 空间超分（用于 12MP 老机型或暗光回退的轻量边缘增强）
     public var supportsMetalFXSpatialScaling: Bool {
         #if canImport(MetalFX)
         if let device = metalDevice {
@@ -140,7 +130,6 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         return false
     }
 
-    // MARK: - 0. 变焦中心裁切与线性光超分采样（48MP→12MP Lanczos 真超采样 / MetalFX 空间超分）
     public func applyZoomPostProcess(
         _ mode: ZoomPostProcessMode,
         to inputImage: CIImage
@@ -159,7 +148,6 @@ public final class FilmRenderPipeline: @unchecked Sendable {
             let croppedLongEdge = max(croppedSize.width, croppedSize.height)
             guard croppedLongEdge > 0 else { return cropped }
 
-            // 1) 48MP 有效裁切像素高于目标长边（如 1.5× 裁出 5376×4032 > 4032）：在线性光下做 Lanczos 真超采样降采
             if croppedLongEdge > targetLongEdge + 1.0 {
                 let scale = targetLongEdge / croppedLongEdge
                 let targetSize = CGSize(
@@ -169,12 +157,10 @@ public final class FilmRenderPipeline: @unchecked Sendable {
                 return lanczosScale(cropped, to: targetSize)
             }
 
-            // 2) 恰好 1:1 传感器原生像素（如 48MP 2× 裁出 4032×3024）：零插值直通
             if abs(croppedLongEdge - targetLongEdge) <= 1.0 {
                 return cropped
             }
 
-            // 3) 若系统因暗光/热节流实际回退到 12MP 底片，则平滑超分回原图尺寸，保证成片不缩水
             let originalLongEdge = max(originalSize.width, originalSize.height)
             let fallbackLongEdge = min(originalLongEdge, targetLongEdge)
             guard croppedLongEdge < fallbackLongEdge - 1.0 else {
@@ -238,7 +224,6 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         let aspectRatio = scaleX / max(1e-6, scaleY)
 
         let filter = CIFilter.lanczosScaleTransform()
-        // 先 clamp 边缘避免 Lanczos 多瓣卷积将画外零值混入四边形成暗框
         filter.inputImage = normalized.clampedToExtent()
         filter.scale = Float(scaleY)
         filter.aspectRatio = Float(aspectRatio)
@@ -314,7 +299,6 @@ public final class FilmRenderPipeline: @unchecked Sendable {
             ? image
             : image.transformed(by: CGAffineTransform(translationX: -extent.origin.x, y: -extent.origin.y))
 
-        // 在线性 Display P3 16-bit 浮点空间送入 MetalFX Spatial Scaler，避免伽马空间锐化偏色
         ciContext.render(
             normalized,
             to: inTex,
@@ -345,7 +329,6 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         #endif
     }
 
-    // MARK: - 1. 核心胶片渲染图（Display P3 33³ 3D LUT + 可选干净空间光学特效）
     public func applyFilmRecipe(
         to inputImage: CIImage,
         recipe: FilmRecipe,
@@ -356,7 +339,6 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         let extent = inputImage.extent
         guard !extent.isEmpty, !extent.isInfinite else { return inputImage }
 
-        // 无预设且无任何调节时直通原图，零 LUT 插值损耗、100% 保留 Display P3 原片像素
         if recipe == .neutral {
             return inputImage.cropped(to: extent)
         }
@@ -382,7 +364,6 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         return image.cropped(to: extent)
     }
 
-    // MARK: - 2. 实时相机取景帧处理（直接读取锁保护快照，零数组分配）
     public func processPreviewPixelBuffer(
         _ pixelBuffer: CVPixelBuffer,
         snapshot: ActivePresetRenderSnapshot
@@ -397,7 +378,6 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         )
     }
 
-    // MARK: - 3. 调色台交互预览（支持 17³ 快速拖动预览、33³ 精细渲染、自适应 HDR 与直方图）
     public func renderGradedCGImage(
         from sourceCGImage: CGImage,
         recipe: FilmRecipe,
@@ -415,7 +395,6 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         return materializeCGImage(from: output, extent: input.extent)
     }
 
-    /// 调色台专用：同时输出经过胶片 LUT + 自适应 HDR 重建的显示图像与高精度直方图
     public func renderGradedPreviewCGImage(
         from sdrCGImage: CGImage,
         sourceHDRCIImage: CIImage? = nil,
@@ -464,7 +443,6 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         return (resolvedCG, isHDR, isHDR ? result.achievedHeadroom : 1.0, histogram)
     }
 
-    /// 胶片管线 + 自适应 HDR 增益图线性高光重建（先精确套用胶片色彩科学，再在光学高光处注入线性余量）
     public func applyFilmRecipeWithHDR(
         toSDR sdrInput: CIImage,
         hdrInput: CIImage?,
@@ -723,7 +701,6 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         return nil
     }
 
-    // MARK: - 5. 静态拍摄单遍冲印（一次解码同时生成：无 Alpha 广色域 HEIC/HDR Gain Map 成片 + 副底片 + 缩略图）
     public func developCapturedPhoto(
         rawOrCompressedData: Data,
         isRAW: Bool,
@@ -753,10 +730,8 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         let sourceExtent = decodedSources.sdr.extent
         guard sourceExtent.width > 0, sourceExtent.height > 0 else { return nil }
 
-        // 1. 提取传感器原生 EXIF / TIFF / GPS / IPTC / MakerApple 元数据
         let rawMetadata = extractMetadataProperties(from: rawOrCompressedData, fallbackCIImage: decodedSources.sdr)
 
-        // 2. 先做精确中心裁切与线性光超分采样，再套胶片 LUT 与空间特效（保证暗角/颗粒与取景器 1:1 所见即所得）
         let baseSDR = normalizeOrigin(applyZoomPostProcess(zoomPostProcess, to: decodedSources.sdr))
         let baseHDR = decodedSources.hdr.map { normalizeOrigin(applyZoomPostProcess(zoomPostProcess, to: $0)) }
         let baseLegacyGainMap = decodedSources.legacyGainMap.map {
@@ -765,7 +740,6 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         let extent = baseSDR.extent
         guard extent.width > 0, extent.height > 0 else { return nil }
 
-        // 3. 应用胶片直出管线（并在开启 HDR 时从传感器光学高光重建线性余量）
         let cube = store.cubeData(for: preset)
         let filmResult = applyFilmRecipeWithHDR(
             toSDR: baseSDR,
@@ -780,7 +754,6 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         let finalIsHDR = hdrMode.isEnabled && filmResult.achievedHeadroom > 1.03
         let finalHeadroom: Float = finalIsHDR ? filmResult.achievedHeadroom : 1.0
 
-        // 4. 合并完整摄影元数据（GPS / 时区 / 像素尺寸 / 裁切焦距 / 白平衡 / HDR / 胶片配方与 IPTC）
         var resolvedMeta = captureMetadata ?? PhotoCaptureMetadata(
             presetName: preset.name,
             recipe: preset.recipe,
@@ -797,7 +770,6 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         }
         let finalMetadata = resolvedMeta.merge(into: rawMetadata, outputPixelSize: extent.size)
 
-        // 5. 编码无 Alpha 的 Display P3 HEIC 或 JPEG（HDR 模式下内嵌 ISO 21496-1 / Apple 自适应 Gain Map）
         let preferHEIC = (exportFormat == .heic)
         let encoded: (data: Data, fileExtension: String)?
         if finalIsHDR {
@@ -822,7 +794,6 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         }
         guard let encoded else { return nil }
 
-        // 6. 从同一份已裁切/超采样底图直接缩放生成 2048px Display P3 副底片（绝不二次解 RAW！并尽量保留光学 HDR 增益图与 EXIF/GPS）
         let masterPreviewCG = renderScaledCGImage(from: baseSDR, maxEdge: masterMaxDimension)
         let masterJPEGData: Data = {
             var masterMeta = sanitizeOrientationMetadata(finalMetadata)
@@ -869,7 +840,6 @@ public final class FilmRenderPipeline: @unchecked Sendable {
             return encoded.data
         }()
 
-        // 7. 生成轻量成片缩略图（供快门左下角按钮即刻显示，避免主线程解码 12MP/48MP 大图）
         let thumbCG = renderScaledCGImage(from: filmResult.sdr, maxEdge: thumbnailMaxDimension)
 
         return DevelopedPhotoBundle(
@@ -885,7 +855,6 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         )
     }
 
-    /// 便捷直出方法（供 CLI / 测试与单图重冲使用）
     public func renderStraightOutOfCameraPhoto(
         rawOrCompressedData: Data,
         isRAW: Bool,
@@ -914,7 +883,6 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         )?.bakedData
     }
 
-    // MARK: - 无 Alpha 广色域 HEIC/JPEG 编码（含 ISO 21496-1 自适应 HDR 增益图）+ 元数据保留
     internal func encodeAdaptiveHDRImage(
         sdr: CIImage,
         hdr: CIImage,
@@ -1002,7 +970,6 @@ public final class FilmRenderPipeline: @unchecked Sendable {
 
     internal func sanitizeOrientationMetadata(_ metadata: [String: Any]) -> [String: Any] {
         var sanitizedMeta = metadata
-        // 像素已在解码时旋转正向，必须将 Orientation 重置为 1 防止相册二次旋转
         sanitizedMeta[kCGImagePropertyOrientation as String] = 1
         if var tiff = sanitizedMeta[kCGImagePropertyTIFFDictionary as String] as? [String: Any] {
             tiff[kCGImagePropertyTIFFOrientation as String] = 1
@@ -1021,7 +988,6 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         guard let cgRaw = materializeCGImage(from: ciImage, extent: extent) else {
             return nil
         }
-        // 零拷贝去掉 Alpha 标记（RGBA8 -> noneSkipLast），避免 HEIC 额外写入 1 路 Alpha 平面导致体积暴涨 4 倍
         let opaqueCG = stripAlphaFlagZeroCopy(cgRaw) ?? cgRaw
         let sanitizedMeta = sanitizeOrientationMetadata(metadata)
 
@@ -1104,7 +1070,6 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         var result: [String: Any] = [:]
         if let src = CGImageSourceCreateWithData(data as CFData, nil),
            let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any] {
-            // 只保留摄影与设备相关字典，剔除容器级尺寸/旧色彩配置避免与新图冲突
             let keepKeys: [CFString] = [
                 kCGImagePropertyExifDictionary,
                 kCGImagePropertyExifAuxDictionary,
@@ -1204,7 +1169,6 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         return nil
     }
 
-    /// 纯原生 Swift SIMD 三线性 3D LUT 光栅化回退（用于无 GPU 沙盒校验）
     public func rasterizeWithPureSwiftSIMD(
         source: CGImage,
         cubeData: Data,

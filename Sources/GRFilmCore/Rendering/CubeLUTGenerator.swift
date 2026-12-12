@@ -1,66 +1,46 @@
 import Foundation
 import simd
 
-/// 3D LUT 色彩空间定义（App 内默认 Display P3 广色域以匹配 iPhone 传感器与屏幕；导出通用 `.cube` 时可选 sRGB）
 public enum LUTColorSpace: String, Codable, Sendable {
     case displayP3
     case sRGB
 }
 
-/// 纯原生 Swift SIMD 多管线色彩科学解算器与 33³ 3D LUT (.cube / CoreImage Float32 Cube) 烘焙器
-///
-/// 按 `FilmRecipe.pipeline` 分发至各自独立的色彩科学管线实现（均在物理线性光 / 对数密度 / OKLab 空间解算）：
-/// - `.standard`: Display P3 线性光 + OKLab 现代感知均匀管线
-/// - `.ricohPositive`: 理光 GR 正片 ISP（亮度域三次多项式曲线 + 亮度归一化 RGB 重建 + 非对称低中调钟形饱和 + 后置 3×3 矩阵）
-/// - `.ricohNegative`: 理光 GR 负片 ISP（宽容度暗部提拉与柔和高光肩部 + D_min 哑光相纸底座 + 模拟彩度软限幅）
-/// - `.ricohHiBW`: 理光森山银盐迫冲黑白（线性光学色镜卷积 + 迫冲银盐陡峭对数 H&D 密度曲线）
-/// - `.fujiClassicChrome`: 富士 Classic Chrome（线性前置色度矩阵 + 解耦 H/S-Tone + 红轴选择性压缩 + Color Chrome FX Blue）
-/// - `.fujiClassicNeg`: 富士 Classic Neg.（线性前置色度矩阵 + 明度×色相二维非线性扭转 + 高反差 H/S-Tone）
-/// - `.kodakPortraRA4`: 柯达 C-41 负片乳剂 + RA-4 相纸印相（三层非对称 log10 H&D → CMY 密度域 DIR 层间抑制 → Endura 相纸二次反演）
-/// - `.kodakKodachromeK14`: 柯达 K-14 反转片（陡峭直正反转 H&D → 外耦减色 CMY Beer-Lambert 光密度透射 10^-AD）
 public enum CubeLUTGenerator {
     public static let defaultDimension: Int = 33
     public static let previewDimension: Int = 17
 
-    // MARK: - 精确色度与 OKLab 变换矩阵
     private static let srgbLumaWeights = SIMD3<Float>(0.21263901, 0.71516868, 0.07219232)
     private static let p3LumaWeights   = SIMD3<Float>(0.22897456, 0.69173852, 0.07928691)
 
-    // sRGB Linear -> LMS (Björn Ottosson exact OKLab M1)
     private static let m1SRGB_R = SIMD3<Float>(0.4122214708, 0.5363325363, 0.0514459929)
     private static let m1SRGB_G = SIMD3<Float>(0.2119034982, 0.6806995451, 0.1073969566)
     private static let m1SRGB_B = SIMD3<Float>(0.0883024619, 0.2817188376, 0.6299787005)
 
-    // LMS -> sRGB Linear (M1_srgb⁻¹)
     private static let m1SRGBInv_R = SIMD3<Float>( 4.0767416621, -3.3077115913,  0.2309699292)
     private static let m1SRGBInv_G = SIMD3<Float>(-1.2684380046,  2.6097574011, -0.3413193965)
     private static let m1SRGBInv_B = SIMD3<Float>(-0.0041960863, -0.7034186147,  1.7076147010)
 
-    // Display P3 Linear -> LMS (exact M1_srgb * M_P3_to_sRGB, row sums = 1.0)
     private static let m1P3_R = SIMD3<Float>(0.4813798544, 0.4621183697, 0.0565017758)
     private static let m1P3_G = SIMD3<Float>(0.2288319449, 0.6532168128, 0.1179512422)
     private static let m1P3_B = SIMD3<Float>(0.0839457557, 0.2241652689, 0.6918889754)
 
-    // LMS -> Display P3 Linear (exact M1_p3⁻¹)
     private static let m1P3Inv_R = SIMD3<Float>( 3.1277689867, -2.2571357955,  0.1293668086)
     private static let m1P3Inv_G = SIMD3<Float>(-1.0910090474,  2.4133317583, -0.3223227107)
     private static let m1P3Inv_B = SIMD3<Float>(-0.0260108132, -0.5080413257,  1.5340521389)
 
-    // cbrt(LMS) -> OKLab (M2)
     private static let m2_L = SIMD3<Float>(0.2104542553,  0.7936177850, -0.0040720468)
     private static let m2_a = SIMD3<Float>(1.9779984951, -2.4285922050,  0.4505937099)
     private static let m2_b = SIMD3<Float>(0.0259040371,  0.7827717662, -0.8086757660)
 
-    // OKLab -> cbrt(LMS) (M2⁻¹)
     private static let m2Inv_l = SIMD3<Float>(1.0,  0.3963377774,  0.2158037573)
     private static let m2Inv_m = SIMD3<Float>(1.0, -0.1055613458, -0.0638541728)
     private static let m2Inv_s = SIMD3<Float>(1.0, -0.0894841775, -1.2914855480)
 
-    // OKLab 三原色色相中心角（弧度）
-    internal static let redHueCenter: Float   =  0.5054  // +29.0°
-    internal static let greenHueCenter: Float =  2.5420  // +145.6°
-    internal static let blueHueCenter: Float  = -1.6746  // -95.9°
-    private static let hueLobeHalfWidth: Float = 1.32    // ±75.6° 平滑余弦瓣
+    internal static let redHueCenter: Float   =  0.5054
+    internal static let greenHueCenter: Float =  2.5420
+    internal static let blueHueCenter: Float  = -1.6746
+    private static let hueLobeHalfWidth: Float = 1.32
 
     internal static let skinHueCenter: Float   = 0.9163
     private static let skinHueHalfWidth: Float = 0.3665
@@ -77,7 +57,6 @@ public enum CubeLUTGenerator {
         return x <= 0.0031308 ? (12.92 * x) : (1.055 * powf(x, 1.0 / 2.4) - 0.055)
     }
 
-    // MARK: - Transfer Curve (sRGB & Display P3 共用相同 EOTF/OETF)
     @inline(__always)
     public static func srgbToLinear(_ c: SIMD3<Float>) -> SIMD3<Float> {
         SIMD3<Float>(decodeTransferScalar(c.x), decodeTransferScalar(c.y), decodeTransferScalar(c.z))
@@ -88,7 +67,6 @@ public enum CubeLUTGenerator {
         SIMD3<Float>(encodeTransferScalar(c.x), encodeTransferScalar(c.y), encodeTransferScalar(c.z))
     }
 
-    // MARK: - Linear RGB <-> OKLab
     @inline(__always)
     internal static func linearToOKLab(_ rgb: SIMD3<Float>, space: LUTColorSpace) -> SIMD3<Float> {
         let l: Float
@@ -134,7 +112,6 @@ public enum CubeLUTGenerator {
         }
     }
 
-    /// 恒定明度与色相的 OKLab 色域边界软回缩：若线性 RGB 越界 [0, 1]，沿 (L, h) 方向二分收缩彩度 C，彻底消除色相偏移与硬切色块
     @inline(__always)
     internal static func oklabToGamutMappedLinear(_ lab: SIMD3<Float>, space: LUTColorSpace) -> SIMD3<Float> {
         let clampedL = min(1.0, max(0.0, lab.x))
@@ -146,7 +123,6 @@ public enum CubeLUTGenerator {
             return direct
         }
 
-        // 在恒定明度 L 下将彩度 (a, b) 按比例 s ∈ [0, 1] 收缩回色域内（10 步二分达 10-bit 丝滑精度）
         var lo: Float = 0.0
         var hi: Float = 1.0
         var best = SIMD3<Float>(repeating: clampedL * clampedL * clampedL)
@@ -165,7 +141,6 @@ public enum CubeLUTGenerator {
         return simd_clamp(best, .zero, SIMD3<Float>(repeating: 1.0))
     }
 
-    // MARK: - 预编译配方常量（移出 33³ 循环以加速烘焙，由全部独立流派管线共享）
     internal struct CompiledRecipe {
         let pipeline: FilmColorPipeline
         let space: LUTColorSpace
@@ -202,7 +177,6 @@ public enum CubeLUTGenerator {
             self.lumaWeights = lw
             self.exposureGain = exp2(min(2.0, max(-2.0, recipe.exposureEV)))
 
-            // 亮度守恒指数白平衡（正负对称，且调节 Tint/Temp 不会改变中性灰明度）
             let hasWB = abs(recipe.wbTemperatureShift) > 1e-4 || abs(recipe.wbTintShift) > 1e-4
             self.hasWB = hasWB
             if hasWB {
@@ -238,7 +212,6 @@ public enum CubeLUTGenerator {
             self.baseSaturation = min(1.60, max(0.0, recipe.baseSaturation))
             self.midtoneSaturationBoost = min(0.85, max(-0.50, recipe.midtoneSaturationBoost))
 
-            // 将 RGB 风格的暗部/高光色调偏移映射到纯色度 OKLab (a, b) 向量，彻底不污染明度 L
             func rgbTintToOKLabAB(_ tint: SIMD3<Float>) -> SIMD2<Float> {
                 guard simd_length(tint) > 1e-5 else { return .zero }
                 let baseMid = SIMD3<Float>(repeating: 0.5)
@@ -259,7 +232,6 @@ public enum CubeLUTGenerator {
         }
     }
 
-    // MARK: - 共享色彩管线原语（供各流派管线按各自物理顺序组合）
     @inline(__always)
     internal static func applyExposureAndWB(_ input: SIMD3<Float>, compiled c: CompiledRecipe) -> SIMD3<Float> {
         var linear = input
@@ -463,7 +435,6 @@ public enum CubeLUTGenerator {
         return linearToSRGB(mappedLinear)
     }
 
-    // MARK: - 单点色彩管线评估（按 `FilmColorPipeline` 分发至各自独立色彩科学管线）
     @inline(__always)
     public static func evaluateColor(
         srgb input: SIMD3<Float>,
@@ -496,7 +467,6 @@ public enum CubeLUTGenerator {
         }
     }
 
-    // MARK: - 严格单调 C¹ 光滑影调曲线（数学保证任意合法滑块组合绝不反转、高光/暗部/黑白点独立且平滑）
     @inline(__always)
     public static func applyMonotonicToneCurve(
         _ xInput: Float,
@@ -508,7 +478,6 @@ public enum CubeLUTGenerator {
     ) -> Float {
         let x = min(1.0, max(0.0, xInput))
 
-        // 1. 幂次对称 S 曲线（在 pivot=0.5 处 C¹ 连续，任意 p > 0 严格单调递增）
         let c = min(0.95, max(-0.80, contrast))
         let p = exp2(c * 0.78)
         let sCurve: Float
@@ -517,10 +486,8 @@ public enum CubeLUTGenerator {
         } else {
             sCurve = 1.0 - 0.5 * powf(2.0 * (1.0 - x), p)
         }
-        // 混入 8% 线性底保底斜率，防止极高对比度时暗部死黑平切
         var y = 0.08 * x + 0.92 * sCurve
 
-        // 2. 暗部趾部局部指数调整：y^(1 + k*(1-y)^2) 在 k ∈ [-0.22, +0.22] 内全区间严格单调递增
         if abs(shadowToe) > 1e-4 && y > 1e-6 && y < 1.0 - 1e-6 {
             let k = min(0.60, max(-0.60, shadowToe)) * 0.34
             let oneMinusY = 1.0 - y
@@ -528,8 +495,6 @@ public enum CubeLUTGenerator {
             y = powf(y, exponent)
         }
 
-        // 2b. 双向高光对称调整（严格镜像于暗部曲线：1 - (1-y)^(1 + h*y^2)）：
-        //     highlightAdjust < 0 柔和压暗找回高光细节，highlightAdjust > 0 提亮高光通透度，全区间导数恒正且不碰暗部
         if abs(highlightAdjust) > 1e-4 && y > 1e-6 && y < 1.0 - 1e-6 {
             let clampedH = min(0.85, max(-0.85, highlightAdjust))
             let h = clampedH >= 0 ? (clampedH * 0.65) : (clampedH * 0.28)
@@ -537,7 +502,6 @@ public enum CubeLUTGenerator {
             y = 1.0 - powf(oneMinusY, 1.0 + h * y * y)
         }
 
-        // 3. 白点锚点（仅影响亮部与白场上限，纯黑 y=0 严格不动且全区间导数恒 > 0）
         let wp = min(0.25, max(-0.25, whitePoint))
         if wp > 1e-5 {
             let boosted = y * (1.0 + wp * 0.85)
@@ -552,7 +516,6 @@ public enum CubeLUTGenerator {
             y = y - drop * powf(y, 2.5)
         }
 
-        // 4. 黑点锚点：正值轻抬胶片柔黑 D_min，负值柔和压深黑场而保持 f(0)=0、严格单调
         let floorVal = min(0.12, max(-0.12, blackFloorLift))
         if floorVal > 1e-5 {
             y = floorVal + y * (1.0 - floorVal)
@@ -585,7 +548,6 @@ public enum CubeLUTGenerator {
         return t * t * (3.0 - 2.0 * t)
     }
 
-    // MARK: - 3D LUT 烘焙与导出
     public static func bakeCoreImageCubeData(
         recipe: FilmRecipe,
         dimension: Int = defaultDimension,

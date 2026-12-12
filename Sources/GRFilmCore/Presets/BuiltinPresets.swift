@@ -11,7 +11,6 @@ public enum BuiltinPresets {
     public static let kodakPortra400ID = UUID(uuidString: "10000000-0000-0000-0000-000000000006")!
     public static let kodakKodachrome64ID = UUID(uuidString: "10000000-0000-0000-0000-000000000007")!
 
-    /// 默认无预设：纯净 Display P3 传感器标准原色（直通跳过 LUT，零插值损耗）
     public static var neutral: FilmPreset {
         FilmPreset(
             id: neutralID,
@@ -23,7 +22,6 @@ public enum BuiltinPresets {
         )
     }
 
-    /// 理光 GR 正片 (POSI)：实测 GR3-P-V3 17 节点亮度曲线 + 亮度归一化 RGB 重建 + 11 节点实测亮度耦合饱和度包络 + 28mm 微反差
     public static var ricohPositive: FilmPreset {
         FilmPreset(
             id: ricohPositiveID,
@@ -59,7 +57,6 @@ public enum BuiltinPresets {
         )
     }
 
-    /// 理光 GR 负片 (Negative)：实测 GR3-N-V3 17 节点宽容度亮度表 + 11 节点递减式哑光饱和包络 + D_min 柔黑底座
     public static var ricohNegative: FilmPreset {
         FilmPreset(
             id: ricohNegativeID,
@@ -95,7 +92,6 @@ public enum BuiltinPresets {
         )
     }
 
-    /// 理光高反差黑白 (Hi-BW)：实测 DPReview GR III `richtone-mono` ColorChecker 灰阶曲线 + 线性红橙光学色镜 + 银盐锐度
     public static var ricohMoriyamaBW: FilmPreset {
         FilmPreset(
             id: ricohMoriyamaBWID,
@@ -117,7 +113,6 @@ public enum BuiltinPresets {
         )
     }
 
-    /// 富士 Classic Chrome：实测提取的 X-E2 固件 Curve #38 + 相对 3×3 矩阵 + 2×2 YCbCr 色度矩阵 + Color Chrome FX Blue
     public static var fujiClassicChrome: FilmPreset {
         FilmPreset(
             id: fujiClassicChromeID,
@@ -153,7 +148,6 @@ public enum BuiltinPresets {
         )
     }
 
-    /// 富士 Classic Neg.：实测 Superia X-TRA 400 (AF3-070E) + Crystal Archive Type II RA-4 物理印相 + 二维明度×色相扭转
     public static var fujiClassicNeg: FilmPreset {
         FilmPreset(
             id: fujiClassicNegID,
@@ -189,7 +183,6 @@ public enum BuiltinPresets {
         )
     }
 
-    /// 柯达 Portra 400：实测 Kodak E-4050 三通道 H&D 负片乳剂 + 密度域 DIR + Kodak Portra Endura E-4021 RA-4 物理印相
     public static var kodakPortra400: FilmPreset {
         FilmPreset(
             id: kodakPortra400ID,
@@ -225,7 +218,6 @@ public enum BuiltinPresets {
         )
     }
 
-    /// 柯达 Kodachrome 64：实测 Kodak E-88 直正反转片 H&D 曲线 + 实测 K-14 外耦 CMY 染料 Beer-Lambert 光学透射
     public static var kodakKodachrome64: FilmPreset {
         FilmPreset(
             id: kodakKodachrome64ID,
@@ -261,7 +253,6 @@ public enum BuiltinPresets {
         )
     }
 
-    /// 全部内置胶片风格预设（不含默认「原色」）
     public static var filmPresets: [FilmPreset] {
         [
             ricohPositive,

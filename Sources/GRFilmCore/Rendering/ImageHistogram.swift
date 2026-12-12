@@ -3,7 +3,6 @@ import CoreGraphics
 import CoreImage
 import ImageIO
 
-/// 直方图显示模式（RGB 彩色通道叠加 vs 单通道亮度）
 public enum HistogramDisplayMode: String, Codable, CaseIterable, Sendable {
     case rgbOverlay = "RGB"
     case luminance = "LUMA"
@@ -23,7 +22,6 @@ public enum HistogramDisplayMode: String, Codable, CaseIterable, Sendable {
     }
 }
 
-/// 图像 RGB + 亮度直方图与高光溢出 / HDR 动态范围余量统计快照（跨平台纯值类型）
 public struct ImageHistogram: Equatable, Sendable {
     public static let defaultBinCount: Int = 64
 
@@ -32,15 +30,10 @@ public struct ImageHistogram: Equatable, Sendable {
     public let green: [Float]
     public let blue: [Float]
     public let luminance: [Float]
-    /// 极暗部接近死黑像素比例（感知亮度 < 0.015）
     public let shadowClipFraction: Float
-    /// 高光接近溢出比例（感知亮度 > 0.985 或峰值通道 >= 0.992）
     public let highlightClipFraction: Float
-    /// 全局平均感知亮度 [0, 1]
     public let meanLuminance: Float
-    /// HDR 线性高光峰值倍率（>= 1.0；纯 SDR 为 1.0）
     public let hdrPeakHeadroom: Float
-    /// 线性通道超过 SDR 白点（> 1.02）的 HDR 高光像素比例
     public let hdrHighlightFraction: Float
 
     public var hasHDRHeadroom: Bool {
@@ -85,19 +78,15 @@ public struct ImageHistogram: Equatable, Sendable {
     }
 }
 
-/// 高性能 RGB / 亮度直方图与 HDR 余量计算器（支持 8-bit 像素、HDR 线性浮点与 ImageIO 零全图解码采样）
 public enum HistogramCalculator {
-    // Display P3 亮度权重（与 Core Image / CubeLUTGenerator 严格一致）
     private static let lumaWeightR: Float = 0.22897456
     private static let lumaWeightG: Float = 0.69173852
     private static let lumaWeightB: Float = 0.07928691
 
-    // 用于快速 8-bit 亮度统计的定点数权重（和 = 1024）
     private static let fixedWeightR: Int = 234
     private static let fixedWeightG: Int = 708
     private static let fixedWeightB: Int = 82
 
-    /// 从 8-bit RGBA 或 BGRA 像素缓冲区单遍统计直方图
     public static func compute(
         fromRGBA8 bytes: UnsafePointer<UInt8>,
         width: Int,
@@ -139,7 +128,6 @@ public enum HistogramCalculator {
                     b = Int(rowPtr[offset + 2])
                 }
 
-                // 定点 Display P3 亮度：结果落在 0...255
                 let lumaByte = (r * fixedWeightR + g * fixedWeightG + b * fixedWeightB + 512) >> 10
                 let clampedLuma = min(255, max(0, lumaByte))
 
@@ -153,10 +141,10 @@ public enum HistogramCalculator {
                 rawB[bIdx] += 1
                 rawL[lIdx] += 1
 
-                if clampedLuma < 4 { // < ~0.015
+                if clampedLuma < 4 {
                     shadowClipCount += 1
                 }
-                if clampedLuma > 251 || max(r, max(g, b)) >= 253 { // > ~0.985 / >= ~0.992
+                if clampedLuma > 251 || max(r, max(g, b)) >= 253 {
                     highlightClipCount += 1
                 }
                 lumaSum += Double(clampedLuma) / 255.0
@@ -177,7 +165,6 @@ public enum HistogramCalculator {
         )
     }
 
-    /// 从 32-bit 浮点像素缓冲区统计直方图与 HDR 高光余量
     public static func compute(
         fromRGBAFloat pixels: UnsafePointer<Float>,
         width: Int,
@@ -281,7 +268,6 @@ public enum HistogramCalculator {
         )
     }
 
-    /// 从任意 CGImage（自动识别 8-bit SDR 与 10/16-bit HDR PQ/Extended-Linear）计算直方图
     public static func compute(
         from cgImage: CGImage,
         binCount: Int = ImageHistogram.defaultBinCount
@@ -359,7 +345,6 @@ public enum HistogramCalculator {
         }
     }
 
-    /// 从 Core Image 图像管线直接计算直方图（支持 HDR 线性浮点统计与 SDR 快速统计）
     public static func compute(
         from ciImage: CIImage,
         using ciContext: CIContext,
@@ -439,7 +424,6 @@ public enum HistogramCalculator {
         }
     }
 
-    /// 从磁盘照片（HEIC / JPEG / DNG，自动请求 HDR 解码）降采样统计直方图
     public static func compute(
         fromImageURL url: URL,
         binCount: Int = 128
@@ -462,8 +446,6 @@ public enum HistogramCalculator {
         return compute(from: cg, binCount: binCount)
     }
 
-    // MARK: - 内部归一化与平滑工具
-
     private static func finalizeHistogram(
         rawR: [Float],
         rawG: [Float],
@@ -484,7 +466,6 @@ public enum HistogramCalculator {
         let smoothB = smoothInteriorBins(rawB)
         let smoothL = smoothInteriorBins(rawL)
 
-        // 稳健峰值归一化：优先取中间调 [1 ..< bins - 1] 的最大值，避免纯黑/纯白边界尖峰把中间调曲线压扁
         var interiorPeak: Float = 0
         if bins > 2 {
             for i in 1..<(bins - 1) {
@@ -517,7 +498,6 @@ public enum HistogramCalculator {
         )
     }
 
-    /// 轻量 3-tap 内部平滑（边界 bin 0 与 bin N-1 不外溢到内部 bin，既消除量化锯齿又保持纯黑/纯白/纯色通道隔离）
     private static func smoothInteriorBins(_ raw: [Float]) -> [Float] {
         let n = raw.count
         guard n > 4 else { return raw }

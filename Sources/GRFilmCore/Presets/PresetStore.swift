@@ -2,7 +2,6 @@ import Foundation
 import Observation
 import os
 
-/// 供 60fps 实时取景视频线程零分配、无数据竞争读取的当前激活预设渲染快照
 public struct ActivePresetRenderSnapshot: Sendable {
     public let preset: FilmPreset
     public let cubeData: Data
@@ -10,13 +9,11 @@ public struct ActivePresetRenderSnapshot: Sendable {
     public let colorSpace: LUTColorSpace
 }
 
-/// 负责预设持久化、现场一级参数微调（60fps 实时 LUT 烘焙）、单张调色保存与线程安全 33³ 3D LUT 缓存
 @Observable
 public final class PresetStore: @unchecked Sendable {
     public private(set) var builtInPresets: [FilmPreset]
     public private(set) var userPresets: [FilmPreset]
 
-    /// 当前选中的基准预设 ID（在二级预设菜单中切换）
     public var activePresetID: UUID {
         didSet {
             let baseRecipe = activePreset.recipe
@@ -26,7 +23,6 @@ public final class PresetStore: @unchecked Sendable {
         }
     }
 
-    /// 相机主界面第一级实时调节生效的色彩与影调配方（默认等于当前预设，修改后 60fps 实时作用于取景与快门直出）
     public var liveRecipe: FilmRecipe
 
     public let storageDirectory: URL
@@ -69,14 +65,12 @@ public final class PresetStore: @unchecked Sendable {
         activePresetID == BuiltinPresets.neutralID
     }
 
-    /// 结合当前一级面板现场微调后的实际生效预设（按下快门与实时取景严格共用此配方）
     public var effectiveActivePreset: FilmPreset {
         var copy = activePreset
         copy.recipe = liveRecipe
         return copy
     }
 
-    /// 当前一级面板是否有偏离基准预设的现场微调
     public var hasLiveRecipeModifications: Bool {
         liveRecipe != activePreset.recipe
     }
@@ -121,7 +115,6 @@ public final class PresetStore: @unchecked Sendable {
             self.activePresetID = uuid
             initialPreset = found
         } else {
-            // 默认不套用任何胶片模板，从纯净标准原色起步
             self.activePresetID = BuiltinPresets.neutralID
             initialPreset = BuiltinPresets.neutral
         }
@@ -146,13 +139,10 @@ public final class PresetStore: @unchecked Sendable {
         ))
     }
 
-    /// 供高帧率视频回调线程安全读取当前生效预设与已烘焙 LUT（O(1)、零数组分配、无数据竞争）
     public func currentRenderSnapshot() -> ActivePresetRenderSnapshot {
         stateLock.withLock { $0.activeSnapshot }
     }
 
-    /// 一级界面实时调节画面亮度/色彩参数：
-    /// 先在后台以 17³ LUT（~1ms）极速更新取景画面保证 60fps 丝滑跟手，停顿 120ms 后自动无感升级至 33³ 全精度
     public func updateLiveRecipe(_ mutate: (inout FilmRecipe) -> Void) {
         var updated = liveRecipe
         mutate(&updated)
@@ -164,14 +154,12 @@ public final class PresetStore: @unchecked Sendable {
         scheduleLiveSnapshotBake(for: effective)
     }
 
-    /// 现场重置所有一级画面微调，恢复到当前选中基准预设的原始配方
     public func resetLiveRecipeToActivePreset() {
         let base = activePreset
         liveRecipe = base.recipe
         rebuildActiveRenderSnapshotSync(preset: base, recipe: base.recipe)
     }
 
-    /// 切换到无滤镜标准原色（正式切换 activePresetID 到 neutralID，后续微调绝不会弹回任何胶片模板）
     public func applyNeutralLook() {
         if activePresetID == BuiltinPresets.neutralID {
             resetLiveRecipeToActivePreset()
@@ -180,7 +168,6 @@ public final class PresetStore: @unchecked Sendable {
         }
     }
 
-    /// 核心闭环：保存配方为自定义预设，并可立即设为后续所有照片的直出预设
     @discardableResult
     public func saveUserPresetFromPhotoGrade(
         name: String,
@@ -254,7 +241,6 @@ public final class PresetStore: @unchecked Sendable {
         }
     }
 
-    /// 获取（或按需 SIMD 烘焙缓存）指定预设的 33³ Float32 RGBA 3D LUT 数据（严格校验配方一致，绝不返回过期缓存）
     public func cubeData(for preset: FilmPreset) -> Data {
         if let hit = stateLock.withLock({ state -> Data? in
             if let entry = state.cachedCubeData[preset.id], entry.recipe == preset.recipe {
@@ -276,7 +262,6 @@ public final class PresetStore: @unchecked Sendable {
         return baked
     }
 
-    /// 导出预设或任意临时配方对应的标准 `.cube` 文件到磁盘
     public func exportCubeFile(
         title: String,
         id: UUID = UUID(),
@@ -316,7 +301,6 @@ public final class PresetStore: @unchecked Sendable {
             let currentGen = self.stateLock.withLock { $0.liveBakeGeneration }
             guard currentGen == generation else { return }
 
-            // 1. 极速 17³ 烘焙用于滑块实时 60fps 预览
             let fastCube = CubeLUTGenerator.bakeCoreImageCubeData(
                 recipe: effectivePreset.recipe,
                 dimension: CubeLUTGenerator.previewDimension,
@@ -332,7 +316,6 @@ public final class PresetStore: @unchecked Sendable {
                 )
             }
 
-            // 2. 停顿 120ms 后静默升级至 33³ 全精度 LUT
             self.liveBakeQueue.asyncAfter(deadline: .now() + .milliseconds(120)) { [weak self] in
                 guard let self else { return }
                 let stillLatest = self.stateLock.withLock { $0.liveBakeGeneration == generation }

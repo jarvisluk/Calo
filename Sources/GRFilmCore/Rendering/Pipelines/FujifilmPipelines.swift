@@ -1,18 +1,10 @@
 import Foundation
 import simd
 
-/// 富士胶片模拟实测/固件逆向专属管线族：
-/// - `evaluateClassicChrome`：严格还原富士 X-E2 固件 (`FWUP0004.DAT`) Classic Chrome 三段硬件架构：
-///   1) 线性前置相对 3×3 矩阵 (`M3_CC · M3_PROVIA⁻¹`)
-///   2) 25 节点硬件相对影调表 (`Curve #38 ∘ PROVIA #1⁻¹`, PCHIP)
-///   3) YCbCr 空间 2×2 硬件色度矩阵 (`M2_CC · M2_PROVIA⁻¹`: Cr×0.795, Cb×0.684 - 0.043·Cr) + Color Chrome FX Blue
-/// - `evaluateClassicNeg`：以实测 Fujifilm Superia X-TRA 400 (AF3-070E) 负片 + Fujifilm Crystal Archive Type II RA-4 相纸物理印相为基底，
-///   叠加 Classic Neg. 二维明度×色相扭转（暗部冷翠绿、中调暖铜红、亮部通透肤色）
 internal enum FujifilmPipelines {
     private static let invLn10: Float = 0.4342944819
     private static let ln10: Float    = 2.3025850930
 
-    // MARK: - Superia X-TRA 400 + Crystal Archive Type II 预校准放大机参数
     private struct SuperiaCalibration: Sendable {
         let filmShift: Float
         let eps: Float
@@ -81,14 +73,11 @@ internal enum FujifilmPipelines {
         }()
     }
 
-    // MARK: - 1. 富士 Classic Chrome（X-E2 硬件固件三段架构：3×3 → Curve #38 → YCbCr 2×2 + FX Blue）
     @inline(__always)
     static func evaluateClassicChrome(encoded input: SIMD3<Float>, compiled c: CubeLUTGenerator.CompiledRecipe) -> SIMD3<Float> {
-        // 1. 线性解码 + 曝光 + 白平衡
         var linear = CubeLUTGenerator.srgbToLinear(simd_clamp(input, .zero, SIMD3<Float>(repeating: 1.0)))
         linear = CubeLUTGenerator.applyExposureAndWB(linear, compiled: c)
 
-        // 2. 富士 X-E2 固件 Classic Chrome 相对 3×3 硬件线性色彩矩阵 (M3_CC · M3_PROVIA⁻¹，行和严格为 1.0)
         linear = applySoftFloorMatrix(
             linear,
             rRow: EmpiricalFilmData.fujiCCRelative3x3_R,
@@ -96,7 +85,6 @@ internal enum FujifilmPipelines {
             bRow: EmpiricalFilmData.fujiCCRelative3x3_B,
             lumaWeights: c.lumaWeights
         )
-        // 叠加预设/用户微调 3×3 矩阵
         linear = CubeLUTGenerator.applyColorMatrix(linear, compiled: c)
         linear = CubeLUTGenerator.applyLinearHighlightProtection(linear, compiled: c, threshold: 0.56)
 
@@ -104,17 +92,14 @@ internal enum FujifilmPipelines {
             return CubeLUTGenerator.evaluateMonochromeLinear(linear, compiled: c)
         }
 
-        // 3. 转编码 YCbCr 执行富士 X-E2 固件 Curve #38 硬件影调表 + 2×2 (Cr, Cb) 色度矩阵
         let enc = CubeLUTGenerator.linearToSRGB(simd_clamp(linear, .zero, SIMD3<Float>(repeating: 1.0)))
         let lw = c.lumaWeights
         let yIn = simd_dot(enc, lw)
         let crIn = enc.x - yIn
         let cbIn = enc.z - yIn
 
-        // 3a. 实测 X-E2 Curve #38 相对 PROVIA Curve #1 的 25 节点 PCHIP 影调曲线
         let yCC = EmpiricalFilmData.fujiClassicChromeRelativeTone.evaluate(yIn)
 
-        // 3b. 实测 X-E2 硬件 2×2 (Cr, Cb) 色度矩阵：精准收敛 Cr 红轴 (~0.795x) 与 Cb 蓝轴 (~0.684x - 0.043·Cr)
         let crOut = EmpiricalFilmData.fujiCCChroma2x2CrRow.x * crIn + EmpiricalFilmData.fujiCCChroma2x2CrRow.y * cbIn
         let cbOut = EmpiricalFilmData.fujiCCChroma2x2CbRow.x * crIn + EmpiricalFilmData.fujiCCChroma2x2CbRow.y * cbIn
 
@@ -123,7 +108,6 @@ internal enum FujifilmPipelines {
         let gRec = yCC - (lw.x * crOut + lw.z * cbOut) / lw.y
         let ccLinear = CubeLUTGenerator.srgbToLinear(simd_clamp(SIMD3<Float>(rRec, gRec, bRec), .zero, SIMD3<Float>(repeating: 1.0)))
 
-        // 4. OKLab 精细阶段：富士 Color Chrome FX Blue（高饱和蓝天明度压深）+ 用户色相/影调/饱和/分离色调
         var lab = CubeLUTGenerator.linearToOKLab(simd_max(.zero, ccLinear), space: c.space)
         var L = min(1.0, max(0.0, lab.x))
         var a = lab.y
@@ -171,12 +155,10 @@ internal enum FujifilmPipelines {
         return CubeLUTGenerator.linearToSRGB(mappedLinear)
     }
 
-    // MARK: - 2. 富士 Classic Neg.（Superia X-TRA 400 + Crystal Archive Type II 实测印相基底 + 二维明度×色相扭转）
     @inline(__always)
     static func evaluateClassicNeg(encoded input: SIMD3<Float>, compiled c: CubeLUTGenerator.CompiledRecipe) -> SIMD3<Float> {
         let cal = SuperiaCalibration.shared
 
-        // 1. 线性解码 + 曝光 + 白平衡 + 线性前置矩阵 + 高光保护
         var linear = CubeLUTGenerator.srgbToLinear(simd_clamp(input, .zero, SIMD3<Float>(repeating: 1.0)))
         linear = CubeLUTGenerator.applyExposureAndWB(linear, compiled: c)
         linear = CubeLUTGenerator.applyColorMatrix(linear, compiled: c)
@@ -186,7 +168,6 @@ internal enum FujifilmPipelines {
             return CubeLUTGenerator.evaluateMonochromeLinear(linear, compiled: c)
         }
 
-        // 2. 实测 Fujifilm Superia X-TRA 400 (AF3-070E) 三通道 PCHIP H&D 负片乳剂曲线
         let safeE = simd_max(.zero, linear)
         let denom = 0.18 + cal.eps
         let logE = SIMD3<Float>(
@@ -196,7 +177,6 @@ internal enum FujifilmPipelines {
         )
         let dNeg = EmpiricalFilmData.superiaXtra400HD.evaluate(logE)
 
-        // 3. 密度域 DIR 层间抑制 -> 负片对 Crystal Archive 相纸 (710/550/480 nm) 的实测光学吸收
         let dirAlpha: Float = 0.055 + 0.08 * c.dirCouplerPurity
         let diag: Float = 1.0 + 2.0 * dirAlpha
         let dRel = dNeg - cal.negMidD
@@ -213,7 +193,6 @@ internal enum FujifilmPipelines {
         )
         let uPaper = cal.paperMidU - (negAbs - cal.negAbsMid)
 
-        // 4. 实测 Fujifilm Crystal Archive Type II RA-4 相纸 PCHIP 曲线 + 观片染料 Beer-Lambert 反射率
         let cmyPaper = EmpiricalFilmData.crystalArchiveRA4HD.evaluate(uPaper)
         let rgbD = KodakPipelines.mul3(
             EmpiricalFilmData.crystalArchiveViewing_R,
@@ -228,7 +207,6 @@ internal enum FujifilmPipelines {
         )
         let printLinear = simd_clamp((rawReflect - cal.blackRefl) * cal.invReflSpan, .zero, SIMD3<Float>(repeating: 1.0))
 
-        // 5. OKLab 叠加富士 X-Processor Classic Neg. 二维明度×色相扭转（强化暗部冷翠绿、中调暖铜红、保护亮部肤色）
         var lab = CubeLUTGenerator.linearToOKLab(simd_max(.zero, printLinear), space: c.space)
         var L = min(1.0, max(0.0, lab.x))
         var a = lab.y

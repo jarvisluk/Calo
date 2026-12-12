@@ -3,7 +3,6 @@ import SwiftUI
 import UIKit
 import GRFilmCore
 
-/// 系统分享表单通用包装（用于异步导出 JPG 后调起原生 UIActivityViewController）
 internal struct ShareSheetPayload: Identifiable {
     let id = UUID()
     let items: [Any]
@@ -39,15 +38,11 @@ private struct JPEGExportLoadingOverlay: View {
     }
 }
 
-/// 相册排布模式：原比例瀑布流（默认，完整呈现横竖构图）或 Apple Photos 紧凑三列方格网格
 private enum GalleryLayoutMode: String {
     case waterfall
     case squareGrid
 }
 
-/// 严格使用原生 `NavigationStack` + 系统顶/底 `.toolbar` 的相机胶卷相册：
-/// - 首页提供「照片瀑布流 / 紧凑方格网格」双视图，集中展示本软件拍摄的全部照片（支持多选批量分享/删除、长按上下文菜单）
-/// - 点击任意照片通过原生导航栈推入 Apple Photos 全屏看图器（1×–6× 无级缩放、底部 Scrubber、EXIF/GPS/配方详情与全屏调色重冲）
 public struct PhotoGalleryView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -98,7 +93,6 @@ public struct PhotoGalleryView: View {
             .map { captureStore.bakedImageURL(for: $0) }
     }
 
-    /// 贪心最短列分配算法：保持照片按拍摄时间从新到旧自然流式排布，同时让瀑布流各列高度高度均衡
     private func balancedWaterfallColumns(for items: [CapturedPhotoItem], columnCount: Int) -> [[CapturedPhotoItem]] {
         let count = max(1, columnCount)
         var columns = Array(repeating: [CapturedPhotoItem](), count: count)
@@ -137,7 +131,6 @@ public struct PhotoGalleryView: View {
                             }
                         }
 
-                        // Apple Photos 风格底部总数汇总脚标
                         Text(
                             captureStore.items.count == 1
                                 ? L10n.tr("gallery.count_one")
@@ -475,7 +468,6 @@ public struct PhotoGalleryView: View {
     }
 }
 
-/// 瀑布流 / 方格网格单张异步缩略图卡片（严格按真实宽高比占位，零跳动、零主线程解码阻塞）
 private struct GalleryPhotoTileImage: View {
     let item: CapturedPhotoItem
     let captureStore: CapturedPhotoStore
@@ -561,8 +553,6 @@ private struct GalleryPhotoTileImage: View {
     }
 }
 
-/// 严格使用原生 `NavigationStack` + 系统顶/底 `.toolbar` 的 Apple Photos 全屏单张看图器：
-/// - 支持左右分页切换、底部竖窄条 Scrubber 联动、1×–6× 无级缩放、上滑/点击查看 EXIF / GPS / 配方详情、进入全屏调色重冲
 private struct PhotoDetailBrowserView: View {
     let captureStore: CapturedPhotoStore
     let presetStore: PresetStore
@@ -879,7 +869,6 @@ private struct PhotoDetailBrowserView: View {
     }
 }
 
-/// 原生 Apple Photos 竖窄条 Scrubber 缩略图单元格（160px 异步降采样缓存，跟随 revision 实时刷新）
 private struct ApplePhotosScrubberThumb: View {
     let item: CapturedPhotoItem
     let captureStore: CapturedPhotoStore
@@ -914,7 +903,6 @@ private struct ApplePhotosScrubberThumb: View {
     }
 }
 
-/// 异步加载单页全屏图（按 item.id + revision 稳定持有 UIImage，重冲后立即可见，缩放或隐藏工具栏绝不重置 zoomScale）
 private struct AsyncZoomablePhotoPage: View {
     let item: CapturedPhotoItem
     let captureStore: CapturedPhotoStore
@@ -950,7 +938,6 @@ private struct AsyncZoomablePhotoPage: View {
     }
 }
 
-/// 原生 UIKit `UIScrollView` 驱动的无级缩放看图页（支持 1x 状态向上轻扫唤起照片详情）
 private struct ZoomablePhotoPage: UIViewRepresentable {
     let image: UIImage
     let token: String

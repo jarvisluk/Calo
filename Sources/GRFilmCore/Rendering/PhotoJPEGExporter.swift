@@ -5,8 +5,6 @@ import ImageIO
 import UniformTypeIdentifiers
 
 extension FilmRenderPipeline {
-    /// 将任意已编码照片字节（如 HEIC / SDR / HDR Gain Map）转码或直通导出为标准 Display P3 JPEG，
-    /// 完整保留 EXIF / TIFF / GPS / IPTC 与自适应 HDR 增益图；若源图已为 JPEG 且无需剥离 Gain Map 则零重压缩原样直通。
     public func exportImageDataAsJPEG(
         from data: Data,
         quality: Float = 0.92,
@@ -84,7 +82,6 @@ extension FilmRenderPipeline {
         return sdrEncoded.data
     }
 
-    /// 从磁盘图像文件读取并导出为标准 Display P3 JPEG（保留 EXIF/GPS 与可选 HDR Gain Map）
     public func exportImageFileAsJPEG(
         from url: URL,
         quality: Float = 0.92,

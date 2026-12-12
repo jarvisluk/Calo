@@ -11,7 +11,6 @@ import os
 import simd
 import GRFilmCore
 
-/// 点测白平衡（取白点）采样与锁定结果
 public enum SpotWhiteBalanceResult: Sendable {
     case applied(temperature: Float, tint: Float, sampledPreviewRGB: SIMD3<Float>)
     case tooDark
@@ -19,19 +18,12 @@ public enum SpotWhiteBalanceResult: Sendable {
     case unavailable
 }
 
-/// 焦段快捷档位（结合设备原生广角/传感器裁切变焦提供理光 GR 经典 28mm/35mm/50mm 体验）
 public struct FocalZoomOption: Identifiable, Equatable, Sendable {
     public let id: String
     public let label: String
     public let zoomFactor: CGFloat
 }
 
-/// 纯原生 Swift 6 相机采集与冲印管理器（遵循 Apple AVCam / AVCamFilter 最佳实践）：
-/// - 实时取景采用原生 YUV (`420f`) + `MetalPreviewRenderer` 直推 `MTKView`，零 SwiftUI 帧刷开销
-/// - 采用 `AVCaptureDevice.RotationCoordinator` 同步横竖屏拍摄方向
-/// - 监听 `subjectAreaDidChangeNotification` 自动恢复连续对焦与连续测光（彻底杜绝锁死）
-/// - 监听会话中断、运行时错误与 App 前后台切换（弹窗看图/调色时自动暂停摄像头省电）
-/// - 按 `resolvedSettings.uniqueID` 管理并行拍摄会话，支持连拍与零竞态冲印
 @MainActor
 @Observable
 public final class CameraSessionManager: NSObject {
@@ -40,11 +32,9 @@ public final class CameraSessionManager: NSObject {
     public let captureStore: CapturedPhotoStore
     public let previewRenderer: MetalPreviewRenderer
     public let locationManager: CameraLocationManager
-    /// 独立可观察直方图模型（12Hz 刷新直方图浮窗本身，绝不触发 CameraMainView 整页重绘）
     public let histogramModel = LiveHistogramModel()
     private var lastNonOffHDRMode: PhotoHDRMode = .standard
 
-    // MARK: - 相机配置与状态（严格 @MainActor 隔离）
     public var captureConfig = CapturePipelineConfig() {
         didSet {
             syncCaptureConfiguration()
@@ -57,7 +47,6 @@ public final class CameraSessionManager: NSObject {
     public private(set) var minExposureBias: Float = -2.0
     public private(set) var maxExposureBias: Float = 2.0
 
-    // 硬件自动/手动白平衡（默认自动 AWB；拖动色温/色调时无缝切入硬件锁定白平衡，点击「自动」即刻恢复）
     public private(set) var isAutoWhiteBalance: Bool = true
     public private(set) var whiteBalanceTemperature: Float = 5200.0
     public private(set) var whiteBalanceTint: Float = 0.0
@@ -71,7 +60,6 @@ public final class CameraSessionManager: NSObject {
         FocalZoomOption(id: "2x", label: "2×", zoomFactor: 2.0)
     ]
 
-    /// 当前等效焦距（iPhone 主广角 1.0× 约 26mm）
     public var currentEquivalentFocalLengthMM: Int {
         Int((currentZoomFactor * 26.0).rounded())
     }
@@ -99,7 +87,6 @@ public final class CameraSessionManager: NSObject {
     public private(set) var lastGradedThumbnail: UIImage?
     public private(set) var lastCaptureFilename: String?
 
-    // MARK: - AVFoundation 管线对象（由 sessionQueue 专权操作）
     private nonisolated(unsafe) let captureSession = AVCaptureSession()
     private nonisolated(unsafe) let photoOutput = AVCapturePhotoOutput()
     private nonisolated(unsafe) let videoDataOutput = AVCaptureVideoDataOutput()
@@ -185,7 +172,6 @@ public final class CameraSessionManager: NSObject {
     }
     private nonisolated let videoThreadState = OSAllocatedUnfairLock(initialState: VideoThreadState())
 
-    /// 按 `resolvedSettings.uniqueID` 隔离每次抓拍会话（防止连拍/RAW+HEIF 双回调互相覆盖）
     private struct InFlightCapture {
         let presetSnapshot: FilmPreset
         let expectsRAW: Bool
@@ -243,7 +229,6 @@ public final class CameraSessionManager: NSObject {
         refreshLatestCapturePreviewFromStore()
     }
 
-    /// 当用户在内置相册中重冲或删除照片后同步刷新主界面快门区缩略图与默认参考底片
     public func refreshLatestCapturePreviewFromStore() {
         guard let latest = captureStore.latestItem else {
             lastCaptureFilename = nil
@@ -301,7 +286,6 @@ public final class CameraSessionManager: NSObject {
         return L10n.tr("settings.photos_denied")
     }
 
-    // MARK: - 权限与会话生命周期
     public func refreshPermissionStatuses() {
         let camStatus = AVCaptureDevice.authorizationStatus(for: .video)
         let camOK = (camStatus == .authorized)
@@ -328,7 +312,6 @@ public final class CameraSessionManager: NSObject {
         permissionRevision &+= 1
     }
 
-    /// 供设置页“相机信息”按钮调用：未决定时拉起系统相机授权弹窗，已被拒/受限时跳转系统设置
     public func requestCameraPermissionOrOpenSettings() {
         let status = AVCaptureDevice.authorizationStatus(for: .video)
         switch status {
@@ -358,7 +341,6 @@ public final class CameraSessionManager: NSObject {
         }
     }
 
-    /// 供设置页定位权限按钮调用：未决定时拉起系统定位授权弹窗，已被拒/受限时跳转系统设置
     public func requestLocationPermissionOrOpenSettings() {
         if !captureConfig.embedLocationMetadata {
             captureConfig.embedLocationMetadata = true
@@ -374,7 +356,6 @@ public final class CameraSessionManager: NSObject {
         }
     }
 
-    /// 供设置页相册权限按钮调用：未决定时拉起系统相册授权弹窗，已被拒/受限时跳转系统设置
     public func requestPhotoLibraryPermissionOrOpenSettings() {
         let rwStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
         let addStatus = PHPhotoLibrary.authorizationStatus(for: .addOnly)
@@ -487,7 +468,6 @@ public final class CameraSessionManager: NSObject {
         }
     }
 
-    /// 供 `scenePhase` 与弹窗状态（看图/调色）使用：后台或弹窗遮挡时立刻停流省电，返回时无缝恢复
     public func setSessionPaused(_ paused: Bool) {
         isPausedByOverlayOrBackground = paused
         locationManager.updateTracking(
@@ -543,9 +523,7 @@ public final class CameraSessionManager: NSObject {
         }
     }
 
-    // MARK: - 相机光学控制：对焦测光（自动恢复）、曝光补偿、等效焦段变焦、闪光灯
     public func focusAndExpose(at normalizedViewPoint: CGPoint) {
-        // 若当前处于 48MP/超分虚拟裁切取景，先将取景框点击点反向映射回传感器中央裁切区，再转为竖屏后置传感器坐标系
         let softwareZoom = videoThreadState.withLock { $0.softwareZoomFactor }
         let devicePoint = ZoomSuperSamplingPlan.mapViewfinderPointToDevicePoint(
             normalizedViewPoint,
@@ -569,7 +547,6 @@ public final class CameraSessionManager: NSObject {
         }
     }
 
-    /// 场景变化后自动恢复连续自动对焦与连续自动测光（彻底修复点按一次永远锁死的问题）
     private nonisolated func restoreContinuousFocusAndExposure() {
         sessionQueue.async { [weak self] in
             guard let self, let device = self.activeVideoDevice else { return }
@@ -604,7 +581,6 @@ public final class CameraSessionManager: NSObject {
         }
     }
 
-    /// 恢复硬件连续自动白平衡 (AWB)
     public func setAutoWhiteBalance() {
         isAutoWhiteBalance = true
         videoThreadState.withLock { state in
@@ -626,7 +602,6 @@ public final class CameraSessionManager: NSObject {
         }
     }
 
-    /// 切入硬件手动白平衡（开尔文色温 2500K~8500K + 色调 -100~+100，严格钳制硬件增益范围防止越界异常）
     public func setManualWhiteBalance(temperature: Float? = nil, tint: Float? = nil) {
         let nextTemp = min(8500.0, max(2500.0, temperature ?? whiteBalanceTemperature))
         let nextTint = min(100.0, max(-100.0, tint ?? whiteBalanceTint))
@@ -664,8 +639,6 @@ public final class CameraSessionManager: NSObject {
         }
     }
 
-    /// 点测白平衡（灰卡/白点取样，支持轻点与长按拖动实时采样）：
-    /// 在硬件白平衡生效后的滤镜前原生视频帧上采样线性 RGB 均值，结合当前传感器白平衡增益精确反解中和偏色的新色温/色调并锁定硬件白平衡
     public func sampleWhiteBalance(
         at normalizedViewPoint: CGPoint,
         viewfinderSize: CGSize,
@@ -792,7 +765,6 @@ public final class CameraSessionManager: NSObject {
         captureConfig.histogramMode = (captureConfig.histogramMode == .rgbOverlay) ? .luminance : .rgbOverlay
     }
 
-    /// 在 sessionQueue 上统一解算并应用硬件/软件混合变焦（确保 1.5× 锁定 1× 采 48MP、2× 优先命中硬件原生 12MP、Bayer RAW 严守 1× 防崩）
     private nonisolated func applyZoomPlanOnSessionQueue(
         requestedZoom: CGFloat,
         config: CapturePipelineConfig,
@@ -833,10 +805,8 @@ public final class CameraSessionManager: NSObject {
                 }
                 device.unlockForConfiguration()
             } catch {}
-            // 硬件与软件裁切同时切换时立刻对齐虚拟裁切倍率，防止出现 1.5× ↔ 2× 跳变过冲
             previewRenderer.snapSoftwareZoom(plan.softwareCropFactor)
         } else if !animated {
-            // 无极缩放连续捏合/拖尺时直接跟手更新软件裁切倍率，杜绝缓动滞后
             previewRenderer.snapSoftwareZoom(plan.softwareCropFactor)
         }
 
@@ -859,7 +829,6 @@ public final class CameraSessionManager: NSObject {
         }
     }
 
-    // MARK: - 拍照触发
     public func capturePhoto() {
         guard isSessionRunning, !isCapturingPhoto else { return }
         isCapturingPhoto = true
@@ -921,7 +890,6 @@ public final class CameraSessionManager: NSObject {
                 return
             }
 
-            // 按当前物理重力方向同步照片旋转角（横握手机也能拍出正向照片！）
             if let coordinator = self.rotationCoordinator {
                 let captureAngle = coordinator.videoRotationAngleForHorizonLevelCapture
                 if photoConn.isVideoRotationAngleSupported(captureAngle) {
@@ -946,7 +914,6 @@ public final class CameraSessionManager: NSObject {
                 currentISO: liveISO
             )
 
-            // 防御性校验：拍照瞬间硬件倍率必须严格满足计划（尤其纯 Bayer RAW 必须为 1.0，杜绝崩溃）
             if let device = self.activeVideoDevice {
                 let targetHW = min(
                     min(10.0, device.activeFormat.videoMaxZoomFactor),
@@ -1046,7 +1013,6 @@ public final class CameraSessionManager: NSObject {
         }
     }
 
-    // MARK: - 会话配置（原生 YUV、Display P3 广色域、RotationCoordinator、通知监听）
     private func configureAndStartSession(startImmediately: Bool = true) {
         hasConfiguredSession = true
         let initialConfig = captureConfig
@@ -1069,7 +1035,6 @@ public final class CameraSessionManager: NSObject {
                 self.activeVideoDevice = camera
                 self.captureSession.addInput(input)
 
-                // 配置连续自动对焦、自动测光与自动白平衡
                 do {
                     try camera.lockForConfiguration()
                     if camera.isFocusModeSupported(.continuousAutoFocus) {
@@ -1088,20 +1053,16 @@ public final class CameraSessionManager: NSObject {
                     self.captureSession.addOutput(self.photoOutput)
                     self.photoOutput.maxPhotoQualityPrioritization = .quality
 
-                    // 仅在支持 Apple ProRAW 时开启能力开关（非 Pro 机型保持 false，避免无关格式切换）
                     if self.photoOutput.isAppleProRAWSupported {
                         self.photoOutput.isAppleProRAWEnabled = true
                     }
 
-                    // 解锁 48MP 传感器上限（若硬件支持 8064×6048 则设为上限，供 1.5× 超采样动态按帧请求；
-                    // 非 48MP 机型则精准选定 12MP 4:3，避开无 deferred 时静默降级的 24MP 档位）
                     let caps = StabilizationController.inspectCapabilities(photoOutput: self.photoOutput, device: camera)
                     if let outputCap = caps.full48MPDimensions ?? caps.standard12MPDimensions {
                         self.photoOutput.maxPhotoDimensions = outputCap
                     }
                 }
 
-                // 遵循 Apple 官方最佳实践：使用传感器原生高效 Full-Range YUV，不在 videoConnection 上做像素拷贝旋转
                 self.videoDataOutput.alwaysDiscardsLateVideoFrames = true
                 if self.videoDataOutput.availableVideoPixelFormatTypes.contains(kCVPixelFormatType_420YpCbCr8BiPlanarFullRange) {
                     self.videoDataOutput.videoSettings = [
@@ -1117,9 +1078,6 @@ public final class CameraSessionManager: NSObject {
                     self.captureSession.addOutput(self.videoDataOutput)
                 }
 
-                // 使用 iOS 17 官方 RotationCoordinator 同步静态拍照重力旋转；
-                // 注意：当 previewLayer == nil 时，RotationCoordinator.videoRotationAngleForHorizonLevelPreview 固定返回 0，
-                // 因此对于竖屏锁定的 UI 与后置广角传感器，GPU 取景旋转应根据摄像头位置设为 .right (90° 顺时针)
                 let coordinator = AVCaptureDevice.RotationCoordinator(device: camera, previewLayer: nil)
                 self.rotationCoordinator = coordinator
                 let previewOrientation: CGImagePropertyOrientation = (camera.position == .front) ? .leftMirrored : .right
@@ -1191,7 +1149,6 @@ public final class CameraSessionManager: NSObject {
                     FocalZoomOption(id: "1.5x", label: "1.5×", zoomFactor: 1.5),
                     FocalZoomOption(id: "2x", label: "2×", zoomFactor: 2.0)
                 ]
-                // 如果当前机型不支持用户选择的 RAW 模式，安全回退到可用模式
                 if self.captureConfig.formatMode == .proRAW && !updatedTelemetry.supportsProRAW {
                     self.captureConfig.formatMode = updatedTelemetry.supportsBayerRAW ? .bayerRAW : .heif
                 } else if self.captureConfig.formatMode == .bayerRAW && !updatedTelemetry.supportsBayerRAW {
@@ -1305,8 +1262,6 @@ public final class CameraSessionManager: NSObject {
         }
     }
 
-    /// 按采集格式同步取景器 Video HDR：
-    /// 纯 Bayer RAW 为单帧 12MP 线性输出（无多帧 HDR 合成），关闭取景流 Video HDR 以保持动态范围所见即所得
     private nonisolated func syncViewfinderVideoHDR(for formatMode: CaptureFormatMode, device: AVCaptureDevice?) {
         guard let device, device.activeFormat.isVideoHDRSupported else { return }
         let shouldEnableVideoHDR = (formatMode != .bayerRAW)
@@ -1326,7 +1281,6 @@ public final class CameraSessionManager: NSObject {
     }
 }
 
-// MARK: - 实时视频流代理（零 SwiftUI 刷新、零拷贝 GPU 直推 MTKView）
 extension CameraSessionManager: AVCaptureVideoDataOutputSampleBufferDelegate {
     public nonisolated func captureOutput(
         _ output: AVCaptureOutput,
@@ -1364,7 +1318,6 @@ extension CameraSessionManager: AVCaptureVideoDataOutputSampleBufferDelegate {
             return (state.bypassFilter, state.previewOrientation, state.softwareZoomFactor, first, poll, readySpotReq)
         }
 
-        // 若有待处理的画面取白点请求，直接对滤镜前原生视频帧做 1×1 线性均值采样，随即释放 PixelBuffer
         if let spotWBRequest {
             let linearRGB = measureLinearPatchRGB(
                 pixelBuffer: pixelBuffer,
@@ -1414,7 +1367,6 @@ extension CameraSessionManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         }
     }
 
-    /// 在滤镜前原始方向/虚拟裁切图像上测量点击区域的线性 RGB 均值
     private nonisolated func measureLinearPatchRGB(
         pixelBuffer: CVPixelBuffer,
         orientation: CGImagePropertyOrientation,
@@ -1510,7 +1462,6 @@ extension CameraSessionManager: AVCaptureVideoDataOutputSampleBufferDelegate {
                 let clampedTemp = min(8500.0, max(2500.0, tt.temperature.isFinite ? tt.temperature : 5200.0))
                 let clampedTint = min(100.0, max(-100.0, tt.tint.isFinite ? tt.tint : 0.0))
 
-                // 使用与 2D 矩阵完全一致的钳制色温/色调重新映射硬件增益，保证矩阵准星与实拍增益 1:1 严格对齐
                 let alignedTT = AVCaptureDevice.WhiteBalanceTemperatureAndTintValues(
                     temperature: clampedTemp,
                     tint: clampedTint
@@ -1562,7 +1513,6 @@ extension CameraSessionManager: AVCaptureVideoDataOutputSampleBufferDelegate {
     }
 }
 
-// MARK: - 静态拍照代理（按 uniqueID 隔离，单遍冲印，完整保留 EXIF 与 Display P3）
 extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
     public nonisolated func photoOutput(
         _ output: AVCapturePhotoOutput,
@@ -1654,7 +1604,6 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
         photoProcessingQueue.async { [weak self] in
             guard let self else { return }
 
-            // 单遍冲印：一次解码完成中心超分采样/裁切、自适应 HDR 增益图重建、完整 EXIF/GPS/TIFF/IPTC 写入、HEIC 成片与副底片
             guard let bundle = pipeline.developCapturedPhoto(
                 rawOrCompressedData: sourceData,
                 isRAW: useRAW,
@@ -1739,7 +1688,6 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
                 }
             }
 
-            // 同步写入 iOS 系统相册（完整保留 Display P3、EXIF/IPTC 与 GPS 地理位置索引）
             self.writePhotoToSystemLibrary(
                 bundle.bakedData,
                 fileExtension: bundle.bakedFileExtension,
@@ -1826,7 +1774,6 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
         }
     }
 
-    // MARK: - DEBUG 真机实拍画质闭环自检（仅当显式传入 `--audit-capture` 启动参数时运行）
     #if DEBUG
     private func runDebugAuditCaptureIfRequested() {
         let args = ProcessInfo.processInfo.arguments
@@ -1840,7 +1787,6 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
             try? FileManager.default.removeItem(at: auditDir)
             try? FileManager.default.createDirectory(at: auditDir, withIntermediateDirectories: true)
 
-            // 等待实时流稳定与自动对焦/自动测光收敛
             try? await Task.sleep(for: .seconds(2.2))
 
             var report: [String: Any] = [
@@ -1853,13 +1799,11 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
                 "receivedFirstFrame": self.hasReceivedFirstFrame
             ]
 
-            // 1. 抓取当前实时取景帧，用于对比“所见 vs 所得”
             if let previewJPG = self.previewRenderer.captureLatestPreviewJPEG(quality: 0.92) {
                 try? previewJPG.write(to: auditDir.appendingPathComponent("00_LIVE_PREVIEW_GR_Positive.jpg"))
                 report["previewBytes"] = previewJPG.count
             }
 
-            // 2. 实拍标准 Display P3 HEIF 并输出全部 7 款预设对比样张
             let heifResult = await self.performAuditShot(
                 config: CapturePipelineConfig(formatMode: .heif, qualityMode: .balanced, viewfinderStabilization: .off),
                 preset: BuiltinPresets.ricohPositive
@@ -1873,7 +1817,6 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
                 report["heifBakedExt"] = bundle.bakedFileExtension
                 report["heifOISStatus"] = heifResult.oisDesc
 
-                // 将同一张真实传感器底片用其余 6 款内置预设冲洗，便于横向评估色彩科学
                 let pipeline = self.renderPipeline
                 let store = self.presetStore
                 await Task.detached(priority: .userInitiated) {
@@ -1896,7 +1839,6 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
                 report["heifError"] = heifResult.oisDesc
             }
 
-            // 3. 若设备支持 Bayer RAW 或 ProRAW，额外实拍一张 RAW 验证线性解码一致性
             if self.telemetry.supportsProRAW || self.telemetry.supportsBayerRAW {
                 let rawMode: CaptureFormatMode = self.telemetry.supportsProRAW ? .proRAW : .bayerRAW
                 try? await Task.sleep(for: .milliseconds(600))

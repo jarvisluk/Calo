@@ -4,9 +4,7 @@ import CoreImage
 import ImageIO
 import UniformTypeIdentifiers
 
-/// 单张照片的完整解析元数据快照（零像素解码、仅读图像头 EXIF / TIFF / GPS / IPTC 与磁盘体积）
 public struct PhotoDetailedInfo: Equatable, Sendable {
-    // MARK: - 文件与像素属性
     public var fileName: String
     public var formatBadge: String
     public var fileSizeBytes: Int64?
@@ -17,18 +15,15 @@ public struct PhotoDetailedInfo: Equatable, Sendable {
     public var colorModel: String?
     public var bitDepth: Int?
 
-    // MARK: - 拍摄时间
     public var dateTimeOriginal: Date?
     public var timeZoneOffset: String?
 
-    // MARK: - 机身与镜头
     public var deviceMake: String?
     public var deviceModel: String?
     public var lensMake: String?
     public var lensModel: String?
     public var software: String?
 
-    // MARK: - 曝光与光学参数
     public var iso: Int?
     public var aperture: Double?
     public var shutterSpeedSeconds: Double?
@@ -40,7 +35,6 @@ public struct PhotoDetailedInfo: Equatable, Sendable {
     public var meteringModeDescription: String?
     public var digitalZoomRatio: Double?
 
-    // MARK: - GPS 地理信息
     public var latitude: Double?
     public var longitude: Double?
     public var altitudeMeters: Double?
@@ -48,12 +42,10 @@ public struct PhotoDetailedInfo: Equatable, Sendable {
     public var headingDegrees: Double?
     public var headingIsTrueNorth: Bool?
 
-    // MARK: - 胶片说明与注释
     public var caption: String?
     public var userComment: String?
     public var keywords: [String]
 
-    // MARK: - 动态范围与 HDR 增益图
     public var hasHDRGainMap: Bool
     public var hdrGainMapFormat: String?
     public var hdrHeadroom: Double?
@@ -137,8 +129,6 @@ public struct PhotoDetailedInfo: Equatable, Sendable {
         self.hdrGainMapFormat = hdrGainMapFormat
         self.hdrHeadroom = hdrHeadroom
     }
-
-    // MARK: - 易读格式化属性
 
     public var hasValidLocation: Bool {
         guard let lat = latitude, let lon = longitude else { return false }
@@ -312,7 +302,6 @@ public struct PhotoDetailedInfo: Equatable, Sendable {
         return name
     }
 
-    /// 从支持完整 UTF-8 的 IPTC/TIFF Caption 中提取变焦超采策略说明
     public var zoomStrategyFromCaption: String? {
         guard let caption, !caption.isEmpty else { return nil }
         let tokens = [
@@ -329,7 +318,6 @@ public struct PhotoDetailedInfo: Equatable, Sendable {
         return nil
     }
 
-    /// 从 GR Film Cam 写入的 `EXIF UserComment` 中提取结构化字段（如 WB / Zoom / Format）
     public func userCommentField(named key: String) -> String? {
         guard let comment = userComment, !comment.isEmpty else { return nil }
         let prefix = "\(key):"
@@ -351,7 +339,6 @@ public struct PhotoDetailedInfo: Equatable, Sendable {
     }
 }
 
-/// 零解码高速图像头元数据读取器（兼容 HEIC / JPEG / PNG / DNG，支持 macOS 与 iOS 跨平台单测）
 public enum PhotoFileInspector {
     public static func inspect(
         url: URL,
@@ -424,7 +411,6 @@ public enum PhotoFileInspector {
         let gps = (props[kCGImagePropertyGPSDictionary as String] as? [String: Any]) ?? [:]
         let iptc = (props[kCGImagePropertyIPTCDictionary as String] as? [String: Any]) ?? [:]
 
-        // 1. 格式徽章（优先依据 ImageIO 容器 UTI）
         let formatBadge: String = {
             if let utiStr = CGImageSourceGetType(source) as String?,
                let utType = UTType(utiStr) {
@@ -447,7 +433,6 @@ public enum PhotoFileInspector {
             return fallbackFormatBadge
         }()
 
-        // 2. 像素尺寸（自动修正 EXIF Orientation 5~8 的宽高交换）
         var width = intValue(props[kCGImagePropertyPixelWidth as String])
             ?? intValue(exif[kCGImagePropertyExifPixelXDimension as String])
         var height = intValue(props[kCGImagePropertyPixelHeight as String])
@@ -460,12 +445,10 @@ public enum PhotoFileInspector {
             height = w
         }
 
-        // 3. 色彩配置文件与位深
         let colorProfile = stringValue(props[kCGImagePropertyProfileName as String])
         let colorModel = stringValue(props[kCGImagePropertyColorModel as String])
         let bitDepth = intValue(props[kCGImagePropertyDepth as String])
 
-        // 4. 拍摄时间与时区
         let offsetStr = stringValue(exif[kCGImagePropertyExifOffsetTimeOriginal as String])
             ?? stringValue(exif[kCGImagePropertyExifOffsetTimeDigitized as String])
             ?? stringValue(exif[kCGImagePropertyExifOffsetTime as String])
@@ -474,14 +457,12 @@ public enum PhotoFileInspector {
             ?? stringValue(tiff[kCGImagePropertyTIFFDateTime as String])
         let parsedDate = exifDateStr.flatMap { parseExifDate($0, offsetString: offsetStr) } ?? fallbackDate
 
-        // 5. 相机、镜头与软件
         let deviceMake = stringValue(tiff[kCGImagePropertyTIFFMake as String])
         let deviceModel = stringValue(tiff[kCGImagePropertyTIFFModel as String])
         let lensMake = stringValue(exif[kCGImagePropertyExifLensMake as String])
         let lensModel = stringValue(exif[kCGImagePropertyExifLensModel as String])
         let software = stringValue(tiff[kCGImagePropertyTIFFSoftware as String])
 
-        // 6. 曝光与光学参数
         let iso: Int? = {
             if let arr = exif[kCGImagePropertyExifISOSpeedRatings as String] as? [Any],
                let first = arr.first {
@@ -519,7 +500,6 @@ public enum PhotoFileInspector {
             }
         }()
 
-        // 7. GPS 坐标、海拔、朝向与精度
         let latitude: Double? = {
             guard let absLat = doubleValue(gps[kCGImagePropertyGPSLatitude as String]) else { return nil }
             let ref = stringValue(gps[kCGImagePropertyGPSLatitudeRef as String])?.uppercased()
@@ -543,7 +523,6 @@ public enum PhotoFileInspector {
             return ref != "M"
         }()
 
-        // 8. 说明、注释与关键词
         let caption = stringValue(iptc[kCGImagePropertyIPTCCaptionAbstract as String])
             ?? stringValue(tiff[kCGImagePropertyTIFFImageDescription as String])
         let userComment = stringValue(exif[kCGImagePropertyExifUserComment as String])
@@ -557,7 +536,6 @@ public enum PhotoFileInspector {
             return []
         }()
 
-        // 9. HDR 增益图与动态范围余量检测（零全图像素解码）
         let (hasHDRGainMap, hdrGainMapFormat, hdrHeadroom) = inspectHDRInfo(
             source: source,
             props: props,
@@ -606,8 +584,6 @@ public enum PhotoFileInspector {
         )
     }
 
-    // MARK: - 内部解析工具
-
     private static func inspectHDRInfo(
         source: CGImageSource,
         props: [String: Any],
@@ -652,7 +628,6 @@ public enum PhotoFileInspector {
         if hasGainMap, headroom == nil {
             if let makerApple = props[kCGImagePropertyMakerAppleDictionary as String] as? [String: Any],
                let appleHeadroom = doubleValue(makerApple["33"]), appleHeadroom > 0 {
-                // MakerApple[33] 通常在 [0, 8] 范围内表示对数或线性增益参考
                 headroom = appleHeadroom > 1.05 ? appleHeadroom : pow(2.0, appleHeadroom)
             }
         }

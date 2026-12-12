@@ -1,11 +1,6 @@
 import Foundation
 import simd
 
-/// 保单调三次埃尔米特样条（Fritsch-Carlson PCHIP，C¹ 连续且严格保持节点单调性，零过冲、零振铃）
-///
-/// 用于精确插值胶片实测 H&D 密度表、相机固件硬件影调表与实测亮度-饱和度曲线：
-/// - 等间距节点采用 O(1) 直接索引寻址，单次求值仅数次 FMA，33³ LUT 烘焙可达毫秒级
-/// - 非等间距节点（如 ColorChecker 实测灰阶节点）采用二分查找，同样严格保单调
 internal struct MonotoneCubicSpline: Sendable {
     let xs: [Float]
     let ys: [Float]
@@ -31,7 +26,6 @@ internal struct MonotoneCubicSpline: Sendable {
             self.invStep = 0.0
         }
 
-        // Fritsch-Carlson 加权调和平均切线斜率（数学保证区间内无任何极值过冲）
         var h = [Float](repeating: 0.0, count: n - 1)
         var d = [Float](repeating: 0.0, count: n - 1)
         for i in 0..<(n - 1) {
@@ -53,7 +47,6 @@ internal struct MonotoneCubicSpline: Sendable {
                     m[i] = 0.0
                 }
             }
-            // 保形单侧端点斜率
             var m0 = ((2.0 * h[0] + h[1]) * d[0] - h[0] * d[1]) / (h[0] + h[1])
             if m0 * d[0] <= 0.0 {
                 m0 = 0.0
@@ -75,7 +68,6 @@ internal struct MonotoneCubicSpline: Sendable {
         self.tangents = m
     }
 
-    /// 便捷构造等间距 [xMin, xMax] PCHIP 样条（O(1) 极速求值）
     init(xMin: Float, xMax: Float, ys: [Float]) {
         let n = ys.count
         let step = (xMax - xMin) / Float(max(1, n - 1))
@@ -114,7 +106,6 @@ internal struct MonotoneCubicSpline: Sendable {
     }
 }
 
-/// 三通道（C/M/Y 或 R/G/B）同步等间距保单调 PCHIP 样条（单次寻址、SIMD 友好）
 internal struct MonotoneCubicSpline3Ch: Sendable {
     let r: MonotoneCubicSpline
     let g: MonotoneCubicSpline
@@ -131,7 +122,6 @@ internal struct MonotoneCubicSpline3Ch: Sendable {
         SIMD3<Float>(r.evaluate(v.x), g.evaluate(v.y), b.evaluate(v.z))
     }
 
-    /// 求反函数：在单调通道上求解 `spline(x) == target`（仅用于启动/编译期预校准放大机滤色片，不在 33³ 热点循环内执行）
     func solveInverse(target: SIMD3<Float>, increasing: Bool) -> SIMD3<Float> {
         func solve1D(_ sp: MonotoneCubicSpline, _ yTarget: Float) -> Float {
             var lo = sp.xMin

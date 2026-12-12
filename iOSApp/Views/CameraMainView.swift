@@ -6,7 +6,6 @@ import UIKit
 import simd
 import GRFilmCore
 
-/// 主界面一级调色参数项（亮度 / 白点 / 黑点 / 高光 / 暗部 / 对比 / 饱和 / 白平衡 / 分离）
 private enum PrimaryCameraControl: String, CaseIterable, Identifiable {
     case brightness
     case whitePoint
@@ -53,11 +52,6 @@ private enum PrimaryCameraControl: String, CaseIterable, Identifiable {
     }
 }
 
-/// 现代原生 iOS 相机主界面：
-/// - 顶部原生三区极简工具栏（闪光灯 + EV | 居中融合式格式·分辨率胶囊 | 九宫格 + 独立设置子页面）
-/// - 完整无裁切 4:3 Display P3 实时取景窗（底层手势与上层 HUD 严格分层，支持点按对焦、上下滑曝光、捏合变焦与长按原片对比）
-/// - 紧贴取景窗下方的一级直调区：9 项参数胶囊条 + 内嵌单行精密标尺（1D 参数零遮挡实时滑调；2D 白平衡/分离色调按需在取景窗底缘展开，消除画面与操控区间的大块黑边）
-/// - 二级胶片滤镜预设库：右下角原生滤镜钮一键展开半屏 `PresetPickerSheet`（长按快捷切档）
 public struct CameraMainView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -128,12 +122,10 @@ public struct CameraMainView: View {
             || camera.presetStore.hasLiveRecipeModifications
     }
 
-    /// 白平衡双条面板是否正覆盖于取景窗底缘
     private var isWhiteBalancePanelOpen: Bool {
         isTwoDPanelExpanded && selectedControl == .whiteBalance
     }
 
-    /// 是否处于显式「点按/立即拖动取白点」吸管模式（未开启时，单点画面收起白平衡面板，长按拖动画面仍可直接取白点）
     private var isWhiteBalanceSpotPickerActive: Bool {
         isWhiteBalancePanelOpen && isSpotWhiteBalanceTapMode
     }
@@ -142,8 +134,6 @@ public struct CameraMainView: View {
         GeometryReader { proxy in
             let viewfinderWidth = proxy.size.width
             let resolvedTopBarHeight = min(50, max(44, topBarMinHeight))
-            // 底部操控区（44pt 参数胶囊 + 44pt 标尺 + 74pt 快门 + 紧凑间距 ≈ 186~192pt）
-            // 在 iPhone 16/17 / Pro / Air / Pro Max 全系机型上均可保证 100% 无裁切 4:3 取景窗，同时零黑边空隙
             let clampedReserve = min(proxy.size.height * 0.36, max(186, lowerDeckReserve))
             let maxAvailableVFHeight = max(240, proxy.size.height - resolvedTopBarHeight - clampedReserve)
             let viewfinderHeight = min(viewfinderWidth * (4.0 / 3.0), maxAvailableVFHeight)
@@ -159,15 +149,12 @@ public struct CameraMainView: View {
                 .allowsHitTesting(false)
 
                 VStack(spacing: 0) {
-                    // 1. 顶部现代原生极简工具栏（每项严格满足 ≥ 44×44pt 触控热区）
                     nativeTopBar
                         .frame(minHeight: resolvedTopBarHeight)
                         .padding(.horizontal, 10)
                         .padding(.bottom, 4)
 
-                    // 2. 完整无裁切 4:3 Display P3 实时取景窗（底层手势与上层 HUD 严格分层）
                     ZStack {
-                        // Layer 0：画面渲染与取景手势捕获层
                         ZStack {
                             Color.black
 
@@ -185,7 +172,6 @@ public struct CameraMainView: View {
                                                   !isPinchingZoom,
                                                   !isDraggingSpotWB,
                                                   !isWhiteBalanceSpotPickerActive else { return }
-                                            // 点击画面优先收起所有覆盖在取景窗上的浮层面板（白平衡 / 分离色调 / 无极变焦标尺）
                                             if dismissViewfinderOverlaysIfNeeded() {
                                                 return
                                             }
@@ -278,7 +264,6 @@ public struct CameraMainView: View {
                                 )
                         }
 
-                        // Layer 1：非交互视觉反馈层（权限提示、九宫格、对焦框 + 小太阳曝光轨、快门黑闪）
                         if !camera.cameraAuthorized || !camera.hasReceivedFirstFrame {
                             if camera.permissionErrorMessage != nil || !camera.cameraAuthorized {
                                 ContentUnavailableView {
@@ -348,7 +333,6 @@ public struct CameraMainView: View {
                             .opacity(shutterFlashOpacity)
                             .allowsHitTesting(false)
 
-                        // Layer 2：交互式 HUD 控件层（状态提示 + 焦段切换 / 按需展开的白平衡双条与分离色调双色轮面板 + 实时直方图）
                         VStack(spacing: 8) {
                             ZStack(alignment: .top) {
                                 topViewfinderStatusBadges
@@ -404,19 +388,16 @@ public struct CameraMainView: View {
                     .frame(width: viewfinderWidth, height: viewfinderHeight)
                     .clipped()
 
-                    // 3. 紧贴 4:3 取景窗下方的一级参数直调区（固定 8pt 间距，彻底消除画面下方大块黑边）
                     nativePrimaryControlDeck
                         .padding(.top, 8)
 
                     Spacer(minLength: 6)
 
-                    // 4. 底部原生三列快门甲板（圆角方相册 | 原生双环快门 | 二级胶片滤镜预设入口）
                     nativeBottomShutterDeck
                         .padding(.horizontal, 28)
                         .padding(.bottom, max(6, proxy.safeAreaInsets.bottom > 0 ? 4 : 12))
                 }
             }
-            // 单屏取景 HUD 跟随系统常规字号缩放；二级预设、设置、相册、调色台保持全范围无障碍缩放
             .dynamicTypeSize(.xSmall ... .xxxLarge)
             .animation(.snappy(duration: 0.2), value: camera.saveFeedbackMessage)
             .animation(.snappy(duration: 0.2), value: hasAnyLiveAdjustment)
@@ -521,7 +502,6 @@ public struct CameraMainView: View {
         }
     }
 
-    // MARK: - 1. 顶部现代原生三区工具栏（左侧：闪光灯 + EV | 中央：格式·分辨率·HDR 胶囊 | 右侧：九宫格 + 更多）
     private var nativeTopBar: some View {
         let isRaw = camera.captureConfig.formatMode != .heif
         let isEVModified = abs(camera.exposureBias) >= 0.05
@@ -796,7 +776,6 @@ public struct CameraMainView: View {
         }
     }
 
-    // MARK: - 取景窗顶部轻提示（无预设时保持留白；仅在原片对比、保存反馈或套用滤镜预设时显示）
     @ViewBuilder
     private var topViewfinderStatusBadges: some View {
         if camera.isHoldingOriginalBypass {
@@ -879,7 +858,6 @@ public struct CameraMainView: View {
         }
     }
 
-    // MARK: - 2. 取景窗底部焦段控制（收起态显示 1× / 1.5 / 2 胶囊 + 可选全局复位，横拖或捏合展开对数变焦标尺）
     private var zoomControlSlot: some View {
         ZStack {
             if isZoomRulerVisible {
@@ -905,7 +883,6 @@ public struct CameraMainView: View {
                 .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
             } else {
                 HStack(spacing: 8) {
-                    // 对称占位，确保出现右侧全局复位按钮时，焦段胶囊仍严格锁定画面中轴
                     if hasAnyLiveAdjustment {
                         Color.clear
                             .frame(width: 44, height: 1)
@@ -935,7 +912,6 @@ public struct CameraMainView: View {
                 .transition(.opacity)
             }
         }
-        // 在收起态焦段栏上左右横拖时展开连续变焦标尺（使用 .global 坐标系避免展开展宽导致位移瞬间跳变）
         .simultaneousGesture(
             DragGesture(minimumDistance: 10, coordinateSpace: .global)
                 .onChanged { drag in
@@ -982,7 +958,6 @@ public struct CameraMainView: View {
                     let shortNum = opt.label.replacingOccurrences(of: "×", with: "")
                     let displayText = isSelected ? opt.label : shortNum
 
-                    // 单一稳定 Button 身份 + 关闭文字过渡动画，杜绝快速切档时文字闪烁或消失；再次轻点当前焦段可直接展开无极变焦标尺
                     Button {
                         if isSelected {
                             Haptics.soft()
@@ -1055,7 +1030,6 @@ public struct CameraMainView: View {
         }
     }
 
-    // MARK: - 3. 浮现于取景窗底缘的扩展操控面板（白平衡双条：色温 + 色调 / 分离色调双色轮）
     private var floatingWhiteBalanceSurface: some View {
         let sideWidth = min(72, max(50, wbRowSideWidth))
         let isManualWB = !camera.isAutoWhiteBalance
@@ -1237,7 +1211,6 @@ public struct CameraMainView: View {
         )
     }
 
-    // MARK: - 4. 紧贴 4:3 取景窗下方的一级直调区（参数胶囊条 + 内嵌 44pt 标尺 / 2D 快捷操控行）
     private var nativePrimaryControlDeck: some View {
         VStack(spacing: 4) {
             ScrollViewReader { dialProxy in
@@ -1347,7 +1320,6 @@ public struct CameraMainView: View {
             }
             .frame(height: 44)
 
-            // 第二行（固定 44pt）：1D 精密刻度标尺（永不遮挡取景画面）或 2D 白平衡/分离色调快捷操作行
             if selectedControl == .whiteBalance {
                 whiteBalanceInlineBar
                     .padding(.horizontal, 16)
@@ -1389,7 +1361,6 @@ public struct CameraMainView: View {
             .accessibilityLabel(selectedControl.localizedTitle)
             .accessibilityValue(formattedValue(for: selectedControl))
 
-            // 对称定宽留白：保证标尺宽度恒定不随数值变化伸缩，同时使零点刻度与快门严格居中对齐
             Color.clear
                 .frame(width: valueReadoutMinWidth, height: 44)
                 .allowsHitTesting(false)
@@ -1520,14 +1491,12 @@ public struct CameraMainView: View {
         .frame(height: 44)
     }
 
-    // MARK: - 5. 底部原生三列快门甲板（圆角方相册 | 原生双环物理快门 | 二级胶片滤镜预设入口）
     private var nativeBottomShutterDeck: some View {
         let thumbSize = min(56, max(48, galleryThumbSize))
         let outerRing = min(84, max(68, shutterOuterSize))
         let innerDisc = min(68, max(54, shutterInnerSize))
 
         return HStack {
-            // 左侧：原生圆角方形相册缩略图入口
             ZStack {
                 Button {
                     Haptics.tap()
@@ -1570,7 +1539,6 @@ public struct CameraMainView: View {
 
             Spacer()
 
-            // 中央：原生 Apple Camera 双环纯白快门（按下瞬间内圆阻尼微缩，外环稳固不动）
             Button {
                 triggerShutter()
             } label: {
@@ -1589,7 +1557,6 @@ public struct CameraMainView: View {
 
             Spacer()
 
-            // 右侧：二级胶片滤镜与预设库入口（轻点展开半屏抽屉，长按快捷直切）
             Button {
                 Haptics.tap()
                 isShowingPresetSheet = true
@@ -1687,7 +1654,6 @@ public struct CameraMainView: View {
         }
     }
 
-    // MARK: - 白平衡面板展开时：点按或按住拖动画面实时取白点
     private func handleSpotWhiteBalanceDragChanged(_ location: CGPoint, in size: CGSize) {
         guard size.width > 0, size.height > 0 else { return }
         let clampedPoint = CGPoint(
@@ -1718,7 +1684,6 @@ public struct CameraMainView: View {
             return hypot(clampedPoint.x - prev.x, clampedPoint.y - prev.y)
         }()
 
-        // 首次落点立即采样，持续拖动时按位移/时间节流，并由底层 syncTime 帧同步防震荡
         if lastSpotWBSamplePoint == nil || (now - lastSpotWBSampleTime >= 0.14 && movedDist >= 6.0) {
             lastSpotWBSampleTime = now
             lastSpotWBSamplePoint = clampedPoint
@@ -1815,7 +1780,6 @@ public struct CameraMainView: View {
         }
     }
 
-    // MARK: - 取景窗浮层统一收起 + 对焦与上下拖动快调曝光（Apple Camera 小太阳手势）
     @discardableResult
     private func dismissViewfinderOverlaysIfNeeded() -> Bool {
         var dismissed = false
@@ -1906,7 +1870,6 @@ public struct CameraMainView: View {
         }
     }
 
-    // MARK: - 双指捏合无极变焦 + 刻度尺自动显隐
     private func normalizedZoomProgress(for zoom: CGFloat) -> CGFloat {
         let safeMin = max(0.5, camera.minZoomFactor)
         let safeMax = max(safeMin + 0.01, camera.maxZoomFactor)
@@ -1964,7 +1927,6 @@ public struct CameraMainView: View {
         let prevT = lastPinchNormT
         lastPinchNormT = t
 
-        // 对数空间滞回磁吸（1× / 1.5× / 2× / 5× / 10× 均具有一致的物理阻尼卡位手感）
         let enterRadius: CGFloat = 0.026
         let exitRadius: CGFloat = 0.042
 
@@ -1991,7 +1953,6 @@ public struct CameraMainView: View {
                 Haptics.zoomDetent()
             }
         } else {
-            // 若高速捏合/拖动单帧跨过经典焦段，补发一次清脆卡位震动
             let crossedAnchor: CGFloat? = {
                 guard let prevT else { return nil }
                 let low = min(prevT, t)
@@ -2038,7 +1999,6 @@ public struct CameraMainView: View {
         }
     }
 
-    // MARK: - 参数绑定、状态判断与复位
     private func binding(for control: PrimaryCameraControl) -> Binding<Float> {
         switch control {
         case .brightness:
@@ -2208,7 +2168,6 @@ public struct CameraMainView: View {
         updateIdleTimer(phase: resolvedPhase)
     }
 
-    /// 仅在相机实时取景处于前台运行态时禁用系统自动休眠，进入相册/调色台/设置或退后台时立即恢复
     private func updateIdleTimer(phase: ScenePhase? = nil) {
         let resolvedPhase = phase ?? scenePhase
         let shouldKeepScreenAwake = (resolvedPhase == .active)
@@ -2330,7 +2289,6 @@ public struct CameraMainView: View {
     }
 }
 
-/// 原生 Apple Camera 双环实体快门样式（手指触碰瞬间内圆阻尼微缩，外环稳固不漂移）
 private struct NativeShutterButtonStyle: ButtonStyle {
     let outerSize: CGFloat
     let innerSize: CGFloat
@@ -2353,7 +2311,6 @@ private struct NativeShutterButtonStyle: ButtonStyle {
     }
 }
 
-/// iOS 17.2+ 官方 `AVCaptureEventInteraction` 物理音量键快门桥接
 private struct HardwareShutterListenerView: UIViewRepresentable {
     let onShutter: () -> Void
 
@@ -2387,7 +2344,6 @@ private struct HardwareShutterListenerView: UIViewRepresentable {
     }
 }
 
-/// 原生点测白平衡（取白点）吸管取样准星与色温反馈胶囊（拖动时略微放大并展示十字靶心，方便手指精准瞄准）
 private struct SpotWhiteBalanceReticle: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -2414,7 +2370,6 @@ private struct SpotWhiteBalanceReticle: View {
                             .fill(Color.black.opacity(0.22))
                     )
 
-                // 拖动时附带外缘 4 向细刻度，避免指尖遮挡视线
                 if isDragging {
                     VStack {
                         Rectangle().fill(ringColor).frame(width: 1.2, height: 7)
@@ -2473,7 +2428,6 @@ private struct SpotWhiteBalanceReticle: View {
     }
 }
 
-/// 原生 Apple Camera 风格对焦框 + 侧边小太阳纵向曝光轨道
 private struct NativeFocusExposureReticle: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

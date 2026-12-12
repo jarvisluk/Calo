@@ -2,26 +2,17 @@ import Foundation
 import CoreGraphics
 import simd
 
-/// 点测白平衡（取白点）纯数学解算结果
 public enum SpotWhiteBalanceOutcome: Equatable, Sendable {
-    /// 解算成功，返回归一化并钳制到硬件安全区间的新 RGB 白平衡增益
     case resolved(gains: SIMD3<Float>)
-    /// 取样区域过暗（纯噪点），无法可靠估算白点
     case tooDark
-    /// 取样区域过曝（通道截断），无法可靠估算白点
     case clippedHighlights
 }
 
-/// 相机点测白平衡（灰卡 / 白点吸管）纯值类型解算器：
-/// - 精确映射 Aspect-Fill 取景点击坐标到 Core Image 原始帧采样区（已考虑方向与虚拟裁切）
-/// - 根据当前硬件增益与滤镜前线性 RGB 均值反解中和偏色的新硬件增益，保证再次点测同一灰白区时严格收敛为不动点
 public enum WhiteBalanceSpotSolver {
-    /// 合法采样区线性亮度下限与高光截断上限
     public static let minLinearChannelMax: Float = 0.018
     public static let maxLinearChannelMin: Float = 0.965
     public static let maxLinearChannelPeak: Float = 0.985
 
-    /// 将 SwiftUI 顶左归一化取景点击坐标 `(vx, vy) ∈ [0, 1]²` 映射为 Core Image 底左坐标系内的局部采样矩形
     public static func sampleRectInCIImage(
         normalizedViewPoint: CGPoint,
         viewfinderSize: CGSize,
@@ -45,7 +36,6 @@ public enum WhiteBalanceSpotSolver {
         let imgXTopDown = (vx * viewW + cropX) / scale
         let imgYTopDown = (vy * viewH + cropY) / scale
 
-        // Core Image 原点在左下角，而 MetalPreviewRenderer 使用 destination.isFlipped = true
         let ciX = imageExtent.minX + imgXTopDown
         let ciY = imageExtent.maxY - imgYTopDown
 
@@ -64,7 +54,6 @@ public enum WhiteBalanceSpotSolver {
         )
     }
 
-    /// 由当前硬件白平衡增益与采样区滤镜前线性 RGB 均值计算中和偏色后的新硬件白平衡增益
     public static func solveNeutralizingGains(
         currentGains: SIMD3<Float>,
         sampledLinearRGB: SIMD3<Float>,

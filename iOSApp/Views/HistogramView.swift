@@ -3,7 +3,6 @@ import SwiftUI
 import Observation
 import GRFilmCore
 
-/// 独立可观察的实时直方图状态（仅由 `LiveHistogramHUDView` 订阅，避免 12Hz 刷新引发取景主视图树重建）
 @MainActor
 @Observable
 public final class LiveHistogramModel {
@@ -14,7 +13,6 @@ public final class LiveHistogramModel {
     public init() {}
 }
 
-/// 专业 RGB 叠加 / 单通道亮度直方图渲染画布（带 25%/50%/75% 影调分区线、高光/暗部溢出警示点与 HDR 余量指示）
 public struct HistogramGraphCanvas: View {
     public let histogram: ImageHistogram
     public let displayMode: HistogramDisplayMode
@@ -31,7 +29,6 @@ public struct HistogramGraphCanvas: View {
                 let h = size.height
                 guard w > 4, h > 4 else { return }
 
-                // 25% / 50% / 75% 四分区细分隔线
                 for frac in [0.25, 0.50, 0.75] as [CGFloat] {
                     let x = w * frac
                     var divider = Path()
@@ -69,7 +66,6 @@ public struct HistogramGraphCanvas: View {
                             lineWidth: 0.9
                         )
                     }
-                    // 叠加一层轻量白色亮度轮廓，暗部/亮部交汇时更锐利清晰
                     drawStrokeOnly(
                         histogram.luminance,
                         in: &ctx,
@@ -93,7 +89,6 @@ public struct HistogramGraphCanvas: View {
                 }
             }
 
-            // 暗部溢出 / 高光溢出 / HDR 余量微指示点
             HStack {
                 if histogram.shadowClipFraction >= 0.02 {
                     Circle()
@@ -183,7 +178,6 @@ public struct HistogramGraphCanvas: View {
     }
 }
 
-/// 相机取景窗右上角实时直方图浮窗（仅订阅 `LiveHistogramModel`，独立于取景器主树刷新）
 public struct LiveHistogramHUDView: View {
     public let model: LiveHistogramModel
     public let onToggleMode: () -> Void
@@ -214,7 +208,6 @@ public struct LiveHistogramHUDView: View {
     }
 }
 
-/// 调色台右上角直方图浮窗（支持切换 RGB/亮度 与显示 HDR 高光余量标识）
 public struct StaticHistogramHUDView: View {
     public let histogram: ImageHistogram
     @Binding public var mode: HistogramDisplayMode
@@ -317,7 +310,6 @@ private struct CompactHistogramHUDFrame: View {
     }
 }
 
-/// 照片详情页完整直方图分析卡片（暗部溢出 / 平均亮度 / 高光溢出 / HDR 余量）
 public struct PhotoHistogramCard: View {
     public let histogram: ImageHistogram?
     @Binding public var mode: HistogramDisplayMode

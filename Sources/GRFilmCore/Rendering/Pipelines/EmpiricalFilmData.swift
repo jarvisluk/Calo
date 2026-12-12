@@ -1,29 +1,7 @@
 import Foundation
 import simd
 
-/// 各品牌实测胶片特性曲线（H&D 密度表）、固件提取影调/色彩矩阵与实测参考表（经 Fritsch-Carlson PCHIP 保单调三次样条求值）
-///
-/// 数据来源与许可归属（全部来自公开官方技术手册实测与开源逆向/测色基准）：
-/// 1. Kodak Portra 400 (Kodak Datasheet E-4050, Status M)、Kodak Portra Endura RA-4 (E-4021, Status A)、
-///    Kodak Kodachrome 64 (E-88, Status A)、Fujifilm Superia X-TRA 400 (AF3-070E, Status M)、
-///    Fujifilm Crystal Archive Type II RA-4 (Status A)：
-///    取自厂商公开技术手册数字化实测表，经 Andrea Volpato `spektrafilm` 项目处理
-///    (https://github.com/andreavolpato/spektrafilm, Profile Data: CC BY-SA 4.0)，重采样为 33 节点等距单调 PCHIP 表，
-///    同时保留由相纸真实分光感光度（Endura 705/550/475nm，Crystal Archive 710/550/480nm）与 Display P3 观片三原色积分得到的 3×3 染料光学吸收矩阵。
-/// 2. Fujifilm X-E2 Classic Chrome 硬件固件数据：
-///    取自 `rjcalow/Fujifilm-xpro1-CC-patch` (`cc_port_data.json`，提取自 X-E2 固件 `FWUP0004.DAT`)：
-///    Curve #38 相对 PROVIA Curve #1 的 25 节点硬件相对影调表 (`CC38 ∘ PROVIA1⁻¹`)、
-///    相对 3×3 色彩矩阵 (`M3_CC · M3_PROVIA⁻¹`) 与相对 2×2 YCbCr 色度矩阵 (`M2_CC · M2_PROVIA⁻¹`)。
-/// 3. Ricoh GR III Positive / Negative / High-Contrast B&W 实测曲线：
-///    取自 `bonyback1/sony-pmca-ricoh-mod` (Apache-2.0)：
-///    `GR3-P-V3 Plady.cube`、`GR3-N-V3 Plady.cube` 分解的中性亮度传递表与亮度-饱和度实测曲线，
-///    以及 `dpreview_gr3_reference.json` 实测 DPReview ColorChecker 灰阶 (`richtone-mono` 高反差黑白)。
 internal enum EmpiricalFilmData {
-
-    // =========================================================================
-    // MARK: - 1. Kodak Portra 400 (E-4050) + Kodak Portra Endura RA-4 (E-4021)
-    // =========================================================================
-
     static let portra400HD = MonotoneCubicSpline3Ch(
         xMin: -3.00000,
         xMax: 4.00000,
@@ -76,19 +54,13 @@ internal enum EmpiricalFilmData {
         ]
     )
 
-    /// Portra 400 负片 CMY 染料在 Kodak Portra Endura 相纸实测分光感光度峰值 (705/550/475 nm) 下的真实光学吸收矩阵
     static let portraToEndura_R = SIMD3<Float>(1.02736, 0.15127, 0.03719)
     static let portraToEndura_G = SIMD3<Float>(0.00660, 0.98691, 0.15602)
     static let portraToEndura_B = SIMD3<Float>(0.03368, 0.05230, 0.94960)
 
-    /// Kodak Portra Endura RA-4 相纸 CMY 染料在 Display P3 观片波段 (615/535/455 nm) 下的真实光学吸收矩阵
     static let enduraViewing_R = SIMD3<Float>(0.90326, 0.17234, 0.00591)
     static let enduraViewing_G = SIMD3<Float>(0.15102, 0.94520, 0.11997)
     static let enduraViewing_B = SIMD3<Float>(0.05757, 0.14363, 1.00087)
-
-    // =========================================================================
-    // MARK: - 2. Kodak Kodachrome 64 (E-88, Status A Direct-Positive Reversal)
-    // =========================================================================
 
     static let kodachrome64HD = MonotoneCubicSpline3Ch(
         xMin: -3.00000,
@@ -116,15 +88,9 @@ internal enum EmpiricalFilmData {
         ]
     )
 
-    /// Kodachrome 64 外耦 CMY 染料在 Display P3 观片波段 (615/535/455 nm) 下的真实光学吸收矩阵
     static let kodachrome64Viewing_R = SIMD3<Float>(0.82850, 0.27089, 0.00654)
     static let kodachrome64Viewing_G = SIMD3<Float>(0.05622, 0.94352, 0.10610)
     static let kodachrome64Viewing_B = SIMD3<Float>(0.04701, 0.29395, 0.99249)
-
-    // =========================================================================
-    // MARK: - 3. Fujifilm Superia X-TRA 400 (AF3-070E) + Crystal Archive Type II
-    //            (Classic Neg. 真实物理胶片与相纸基底)
-    // =========================================================================
 
     static let superiaXtra400HD = MonotoneCubicSpline3Ch(
         xMin: -3.00000,
@@ -178,21 +144,14 @@ internal enum EmpiricalFilmData {
         ]
     )
 
-    /// Superia X-TRA 400 负片染料在 Crystal Archive Type II 相纸分光感光度 (710/550/480 nm) 下的真实光学吸收矩阵
     static let superiaToCrystalArchive_R = SIMD3<Float>(1.05358, 0.12281, 0.04070)
     static let superiaToCrystalArchive_G = SIMD3<Float>(-0.00411, 1.04299, 0.09843)
     static let superiaToCrystalArchive_B = SIMD3<Float>(0.02585, 0.10207, 0.84624)
 
-    /// Crystal Archive Type II 相纸染料在 Display P3 观片波段下的真实光学吸收矩阵
     static let crystalArchiveViewing_R = SIMD3<Float>(0.88578, 0.16368, 0.01290)
     static let crystalArchiveViewing_G = SIMD3<Float>(0.10901, 0.95289, 0.09302)
     static let crystalArchiveViewing_B = SIMD3<Float>(0.04158, 0.13984, 0.99055)
 
-    // =========================================================================
-    // MARK: - 4. Fujifilm X-E2 Classic Chrome 硬件固件逆向表 (FWUP0004.DAT)
-    // =========================================================================
-
-    /// 富士 X-E2 固件 Curve #38 (Classic Chrome) 相对 Curve #1 (PROVIA) 的 25 节点硬件影调传递表 (CC38 ∘ PROVIA1⁻¹)
     static let fujiClassicChromeRelativeTone = MonotoneCubicSpline(
         xMin: 0.0,
         xMax: 1.0,
@@ -204,22 +163,13 @@ internal enum EmpiricalFilmData {
         ]
     )
 
-    /// 富士 X-E2 固件 Classic Chrome 相对 PROVIA 的 3×3 硬件线性色彩矩阵 (M3_CC · M3_PROVIA⁻¹，每行严格归一和=1.0)
     static let fujiCCRelative3x3_R = SIMD3<Float>(1.04683, 0.06589, -0.11272)
     static let fujiCCRelative3x3_G = SIMD3<Float>(0.03337, 0.92742, 0.03921)
     static let fujiCCRelative3x3_B = SIMD3<Float>(0.01912, -0.00882, 0.98970)
 
-    /// 富士 X-E2 固件 Classic Chrome 相对 PROVIA 的 2×2 YCbCr (Cr, Cb) 硬件色度矩阵 (M2_CC · M2_PROVIA⁻¹)
-    /// Cr' = 0.79529 * Cr + (-0.00137) * Cb
-    /// Cb' = (-0.04280) * Cr + 0.68359 * Cb
     static let fujiCCChroma2x2CrRow = SIMD2<Float>(0.79529, -0.00137)
     static let fujiCCChroma2x2CbRow = SIMD2<Float>(-0.04280, 0.68359)
 
-    // =========================================================================
-    // MARK: - 5. Ricoh GR III Positive / Negative / Hi-BW 实测参考曲线 (Apache-2.0)
-    // =========================================================================
-
-    /// 理光 GR III Positive Film 实测 17 节点中性亮度曲线 (GR3-P-V3 Plady.cube)
     static let ricohGR3PositiveLuma = MonotoneCubicSpline(
         xMin: 0.0,
         xMax: 1.0,
@@ -230,7 +180,6 @@ internal enum EmpiricalFilmData {
         ]
     )
 
-    /// 理光 GR III Positive Film 实测 11 节点亮度耦合饱和度包络 f(L)
     static let ricohGR3PositiveSatEnvelope = MonotoneCubicSpline(
         xMin: 0.0,
         xMax: 1.0,
@@ -240,7 +189,6 @@ internal enum EmpiricalFilmData {
         ]
     )
 
-    /// 理光 GR III Negative Film 实测 17 节点中性亮度曲线 (GR3-N-V3 Plady.cube)
     static let ricohGR3NegativeLuma = MonotoneCubicSpline(
         xMin: 0.0,
         xMax: 1.0,
@@ -251,7 +199,6 @@ internal enum EmpiricalFilmData {
         ]
     )
 
-    /// 理光 GR III Negative Film 实测 11 节点亮度耦合饱和度包络 f(L)（亮部自然递减呈哑光空气感）
     static let ricohGR3NegativeSatEnvelope = MonotoneCubicSpline(
         xMin: 0.0,
         xMax: 1.0,
@@ -261,7 +208,6 @@ internal enum EmpiricalFilmData {
         ]
     )
 
-    /// 理光 GR III High-Contrast B&W 实测 DPReview ColorChecker 8 节点灰阶传递表 (`richtone-mono`)
     static let ricohGR3HiBWLuma = MonotoneCubicSpline(
         xs: [
         0.00000, 0.20392, 0.33333, 0.47815, 0.62745, 0.78431, 0.95266, 1.00000

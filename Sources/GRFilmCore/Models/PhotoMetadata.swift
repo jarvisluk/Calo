@@ -2,7 +2,6 @@ import Foundation
 import CoreGraphics
 import ImageIO
 
-/// 照片 GPS 地理与方位元数据（平台无关纯值类型，直接生成标准 EXIF `{GPS}` 字典）
 public struct PhotoLocationMetadata: Equatable, Codable, Sendable {
     public let latitude: Double
     public let longitude: Double
@@ -39,7 +38,6 @@ public struct PhotoLocationMetadata: Equatable, Codable, Sendable {
             && abs(longitude) <= 180.0
     }
 
-    /// 构造标准 ImageIO `{GPS}` 字典（WGS-84，严格遵循 EXIF 2.32 与 Apple Photos 索引规范）
     public func makeGPSDictionary() -> [String: Any] {
         guard isValidCoordinate else { return [:] }
 
@@ -91,7 +89,6 @@ public struct PhotoLocationMetadata: Equatable, Codable, Sendable {
     }
 }
 
-/// 单次拍照/重冲的完整摄影元数据上下文（统一写入 EXIF / TIFF / GPS / IPTC，保留传感器原生参数并补充位置与胶片配方）
 public struct PhotoCaptureMetadata: Equatable, Sendable {
     public var capturedAt: Date
     public var timeZoneIdentifier: String
@@ -170,7 +167,6 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
         self.extraKeywords = extraKeywords
     }
 
-    /// 生成易读的胶片与拍摄说明（写入 TIFF ImageDescription 与 IPTC CaptionAbstract，iOS 系统相册信息页直接可见）
     public func makeCaptionSummary() -> String {
         var parts: [String] = []
         parts.append(presetName)
@@ -187,7 +183,6 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
         return parts.joined(separator: " · ")
     }
 
-    /// 生成详细结构化拍摄注释（写入 EXIF UserComment，供 Lightroom / ExifTool / 照片详情检索）
     public func makeUserComment() -> String {
         var segments: [String] = [
             "\(softwareName) \(softwareVersion)",
@@ -296,7 +291,6 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
         }
     }
 
-    /// 将当前拍摄上下文（GPS / 时间时区 / 像素尺寸 / 焦距 / 白平衡 / 软件 / 胶片配方 / IPTC）无损合并进图像元数据字典
     public func merge(
         into baseMetadata: [String: Any],
         outputPixelSize: CGSize
@@ -310,7 +304,6 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
         let comment = makeUserComment()
         let softwareFull = softwareVersion.isEmpty ? softwareName : "\(softwareName) \(softwareVersion)"
 
-        // 1. TIFF 字典（保留传感器原厂 Make/Model，写入软件版本、说明与正确方向）
         var tiff = (result[kCGImagePropertyTIFFDictionary as String] as? [String: Any]) ?? [:]
         if tiff[kCGImagePropertyTIFFMake as String] == nil, let make = deviceMake, !make.isEmpty {
             tiff[kCGImagePropertyTIFFMake as String] = make
@@ -324,7 +317,6 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
         tiff[kCGImagePropertyTIFFOrientation as String] = 1
         result[kCGImagePropertyTIFFDictionary as String] = tiff
 
-        // 2. EXIF 字典（完整保留真实曝光/光圈/ISO/镜头参数，更新尺寸/裁切焦距/时区/白平衡/UserComment）
         var exif = (result[kCGImagePropertyExifDictionary as String] as? [String: Any]) ?? [:]
         let outW = Int(outputPixelSize.width.rounded())
         let outH = Int(outputPixelSize.height.rounded())
@@ -369,7 +361,6 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
         exif[kCGImagePropertyExifUserComment as String] = comment
         result[kCGImagePropertyExifDictionary as String] = exif
 
-        // 3. GPS 字典（若传入有效实时定位则写入完整 WGS-84 坐标/海拔/精度/方位角；未传入时保留原图已有 GPS）
         if let loc = location, loc.isValidCoordinate {
             let gpsDict = loc.makeGPSDictionary()
             if !gpsDict.isEmpty {
@@ -377,7 +368,6 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
             }
         }
 
-        // 4. IPTC 字典（写入说明 CaptionAbstract、关键词与软件标识，供 Apple Photos 与 Lightroom 直接展示/检索）
         var iptc = (result[kCGImagePropertyIPTCDictionary as String] as? [String: Any]) ?? [:]
         iptc[kCGImagePropertyIPTCCaptionAbstract as String] = caption
         iptc[kCGImagePropertyIPTCKeywords as String] = makeKeywords()
@@ -387,7 +377,6 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
         }
         result[kCGImagePropertyIPTCDictionary as String] = iptc
 
-        // 顶层方向归一为 1（像素已旋转正向）
         result[kCGImagePropertyOrientation as String] = 1
         return result
     }
@@ -419,8 +408,6 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
         return String(format: "%@%02d:%02d", sign, hours, minutes)
     }
 
-    /// Apple ImageIO 将 EXIF UserComment 按 ASCII 编码写入，非 ASCII 字符会被替换为 `?`；
-    /// 因此将常见中文策略描述规范为纯 ASCII，同时完整中文说明保存在支持 UTF-8 的 IPTC/TIFF Caption 中。
     private static func asciiSafeCommentFragment(_ text: String) -> String {
         let normalized = text
             .replacingOccurrences(of: "×", with: "x")

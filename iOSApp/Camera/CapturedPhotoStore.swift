@@ -5,7 +5,6 @@ import ImageIO
 import Observation
 import GRFilmCore
 
-/// 单张已拍照片记录：采用“固化直出成片 + 旁路数字底片（Master Negative）”双存机制
 public struct CapturedPhotoItem: Identifiable, Codable, Equatable, Sendable {
     public let id: UUID
     public let capturedAt: Date
@@ -17,7 +16,6 @@ public struct CapturedPhotoItem: Identifiable, Codable, Equatable, Sendable {
     public var revision: Int
     public var lastEditedAt: Date?
     public var hdrModeAtCapture: PhotoHDRMode
-    /// 照片定向后宽高比（width / height），供瀑布流无跳动精准排布（旧版清单缺失时自动由图像头补齐）
     public var aspectRatio: Double?
 
     public init(
@@ -62,7 +60,6 @@ public struct CapturedPhotoItem: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
-/// App 内置直出胶卷相册存储（带降采样缩略图内存缓存、正确 EXIF 方向解码、防 iCloud 备份膨胀）
 @MainActor
 @Observable
 public final class CapturedPhotoStore {
@@ -90,7 +87,7 @@ public final class CapturedPhotoStore {
         }
 
         imageCache.countLimit = 180
-        imageCache.totalCostLimit = 120 * 1024 * 1024 // 120 MB 软上限，支撑百张瀑布流丝滑滚动且防 OOM
+        imageCache.totalCostLimit = 120 * 1024 * 1024
 
         try? FileManager.default.createDirectory(at: self.directoryURL, withIntermediateDirectories: true)
         var excludeValues = URLResourceValues()
@@ -109,7 +106,6 @@ public final class CapturedPhotoStore {
         directoryURL.appendingPathComponent(item.masterFilename)
     }
 
-    /// 返回单张照片经 EXIF 方向校正后的宽高比（缺失时安全默认 3:4 竖拍，并在后台一次性仅读文件头补齐持久化）
     public func aspectRatio(for item: CapturedPhotoItem) -> CGFloat {
         if let stored = item.aspectRatio, stored.isFinite, stored > 0.25, stored < 4.0 {
             return CGFloat(stored)
@@ -117,7 +113,6 @@ public final class CapturedPhotoStore {
         return 3.0 / 4.0
     }
 
-    /// 为旧版清单中缺少 `aspectRatio` 字段的既有照片批量读取 EXIF 图像头补全宽高比（零像素解码，单张耗时 < 0.2ms）
     public func backfillMissingAspectRatiosIfNeeded() async {
         let missing: [(id: UUID, url: URL)] = items.compactMap { item in
             guard item.aspectRatio == nil else { return nil }
@@ -149,13 +144,11 @@ public final class CapturedPhotoStore {
         }
     }
 
-    /// 内存缓存命中查询（O(1) 无磁盘 I/O，可安全用于 SwiftUI 视图初始化）
     public func cachedImage(for item: CapturedPhotoItem, maxPixelSize: Int, preferHDR: Bool = false) -> UIImage? {
         let key = cacheKey(for: item, maxPixelSize: maxPixelSize, preferHDR: preferHDR)
         return imageCache.object(forKey: key)
     }
 
-    /// 异步降采样解码直出成片（支持 HDR XDR 增益图解码；用于相册页与底部胶片缩略图条，绝不阻塞主线程、绝不 OOM）
     public func loadBakedImageAsync(for item: CapturedPhotoItem, maxPixelSize: Int, preferHDR: Bool = false) async -> UIImage? {
         let key = cacheKey(for: item, maxPixelSize: maxPixelSize, preferHDR: preferHDR)
         if let cached = imageCache.object(forKey: key) {
@@ -173,7 +166,6 @@ public final class CapturedPhotoStore {
         return decoded
     }
 
-    /// 读取已校正 EXIF 方向的无损数字副底片（供调色台使用，避免竖拍图歪 90°）
     public func loadMasterCGImage(for item: CapturedPhotoItem, maxPixelSize: Int = 2048, preferHDR: Bool = false) -> CGImage? {
         Self.decodeDownsampledCGImage(at: masterImageURL(for: item), maxPixelSize: maxPixelSize, preferHDR: preferHDR)
     }
@@ -185,7 +177,6 @@ public final class CapturedPhotoStore {
         }.value
     }
 
-    /// 读取数字副底片的原始文件字节（供调色台双路解码内置 HDR 增益图与全动态范围）
     public func loadMasterRawDataAsync(for item: CapturedPhotoItem) async -> Data? {
         let url = masterImageURL(for: item)
         return await Task.detached(priority: .userInitiated) {
@@ -193,7 +184,6 @@ public final class CapturedPhotoStore {
         }.value
     }
 
-    /// 异步计算单张直出照片的高精度 RGB/亮度直方图（包含 HDR 动态范围余量）
     public func computeHistogramAsync(for item: CapturedPhotoItem, binCount: Int = 128) async -> ImageHistogram? {
         let bakedURL = bakedImageURL(for: item)
         return await Task.detached(priority: .userInitiated) {
@@ -201,13 +191,11 @@ public final class CapturedPhotoStore {
         }.value
     }
 
-    /// 静态工具：按 EXIF 方向正确解码并降采样任意图像 Data（用于从系统相册导入参考图）
     public nonisolated static func decodeOrientedCGImage(from data: Data, maxPixelSize: Int = 1800, preferHDR: Bool = false) -> CGImage? {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         return decodeDownsampledCGImage(from: src, maxPixelSize: maxPixelSize, preferHDR: preferHDR)
     }
 
-    /// 异步读取单张照片的 EXIF / TIFF / GPS / IPTC 与磁盘信息（仅读图像头，不解码像素）
     public func inspectPhotoDetails(for item: CapturedPhotoItem) async -> PhotoDetailedInfo {
         let bakedURL = bakedImageURL(for: item)
         let masterURL = masterImageURL(for: item)
@@ -221,7 +209,6 @@ public final class CapturedPhotoStore {
         }.value
     }
 
-    /// 按需将已拍摄的成片导出为标准 Display P3 JPEG 临时文件（若原片已为 JPG 则直接零损耗复制，HEIC 则完整保留 EXIF/GPS 与 HDR Gain Map 转码）
     public func exportJPEGFileAsync(
         for item: CapturedPhotoItem,
         using pipeline: FilmRenderPipeline,
@@ -246,7 +233,6 @@ public final class CapturedPhotoStore {
         }.value
     }
 
-    /// 批量将多张已拍摄照片导出为标准 Display P3 JPEG 文件
     public func exportJPEGFilesAsync(
         for items: [CapturedPhotoItem],
         using pipeline: FilmRenderPipeline,
@@ -346,7 +332,6 @@ public final class CapturedPhotoStore {
                 try FileManager.default.copyItem(at: bakedURL, to: exportURL)
                 return true
             } catch {
-                // 回退至通用转码写入
             }
         }
         guard let jpgData = pipeline.exportImageFileAsJPEG(
@@ -364,7 +349,6 @@ public final class CapturedPhotoStore {
         }
     }
 
-    /// 写入固化直出成片 + 副底片（磁盘写入在后台完成后回到主线程原子更新列表）
     public nonisolated static func writeCaptureFiles(
         in directoryURL: URL,
         bakedData: Data,
@@ -411,7 +395,6 @@ public final class CapturedPhotoStore {
         persistManifestAsync()
     }
 
-    /// 当用户在调色台中选择对某张已拍照片“重新冲印覆盖”时更新该张照片的固化成片并刷新缓存
     public func updateReDevelopedPhoto(
         itemID: UUID,
         newBakedData: Data,
@@ -441,7 +424,6 @@ public final class CapturedPhotoStore {
         deleteCaptures(ids: [id])
     }
 
-    /// 批量删除多张已拍照片（单次原子写入清单 + 后台清理磁盘成片与数字底片）
     public func deleteCaptures(ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
         var urlsToRemove: [URL] = []

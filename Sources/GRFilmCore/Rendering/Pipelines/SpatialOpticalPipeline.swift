@@ -3,12 +3,7 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import CoreGraphics
 
-/// 流派专属 GPU 空间光学渲染管线（运行于统一线性 Display P3 `CIContext` / Metal 图，零额外纹理拷贝）：
-/// - 不同胶片/机身管线拥有各自独立的固有光学微反差、防光晕片基散射模型、颗粒物理形态与镜头暗角衰减曲线
-/// - 全部卷积操作均严格 `clampedToExtent()` 后 `cropped(to: extent)`，杜绝边缘暗框与尺寸漂移
-/// - 黑白流派（`ricohHiBW` 或开启 `isMonochrome`）全程严格无色，绝不向黑白画面渗入红色光晕或彩噪
 internal enum SpatialOpticalPipeline {
-
     static func apply(to input: CIImage, extent: CGRect, recipe: FilmRecipe) -> CIImage {
         guard !extent.isEmpty, !extent.isInfinite else { return input }
 
@@ -17,10 +12,8 @@ internal enum SpatialOpticalPipeline {
         let maxEdge = max(extent.width, extent.height)
         var current = input
 
-        // 1. 固有流派光学微反差 / 锐度特征 (Acutance & Micro-Contrast)
         current = applyIntrinsicAcutance(to: current, extent: extent, maxEdge: maxEdge, pipeline: pipeline)
 
-        // 2. 流派专属片基高光光晕 / 亮部空气感 (Halation & Specular Base Scatter)
         current = applyPipelineHalation(
             to: current,
             extent: extent,
@@ -30,7 +23,6 @@ internal enum SpatialOpticalPipeline {
             isMonochrome: isMono
         )
 
-        // 3. 流派专属物理胶片颗粒 (Silver Clumps / C-41 Dye Clouds / Fuji Dual-Octave / K-14 Micro-Grain)
         if recipe.grainIntensity > 0.005 {
             current = applyPipelineGrain(
                 to: current,
@@ -42,7 +34,6 @@ internal enum SpatialOpticalPipeline {
             )
         }
 
-        // 4. 流派专属光学镜头暗角 (GR 28mm 广角衰减 / 35mm 平滑渐晕 / Fujinon 均衡衰减)
         if recipe.vignetteAmount > 0.005 {
             current = applyPipelineVignette(
                 to: current,
@@ -55,7 +46,6 @@ internal enum SpatialOpticalPipeline {
         return current.cropped(to: extent)
     }
 
-    // MARK: - 1. 固有光学微反差（各流派不同半径与强度，平坦纯色区域零变化）
     private static func applyIntrinsicAcutance(
         to input: CIImage,
         extent: CGRect,
@@ -67,19 +57,14 @@ internal enum SpatialOpticalPipeline {
             case .standard, .ricohNegative, .kodakPortraRA4:
                 return nil
             case .ricohPositive:
-                // 理光 GR 28mm 标志性高微反差锐利街道质感
                 return (0.00090, 0.75, 0.22)
             case .ricohHiBW:
-                // 森山高反差银盐迫冲边缘咬合力
                 return (0.00140, 0.90, 0.34)
             case .fujiClassicChrome:
-                // 富士纪实柔和微层次分离
                 return (0.00160, 0.85, 0.14)
             case .fujiClassicNeg:
-                // Superia 街头轻微轮廓清晰度
                 return (0.00130, 0.80, 0.12)
             case .kodakKodachromeK14:
-                // Kodachrome 64 极细微粒高解析幻灯片锐度
                 return (0.00075, 0.65, 0.24)
             }
         }()
@@ -93,7 +78,6 @@ internal enum SpatialOpticalPipeline {
         return sharp.outputImage?.cropped(to: extent) ?? input
     }
 
-    // MARK: - 2. 流派专属片基光晕（仅作用于极高光区域，绝不污染暗部/中间调）
     private static func applyPipelineHalation(
         to input: CIImage,
         extent: CGRect,
@@ -104,7 +88,6 @@ internal enum SpatialOpticalPipeline {
     ) -> CIImage {
         let userAmount = max(0.0, min(0.85, recipe.halationAmount))
 
-        // 黑白管线：严格使用纯无色银盐高光辉光，绝不渗入红色！
         if isMonochrome {
             guard userAmount > 0.005 else { return input }
             return applyHighlightBloom(
@@ -121,13 +104,11 @@ internal enum SpatialOpticalPipeline {
 
         switch pipeline {
         case .kodakPortraRA4:
-            // 柯达 C-41 双核物理片基红光散射：自带极克制的极高光(>0.91)自然片基光泽，拉高滑块时展现双半径深红核心+暖橙外晕
             let intrinsicAmount: Float = 0.11
             let effectiveAmount = min(0.85, intrinsicAmount + userAmount)
             guard effectiveAmount > 0.005 else { return input }
 
             let baseR = max(0.005, min(0.04, recipe.halationRadius))
-            // 内核：紧致高饱和深红片基反射
             var out = applyHighlightBloom(
                 to: input,
                 extent: extent,
@@ -138,7 +119,6 @@ internal enum SpatialOpticalPipeline {
                 radiusFactor: baseR * 0.42,
                 strength: CGFloat(effectiveAmount) * 0.30
             )
-            // 外晕：更广更柔和的暖琥珀红散射
             out = applyHighlightBloom(
                 to: out,
                 extent: extent,
@@ -152,7 +132,6 @@ internal enum SpatialOpticalPipeline {
             return out
 
         case .kodakKodachromeK14:
-            // Kodachrome 拥有碳黑 Remjet 防光晕涂层，因此光晕比 C-41 更紧致克制，仅在用户开启时出现精致暖金高光边缘
             guard userAmount > 0.005 else { return input }
             let baseR = max(0.004, min(0.03, recipe.halationRadius)) * 0.38
             return applyHighlightBloom(
@@ -167,7 +146,6 @@ internal enum SpatialOpticalPipeline {
             )
 
         case .ricohNegative:
-            // 理光负片自带极轻柔的极高光(>0.92)相纸空气感，叠加用户可控暖光晕
             let intrinsicAmount: Float = 0.08
             let effectiveAmount = min(0.80, intrinsicAmount + userAmount)
             guard effectiveAmount > 0.005 else { return input }
@@ -251,7 +229,6 @@ internal enum SpatialOpticalPipeline {
         return screen.outputImage?.cropped(to: extent) ?? input
     }
 
-    // MARK: - 3. 流派专属物理胶片颗粒
     private static func applyPipelineGrain(
         to input: CIImage,
         extent: CGRect,
@@ -266,7 +243,6 @@ internal enum SpatialOpticalPipeline {
 
         switch pipeline {
         case .ricohHiBW:
-            // 森山迫冲银盐团簇颗粒：双尺度（细银盐 + 粗团簇）叠加、高微反差、严格无色
             var out = blendGrainLayer(
                 onto: input,
                 extent: extent,
@@ -288,7 +264,6 @@ internal enum SpatialOpticalPipeline {
             return out
 
         case .kodakPortraRA4:
-            // 柯达 C-41 多层染料云颗粒：经微高斯柔化的圆润染料云质感 + 极克制的暖色度微起伏（黑白模式强制去色）
             return blendGrainLayer(
                 onto: input,
                 extent: extent,
@@ -300,7 +275,6 @@ internal enum SpatialOpticalPipeline {
             )
 
         case .kodakKodachromeK14:
-            // Kodachrome 64 极细高解析微粒：粒度紧致锐利 (0.72×)，高光洁净
             return blendGrainLayer(
                 onto: input,
                 extent: extent,
@@ -312,7 +286,6 @@ internal enum SpatialOpticalPipeline {
             )
 
         case .fujiClassicChrome, .fujiClassicNeg:
-            // 富士 X-Processor Film Grain Effect：细频 + 中频双八度有机单色颗粒
             let coarseWeight: CGFloat = (pipeline == .fujiClassicNeg) ? 0.085 : 0.065
             var out = blendGrainLayer(
                 onto: input,
@@ -393,7 +366,6 @@ internal enum SpatialOpticalPipeline {
         return softLight.outputImage?.cropped(to: extent) ?? background
     }
 
-    // MARK: - 4. 流派专属光学镜头暗角
     private static func applyPipelineVignette(
         to input: CIImage,
         extent: CGRect,
@@ -403,12 +375,12 @@ internal enum SpatialOpticalPipeline {
         let clamped = min(1.5, max(0.0, amount))
         let (gain, radius): (Float, Float) = {
             switch pipeline {
-            case .ricohPositive:       return (1.24, 1.48) // GR 28mm 广角周边照度衰减
+            case .ricohPositive:       return (1.24, 1.48)
             case .ricohNegative:       return (1.10, 1.58)
-            case .ricohHiBW:           return (1.32, 1.42) // 森山暗房压角
+            case .ricohHiBW:           return (1.32, 1.42)
             case .fujiClassicChrome:   return (1.12, 1.68)
             case .fujiClassicNeg:      return (1.16, 1.62)
-            case .kodakPortraRA4:      return (1.05, 1.80) // 35mm 平滑渐晕
+            case .kodakPortraRA4:      return (1.05, 1.80)
             case .kodakKodachromeK14:  return (1.12, 1.72)
             case .standard:            return (1.15, 1.65)
             }
