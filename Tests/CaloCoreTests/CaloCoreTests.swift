@@ -1811,5 +1811,118 @@ struct CaloCoreTests {
         let cnSkinHueDeg = atan2f(cnSkinLab.z, cnSkinLab.y) * 180.0 / .pi
         #expect(cnSkinHueDeg > 36.0 && cnSkinHueDeg < 66.0, "Classic Neg. 人像肤色应停留在自然区间内: \(cnSkinHueDeg)°")
     }
+
+    @Test("Apple 原生系统管线：去风格化中性无色偏、Natural/Contrast/Mono 物理特征、Auto Enhance 自适应扩展与用户滑块叠加")
+    func appleNativeSystemPipelinesBehaveDestylizedAndAdaptive() throws {
+        let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
+        let pipeline = FilmRenderPipeline()
+
+        func makeSolidP3CG(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, size: Int = 32) throws -> CGImage {
+            let ctx = try #require(CGContext(
+                data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4,
+                space: p3, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+            ))
+            let color = try #require(CGColor(colorSpace: p3, components: [r, g, b, 1.0]))
+            ctx.setFillColor(color)
+            ctx.fill(CGRect(x: 0, y: 0, width: size, height: size))
+            return try #require(ctx.makeImage())
+        }
+
+        let darkGrayCG = try makeSolidP3CG(0.18, 0.18, 0.18)
+        let midGrayCG = try makeSolidP3CG(0.50, 0.50, 0.50)
+        let whiteCG = try makeSolidP3CG(1.0, 1.0, 1.0)
+        let vividRedCG = try makeSolidP3CG(0.86, 0.20, 0.18)
+
+        let natDark = sampleRGBA(of: try #require(pipeline.renderGradedCGImage(from: darkGrayCG, recipe: BuiltinPresets.appleNatural.recipe)), x: 16, y: 16)
+        let conDark = sampleRGBA(of: try #require(pipeline.renderGradedCGImage(from: darkGrayCG, recipe: BuiltinPresets.appleRichContrast.recipe)), x: 16, y: 16)
+        let natMid = sampleRGBA(of: try #require(pipeline.renderGradedCGImage(from: midGrayCG, recipe: BuiltinPresets.appleNatural.recipe)), x: 16, y: 16)
+        let conMid = sampleRGBA(of: try #require(pipeline.renderGradedCGImage(from: midGrayCG, recipe: BuiltinPresets.appleRichContrast.recipe)), x: 16, y: 16)
+        let natWhite = sampleRGBA(of: try #require(pipeline.renderGradedCGImage(from: whiteCG, recipe: BuiltinPresets.appleNatural.recipe)), x: 16, y: 16)
+        let conWhite = sampleRGBA(of: try #require(pipeline.renderGradedCGImage(from: whiteCG, recipe: BuiltinPresets.appleRichContrast.recipe)), x: 16, y: 16)
+
+        for px in [natDark, conDark, natMid, conMid, natWhite, conWhite] {
+            let spread = max(abs(Int(px.r) - Int(px.g)), abs(Int(px.g) - Int(px.b)))
+            #expect(spread <= 1, "Apple 去风格化管线中性灰不应产生色偏: \(px)")
+        }
+        #expect(Int(natDark.g) > 46, "Apple Natural 应温和提亮暗部细节: \(natDark)")
+        #expect(Int(conDark.g) < Int(natDark.g) - 6, "Apple Contrast 暗部应比 Apple Natural 更深邃: \(conDark) vs \(natDark)")
+        #expect(natWhite.g >= 253 && conWhite.g >= 253, "Apple 管线应保持纯净亮白")
+
+        var monoWithSpatial = BuiltinPresets.appleNeutralMono.recipe
+        monoWithSpatial.halationAmount = 0.50
+        monoWithSpatial.grainIntensity = 0.35
+        let monoRedOut = try #require(pipeline.renderGradedCGImage(from: vividRedCG, recipe: monoWithSpatial))
+        let monoRedPx = sampleRGBA(of: monoRedOut, x: 16, y: 16)
+        #expect(max(abs(Int(monoRedPx.r) - Int(monoRedPx.g)), abs(Int(monoRedPx.g) - Int(monoRedPx.b))) <= 1, "Apple Mono 即使开启光晕/颗粒也应严格无色: \(monoRedPx)")
+
+        let monoDarkPx = sampleRGBA(of: try #require(pipeline.renderGradedCGImage(from: darkGrayCG, recipe: BuiltinPresets.appleNeutralMono.recipe)), x: 16, y: 16)
+        let hiBWDarkPx = sampleRGBA(of: try #require(pipeline.renderGradedCGImage(from: darkGrayCG, recipe: BuiltinPresets.ricohMoriyamaBW.recipe)), x: 16, y: 16)
+        #expect(Int(monoDarkPx.g) > Int(hiBWDarkPx.g) + 20, "Apple Mono 暗部层次应远比森山迫冲黑白自然平滑: \(monoDarkPx) vs \(hiBWDarkPx)")
+
+        let flatCtx = try #require(CGContext(
+            data: nil, width: 128, height: 96, bitsPerComponent: 8, bytesPerRow: 128 * 4,
+            space: p3, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        for x in 0..<128 {
+            let v = 0.28 + (CGFloat(x) / 127.0) * 0.34
+            let c = try #require(CGColor(colorSpace: p3, components: [v, v * 0.96, v * 0.92, 1.0]))
+            flatCtx.setFillColor(c)
+            flatCtx.fill(CGRect(x: x, y: 0, width: 1, height: 96))
+        }
+        let flatCG = try #require(flatCtx.makeImage())
+        let autoOut = try #require(pipeline.renderGradedCGImage(from: flatCG, recipe: BuiltinPresets.appleAutoEnhance.recipe))
+        let flatLeft = sampleRGBA(of: flatCG, x: 4, y: 48)
+        let flatRight = sampleRGBA(of: flatCG, x: 123, y: 48)
+        let autoLeft = sampleRGBA(of: autoOut, x: 4, y: 48)
+        let autoRight = sampleRGBA(of: autoOut, x: 123, y: 48)
+        let flatSpan = Int(flatRight.r) - Int(flatLeft.r)
+        let autoSpan = Int(autoRight.r) - Int(autoLeft.r)
+        #expect(autoSpan > flatSpan + 20, "Apple Auto Enhance 应对低反差画面动态扩展对比范围: before=\(flatSpan), after=\(autoSpan)")
+
+        let previewOut = pipeline.applyFilmRecipe(
+            to: CIImage(cgImage: flatCG),
+            recipe: BuiltinPresets.appleAutoEnhance.recipe,
+            applySpatialEffects: true,
+            isRealTimePreview: true
+        )
+        #expect(previewOut.extent == CGRect(x: 0, y: 0, width: 128, height: 96))
+
+        #expect(BuiltinPresets.appleNatural.recipe.appleUserAdjustmentDeltaRecipe == nil)
+        #expect(BuiltinPresets.appleNeutralMono.recipe.appleUserAdjustmentDeltaRecipe == nil)
+
+        var boostedApple = BuiltinPresets.appleNatural.recipe
+        boostedApple.exposureEV = 0.55
+        #expect(boostedApple.appleUserAdjustmentDeltaRecipe != nil)
+        let natMidBoosted = sampleRGBA(of: try #require(pipeline.renderGradedCGImage(from: midGrayCG, recipe: boostedApple)), x: 16, y: 16)
+        #expect(Int(natMidBoosted.g) > Int(natMid.g) + 20, "在 Apple 管线上叠加曝光滑块应平滑生效: \(natMidBoosted) vs \(natMid)")
+
+        let proApple = RAWDecodeProfile.resolve(isProRAW: true, mode: .cleanFilmic, pipeline: .appleNatural, iso: 200, hdrMode: .off)
+        let proAppleHDR = RAWDecodeProfile.resolve(isProRAW: true, mode: .cleanFilmic, pipeline: .appleNatural, iso: 200, hdrMode: .vivid)
+        let proGR = RAWDecodeProfile.resolve(isProRAW: true, mode: .cleanFilmic, pipeline: .ricohPositive, iso: 200, hdrMode: .off)
+        let bayerApple = RAWDecodeProfile.resolve(isProRAW: false, mode: .cleanFilmic, pipeline: .appleNatural, iso: 200, hdrMode: .off)
+        let bayerGR = RAWDecodeProfile.resolve(isProRAW: false, mode: .cleanFilmic, pipeline: .ricohPositive, iso: 200, hdrMode: .off)
+        let pureApple = RAWDecodeProfile.resolve(isProRAW: true, mode: .pureLinear, pipeline: .appleNatural, iso: 200, hdrMode: .off)
+
+        #expect(proApple.localToneMapAmount == proAppleHDR.localToneMapAmount)
+        #expect(proApple.localToneMapAmount > proGR.localToneMapAmount + 0.20)
+        #expect(bayerApple.boostAmount > bayerGR.boostAmount + 0.25)
+        #expect(proApple.sharpnessAmount == 0.0 && proApple.boostShadowAmount == 1.0)
+        #expect(pureApple.localToneMapAmount == 0.0 && pureApple.boostAmount == 0.0)
+
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("CaloAppleTest_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let store = PresetStore(storageDirectory: tempDir)
+        let jpgIn = try #require(FilmRenderPipeline.encodeCGImage(flatCG, utType: .jpeg, quality: 0.95))
+        let bundle = try #require(pipeline.developCapturedPhoto(
+            rawOrCompressedData: jpgIn,
+            isRAW: false,
+            preset: BuiltinPresets.appleAutoEnhance,
+            store: store,
+            hdrMode: .standard,
+            exportFormat: .heic
+        ))
+        let inspected = PhotoFileInspector.inspect(data: bundle.bakedData, fileName: "apple_auto.\(bundle.bakedFileExtension)")
+        #expect(inspected.userComment?.contains("Engine: Apple-CoreImage-AutoEnhance") == true)
+    }
 }
 #endif

@@ -18,7 +18,7 @@ struct CaloCLI {
                 "\(preset.name) 3x3 矩阵中性灰偏移超标"
             )
         }
-        print("[PASS] 1/6 全部 7 款预设行和归一化 3x3 矩阵中性灰白平衡守恒")
+        print("[PASS] 1/6 全部 \(BuiltinPresets.filmPresets.count) 款预设行和归一化 3x3 矩阵中性灰白平衡守恒")
 
         let negBlack = CubeLUTGenerator.evaluateColor(srgb: .zero, recipe: BuiltinPresets.ricohNegative.recipe)
         precondition(negBlack.y > 0.012 && negBlack.y < 0.030, "理光负片哑光黑位抬升异常: \(negBlack)")
@@ -63,7 +63,7 @@ struct CaloCLI {
                          preset.name, preset.recipe.pipeline.asciiIdentifier,
                          (t1 - t0) * 1000.0, (t2 - t1) * 1000.0))
         }
-        print("[PASS] 3/6 全部 8 条独立色彩管线 33³ & 17³ LUT 烘焙基准校验通过")
+        print("[PASS] 3/6 全部 \(FilmColorPipeline.allCases.count) 条独立色彩管线 33³ & 17³ LUT 烘焙基准校验通过")
 
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("CaloCLI_Verify_\(UUID().uuidString)", isDirectory: true)

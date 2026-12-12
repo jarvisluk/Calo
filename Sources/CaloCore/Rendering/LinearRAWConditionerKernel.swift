@@ -55,12 +55,36 @@ public struct RAWDecodeProfile: Equatable, Sendable {
         case .cleanFilmic:
             if isProRAW {
                 boostAmount = 1.0
-                localToneMapAmount = pipeline.prefersSceneReferredRAW ? 0.34 : 0.48
-                exposure = pipeline.prefersSceneReferredRAW ? 0.06 : 0.0
+                switch pipeline {
+                case .appleNatural:
+                    localToneMapAmount = 0.78
+                    exposure = 0.0
+                case .appleAutoEnhance:
+                    localToneMapAmount = 0.68
+                    exposure = 0.0
+                case .appleRichContrast:
+                    localToneMapAmount = 0.62
+                    exposure = 0.0
+                case .appleNeutralMono:
+                    localToneMapAmount = 0.72
+                    exposure = 0.0
+                default:
+                    localToneMapAmount = pipeline.prefersSceneReferredRAW ? 0.34 : 0.48
+                    exposure = pipeline.prefersSceneReferredRAW ? 0.06 : 0.0
+                }
             } else {
-                boostAmount = pipeline.prefersSceneReferredRAW ? 0.25 : 0.50
+                switch pipeline {
+                case .appleNatural, .appleRichContrast, .appleNeutralMono:
+                    boostAmount = 0.85
+                    exposure = 0.0
+                case .appleAutoEnhance:
+                    boostAmount = 0.75
+                    exposure = 0.0
+                default:
+                    boostAmount = pipeline.prefersSceneReferredRAW ? 0.25 : 0.50
+                    exposure = pipeline.prefersSceneReferredRAW ? 0.12 : 0.0
+                }
                 localToneMapAmount = 0.0
-                exposure = pipeline.prefersSceneReferredRAW ? 0.12 : 0.0
             }
             softKneeThreshold = 0.80
             highlightDesaturation = 0.45

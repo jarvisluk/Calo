@@ -8,6 +8,7 @@ import Metal
 import MetalFX
 #endif
 import UniformTypeIdentifiers
+import os
 import simd
 
 public struct DevelopedPhotoBundle: Sendable {
@@ -71,6 +72,8 @@ public final class FilmRenderPipeline: @unchecked Sendable {
     public let workingColorSpace: CGColorSpace
     public let outputColorSpace: CGColorSpace
     public let lutColorSpace: LUTColorSpace
+    private let autoEnhancePreviewState = AppleAutoEnhancePreviewState()
+    private let appleDeltaLUTCache = OSAllocatedUnfairLock(initialState: (recipe: FilmRecipe.neutral, dimension: 0, data: Data?.none))
 
     public init(
         metalDevice: MTLDevice? = MTLCreateSystemDefaultDevice(),
@@ -334,13 +337,40 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         recipe: FilmRecipe,
         prebakedCubeData: Data? = nil,
         lutDimension: Int = CubeLUTGenerator.defaultDimension,
-        applySpatialEffects: Bool = true
+        applySpatialEffects: Bool = true,
+        isRealTimePreview: Bool = false
     ) -> CIImage {
         let extent = inputImage.extent
         guard !extent.isEmpty, !extent.isInfinite else { return inputImage }
 
         if recipe == .neutral {
             return inputImage.cropped(to: extent)
+        }
+
+        if recipe.pipeline.isAppleNative {
+            var image = AppleNativePipeline.apply(
+                to: inputImage,
+                extent: extent,
+                pipeline: recipe.pipeline,
+                applySpatialAlgorithms: applySpatialEffects,
+                previewState: isRealTimePreview ? autoEnhancePreviewState : nil
+            )
+
+            if let deltaRecipe = recipe.appleUserAdjustmentDeltaRecipe {
+                let deltaCube = resolveAppleDeltaCubeData(for: deltaRecipe, dimension: lutDimension)
+                let colorCube = CIFilter.colorCubeWithColorSpace()
+                colorCube.inputImage = image
+                colorCube.cubeDimension = Float(lutDimension)
+                colorCube.cubeData = deltaCube
+                colorCube.colorSpace = outputColorSpace
+                image = (colorCube.outputImage ?? image).cropped(to: extent)
+            }
+
+            if applySpatialEffects && recipe.hasSpatialEffects {
+                image = SpatialOpticalPipeline.apply(to: image, extent: extent, recipe: recipe)
+            }
+
+            return image.cropped(to: extent)
         }
 
         let cubeData = prebakedCubeData ?? CubeLUTGenerator.bakeCoreImageCubeData(
@@ -364,6 +394,27 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         return image.cropped(to: extent)
     }
 
+    private func resolveAppleDeltaCubeData(for deltaRecipe: FilmRecipe, dimension: Int) -> Data {
+        if let hit = appleDeltaLUTCache.withLock({ cache -> Data? in
+            if cache.dimension == dimension, cache.recipe == deltaRecipe {
+                return cache.data
+            }
+            return nil
+        }) {
+            return hit
+        }
+
+        let baked = CubeLUTGenerator.bakeCoreImageCubeData(
+            recipe: deltaRecipe,
+            dimension: dimension,
+            colorSpace: lutColorSpace
+        )
+        appleDeltaLUTCache.withLock { cache in
+            cache = (recipe: deltaRecipe, dimension: dimension, data: baked)
+        }
+        return baked
+    }
+
     public func processPreviewPixelBuffer(
         _ pixelBuffer: CVPixelBuffer,
         snapshot: ActivePresetRenderSnapshot
@@ -374,7 +425,8 @@ public final class FilmRenderPipeline: @unchecked Sendable {
             recipe: snapshot.preset.recipe,
             prebakedCubeData: snapshot.cubeData,
             lutDimension: snapshot.lutDimension,
-            applySpatialEffects: true
+            applySpatialEffects: true,
+            isRealTimePreview: true
         )
     }
 

@@ -450,6 +450,8 @@ public enum CubeLUTGenerator {
         switch c.pipeline {
         case .standard:
             return StandardOKLabPipeline.evaluate(encoded: input, compiled: c)
+        case .appleNatural, .appleAutoEnhance, .appleRichContrast, .appleNeutralMono:
+            return AppleNativePipeline.evaluateLUT(encoded: input, compiled: c)
         case .ricohPositive:
             return RicohGRPipelines.evaluatePositive(encoded: input, compiled: c)
         case .ricohNegative:

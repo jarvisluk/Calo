@@ -1,6 +1,7 @@
 import Foundation
 
 public enum FilmBrandInspiration: String, Codable, CaseIterable, Sendable {
+    case apple = "Apple"
     case ricohGR = "Ricoh GR"
     case fujifilm = "Fujifilm"
     case kodak = "Kodak"

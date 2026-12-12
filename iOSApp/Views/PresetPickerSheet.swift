@@ -61,6 +61,12 @@ public struct PresetPickerSheet: View {
                     }
                 }
 
+                Section(L10n.tr("presets.apple")) {
+                    ForEach(BuiltinPresets.filmPresets.filter { $0.inspiration == .apple }) { preset in
+                        presetRow(preset)
+                    }
+                }
+
                 Section(L10n.tr("presets.ricoh_gr")) {
                     ForEach(BuiltinPresets.filmPresets.filter { $0.inspiration == .ricohGR }) { preset in
                         presetRow(preset)
@@ -311,6 +317,13 @@ struct PresetBrandBadgeView: View {
 
         Group {
             switch kind {
+            case .brand(.apple):
+                ZStack {
+                    Color(white: 0.16)
+                    Image(systemName: "apple.logo")
+                        .font(.system(size: size * 0.48, weight: .medium))
+                        .foregroundStyle(.white)
+                }
             case .brand(.ricohGR):
                 Image("BrandLogoRicoh")
                     .resizable()
@@ -380,6 +393,9 @@ struct PresetBrandBadgeView: View {
             return .brand(matched.inspiration)
         }
         let lower = trimmed.lowercased()
+        if lower.hasPrefix("apple") || lower.contains("apple ") || trimmed.contains("苹果") || trimmed.contains("蘋果") || trimmed.contains("アップル") {
+            return .brand(.apple)
+        }
         if lower.hasPrefix("gr ") || lower.contains("ricoh") || trimmed.contains("理光") {
             return .brand(.ricohGR)
         }

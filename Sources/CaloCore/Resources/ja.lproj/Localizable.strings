@@ -67,6 +67,10 @@
 
 "preset.neutral.name" = "オリジナル";
 "preset.neutral.subtitle" = "標準 Display P3 カラー";
+"preset.apple_natural.subtitle" = "Apple ナチュラル · 局所トーンと自然な肌色";
+"preset.apple_auto_enhance.subtitle" = "Apple スマート補正 · 自動ヒストグラム最適化";
+"preset.apple_rich_contrast.subtitle" = "Apple リッチコントラスト · 引き締まった立体感";
+"preset.apple_neutral_mono.subtitle" = "Apple ニュートラルモノ · 素直な白黒階調";
 "preset.ricoh_positive.subtitle" = "高コントラスト・リバーサル";
 "preset.ricoh_negative.subtitle" = "柔らかな階調と暖色トーン";
 "preset.ricoh_hibw.subtitle" = "硬調モノクローム";
@@ -80,6 +84,18 @@
 "pipeline.standard.name" = "標準 Display P3";
 "pipeline.standard.badge" = "P3 · OKLab";
 "pipeline.standard.desc" = "ロスレス直通と標準 OKLab 知覚カラーパイプライン";
+"pipeline.apple_natural.name" = "Apple ネイティブ自然";
+"pipeline.apple_natural.badge" = "Apple · スマートトーン";
+"pipeline.apple_natural.desc" = "ProRAW 局所トーン + CIHighlightShadowAdjust + 肌色保護 CIVibrance + 輝度シャープ";
+"pipeline.apple_auto_enhance.name" = "Apple 自動最適化";
+"pipeline.apple_auto_enhance.badge" = "Apple · Auto Enhance";
+"pipeline.apple_auto_enhance.desc" = "Core Image autoAdjustmentFilters によるシーン適応トーンカーブと自然なバランス補正";
+"pipeline.apple_rich_contrast.name" = "Apple 高コントラスト";
+"pipeline.apple_rich_contrast.badge" = "Apple · リッチ階調";
+"pipeline.apple_rich_contrast.desc" = "5点 CIToneCurve の深い陰影 + 局所ハイライト保護 + 無着色ナチュラル発色";
+"pipeline.apple_neutral_mono.name" = "Apple ピュアモノクロ";
+"pipeline.apple_neutral_mono.badge" = "Apple · 中性モノクロ";
+"pipeline.apple_neutral_mono.desc" = "局所明暗バランス + Apple 標準 CIPhotoEffectMono ニュートラル白黒階調";
 "pipeline.ricoh_positive.name" = "Ricoh GR ポジ ISP";
 "pipeline.ricoh_positive.badge" = "GR ISP · 輝度連動";
 "pipeline.ricoh_positive.desc" = "輝度3次多項式 + 輝度正規化RGB再構成 + 非対称中低域彩度 + GR先鋭度";

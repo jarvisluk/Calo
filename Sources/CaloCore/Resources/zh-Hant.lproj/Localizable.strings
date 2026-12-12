@@ -67,6 +67,10 @@
 
 "preset.neutral.name" = "原色";
 "preset.neutral.subtitle" = "標準 Display P3 原色";
+"preset.apple_natural.subtitle" = "蘋果原彩自然 · 系統局部影調與真實膚色";
+"preset.apple_auto_enhance.subtitle" = "蘋果智慧最佳化 · 系統自適應影調與平衡";
+"preset.apple_rich_contrast.subtitle" = "蘋果高反差自然 · 系統深度暗部與通透層次";
+"preset.apple_neutral_mono.subtitle" = "蘋果純淨黑白 · 系統中性灰階與自然立體感";
 "preset.ricoh_positive.subtitle" = "Ricoh 正片 · 通透高密度";
 "preset.ricoh_negative.subtitle" = "Ricoh 負片 · 柔和微暖";
 "preset.ricoh_hibw.subtitle" = "Ricoh 高反差黑白";
@@ -80,6 +84,18 @@
 "pipeline.standard.name" = "標準 Display P3";
 "pipeline.standard.badge" = "P3 · OKLab";
 "pipeline.standard.desc" = "零損耗直通與現代 OKLab 感知色彩管線";
+"pipeline.apple_natural.name" = "Apple 原生自然管線";
+"pipeline.apple_natural.badge" = "Apple · 智慧局部影調";
+"pipeline.apple_natural.desc" = "Apple ProRAW 局部映射 + CIHighlightShadowAdjust 局部動態範圍 + 膚色保護鮮豔度 + 亮度微銳";
+"pipeline.apple_auto_enhance.name" = "Apple 系統智慧最佳化";
+"pipeline.apple_auto_enhance.badge" = "Apple · Auto Enhance";
+"pipeline.apple_auto_enhance.desc" = "呼叫 Core Image autoAdjustmentFilters 即時分析場景直方圖與反差，去風格化溫和融合";
+"pipeline.apple_rich_contrast.name" = "Apple 原生高反差";
+"pipeline.apple_rich_contrast.badge" = "Apple · 原生反差曲線";
+"pipeline.apple_rich_contrast.desc" = "Apple 五點 CIToneCurve 深度明暗分離 + 局部高光保護 + 膚色保護鮮豔度，無色偏";
+"pipeline.apple_neutral_mono.name" = "Apple 純淨單色";
+"pipeline.apple_neutral_mono.badge" = "Apple · 中性黑白";
+"pipeline.apple_neutral_mono.desc" = "CIHighlightShadowAdjust 局部層次 + Apple 原生 CIPhotoEffectMono 中性灰階與亮度微銳";
 "pipeline.ricoh_positive.name" = "Ricoh GR 正片 ISP";
 "pipeline.ricoh_positive.badge" = "GR ISP · 亮度耦合";
 "pipeline.ricoh_positive.desc" = "亮度三次多項式 + 亮度歸一化 RGB 重建 + 非對稱低中調飽和 + GR 微反差";

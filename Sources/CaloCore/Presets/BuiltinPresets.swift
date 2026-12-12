@@ -10,6 +10,10 @@ public enum BuiltinPresets {
     public static let fujiClassicNegID = UUID(uuidString: "10000000-0000-0000-0000-000000000005")!
     public static let kodakPortra400ID = UUID(uuidString: "10000000-0000-0000-0000-000000000006")!
     public static let kodakKodachrome64ID = UUID(uuidString: "10000000-0000-0000-0000-000000000007")!
+    public static let appleNaturalID = UUID(uuidString: "10000000-0000-0000-0000-000000000008")!
+    public static let appleAutoEnhanceID = UUID(uuidString: "10000000-0000-0000-0000-000000000009")!
+    public static let appleRichContrastID = UUID(uuidString: "10000000-0000-0000-0000-00000000000A")!
+    public static let appleNeutralMonoID = UUID(uuidString: "10000000-0000-0000-0000-00000000000B")!
 
     public static var neutral: FilmPreset {
         FilmPreset(
@@ -19,6 +23,55 @@ public enum BuiltinPresets {
             inspiration: .customUser,
             isBuiltIn: true,
             recipe: .neutral
+        )
+    }
+
+    public static var appleNatural: FilmPreset {
+        FilmPreset(
+            id: appleNaturalID,
+            name: "Apple Natural",
+            subtitle: CoreL10n.tr("preset.apple_natural.subtitle"),
+            inspiration: .apple,
+            isBuiltIn: true,
+            recipe: FilmRecipe(pipeline: .appleNatural)
+        )
+    }
+
+    public static var appleAutoEnhance: FilmPreset {
+        FilmPreset(
+            id: appleAutoEnhanceID,
+            name: "Apple Auto",
+            subtitle: CoreL10n.tr("preset.apple_auto_enhance.subtitle"),
+            inspiration: .apple,
+            isBuiltIn: true,
+            recipe: FilmRecipe(pipeline: .appleAutoEnhance)
+        )
+    }
+
+    public static var appleRichContrast: FilmPreset {
+        FilmPreset(
+            id: appleRichContrastID,
+            name: "Apple Contrast",
+            subtitle: CoreL10n.tr("preset.apple_rich_contrast.subtitle"),
+            inspiration: .apple,
+            isBuiltIn: true,
+            recipe: FilmRecipe(pipeline: .appleRichContrast)
+        )
+    }
+
+    public static var appleNeutralMono: FilmPreset {
+        FilmPreset(
+            id: appleNeutralMonoID,
+            name: "Apple Mono",
+            subtitle: CoreL10n.tr("preset.apple_neutral_mono.subtitle"),
+            inspiration: .apple,
+            isBuiltIn: true,
+            recipe: FilmRecipe(
+                pipeline: .appleNeutralMono,
+                baseSaturation: 0.0,
+                isMonochrome: true,
+                monoChannelWeights: SIMD3<Float>(0.22897456, 0.69173852, 0.07928691)
+            )
         )
     }
 
@@ -253,8 +306,17 @@ public enum BuiltinPresets {
         )
     }
 
-    public static var filmPresets: [FilmPreset] {
+    public static var applePresets: [FilmPreset] {
         [
+            appleNatural,
+            appleAutoEnhance,
+            appleRichContrast,
+            appleNeutralMono
+        ]
+    }
+
+    public static var filmPresets: [FilmPreset] {
+        applePresets + [
             ricohPositive,
             ricohNegative,
             ricohMoriyamaBW,

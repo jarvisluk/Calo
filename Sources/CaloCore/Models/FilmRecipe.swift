@@ -89,6 +89,30 @@ public struct FilmRecipe: Codable, Equatable, Sendable {
         hasSpatialEffects || pipeline.hasIntrinsicSpatialOptics
     }
 
+    public var appleUserAdjustmentDeltaRecipe: FilmRecipe? {
+        guard pipeline.isAppleNative else { return nil }
+        var delta = self
+        delta.pipeline = .standard
+        delta.halationAmount = 0.0
+        delta.halationRadius = 0.018
+        delta.grainIntensity = 0.0
+        delta.grainSize = 1.0
+        delta.vignetteAmount = 0.0
+        if pipeline.isInherentMonochrome {
+            delta.isMonochrome = false
+            delta.monoChannelWeights = FilmRecipe.neutral.monoChannelWeights
+            delta.baseSaturation = 1.0
+            delta.midtoneSaturationBoost = 0.0
+            delta.colorMatrix = .identity
+            delta.redHueShift = 0.0
+            delta.greenHueShift = 0.0
+            delta.blueHueShift = 0.0
+            delta.dirCouplerPurity = 0.0
+            delta.colorChromeDensity = 0.0
+        }
+        return delta == .neutral ? nil : delta
+    }
+
     public init(
         pipeline: FilmColorPipeline = .standard,
         exposureEV: Float = 0.0,

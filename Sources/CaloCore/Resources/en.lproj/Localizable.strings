@@ -67,6 +67,10 @@
 
 "preset.neutral.name" = "Original";
 "preset.neutral.subtitle" = "Standard Display P3 colors";
+"preset.apple_natural.subtitle" = "Native local tone mapping & true-to-life skin";
+"preset.apple_auto_enhance.subtitle" = "System adaptive histogram & tone balance";
+"preset.apple_rich_contrast.subtitle" = "Crisp natural depth & neutral color fidelity";
+"preset.apple_neutral_mono.subtitle" = "Clean neutral monochrome & local tonal depth";
 "preset.ricoh_positive.subtitle" = "Crisp high-density reversal film";
 "preset.ricoh_negative.subtitle" = "Soft latitude & warm paper tone";
 "preset.ricoh_hibw.subtitle" = "High-contrast monochrome street";
@@ -80,6 +84,18 @@
 "pipeline.standard.name" = "Standard Display P3";
 "pipeline.standard.badge" = "P3 · OKLab";
 "pipeline.standard.desc" = "Lossless passthrough and neutral OKLab perceptual pipeline";
+"pipeline.apple_natural.name" = "Apple Native Natural";
+"pipeline.apple_natural.badge" = "Apple · Smart Tone";
+"pipeline.apple_natural.desc" = "Native ProRAW local tone map + CIHighlightShadowAdjust + skin-safe CIVibrance + luma clarity";
+"pipeline.apple_auto_enhance.name" = "Apple Auto Enhance";
+"pipeline.apple_auto_enhance.badge" = "Apple · Auto Enhance";
+"pipeline.apple_auto_enhance.desc" = "Core Image autoAdjustmentFilters scene-adaptive tone curve, dynamic range & damped vibrance";
+"pipeline.apple_rich_contrast.name" = "Apple Rich Contrast";
+"pipeline.apple_rich_contrast.badge" = "Apple · Rich Contrast";
+"pipeline.apple_rich_contrast.desc" = "Native 5-point CIToneCurve depth + local highlight guard + skin-safe vibrance with zero tint";
+"pipeline.apple_neutral_mono.name" = "Apple Neutral Mono";
+"pipeline.apple_neutral_mono.badge" = "Apple · Neutral B&W";
+"pipeline.apple_neutral_mono.desc" = "Local shadow/highlight depth + native CIPhotoEffectMono neutral grayscale & luma clarity";
 "pipeline.ricoh_positive.name" = "Ricoh GR Positive ISP";
 "pipeline.ricoh_positive.badge" = "GR ISP · Luma-Coupled";
 "pipeline.ricoh_positive.desc" = "Cubic luma polynomial + RGB ratio reconstruction + asymmetric saturation + GR acutance";

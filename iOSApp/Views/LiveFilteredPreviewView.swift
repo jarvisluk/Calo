@@ -170,7 +170,8 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
                 recipe: frame.snapshot.preset.recipe,
                 prebakedCubeData: frame.snapshot.cubeData,
                 lutDimension: frame.snapshot.lutDimension,
-                applySpatialEffects: true
+                applySpatialEffects: true,
+                isRealTimePreview: true
             )
         }
 
