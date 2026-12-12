@@ -19,6 +19,7 @@
 		A20000120000000000000001 /* CameraLocationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000130000000000000001 /* CameraLocationManager.swift */; };
 		A20000130000000000000001 /* Haptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000140000000000000001 /* Haptics.swift */; };
 		A20000140000000000000001 /* ColorGradingControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000150000000000000001 /* ColorGradingControls.swift */; };
+		A20000150000000000000001 /* PhotoInfoSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000160000000000000001 /* PhotoInfoSheetView.swift */; };
 		A20000100000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F20000110000000000000001 /* Assets.xcassets */; };
 		A30000010000000000000001 /* GRFilmCore in Frameworks */ = {isa = PBXBuildFile; productRef = P30000010000000000000001 /* GRFilmCore */; };
 /* End PBXBuildFile section */
@@ -38,6 +39,7 @@
 		F20000130000000000000001 /* CameraLocationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Camera/CameraLocationManager.swift; sourceTree = "<group>"; };
 		F20000140000000000000001 /* Haptics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Utils/Haptics.swift; sourceTree = "<group>"; };
 		F20000150000000000000001 /* ColorGradingControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Views/ColorGradingControls.swift; sourceTree = "<group>"; };
+		F20000160000000000000001 /* PhotoInfoSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Views/PhotoInfoSheetView.swift; sourceTree = "<group>"; };
 		F20000110000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = iOSApp/Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -73,6 +75,7 @@
 				F20000050000000000000001 /* CameraMainView.swift */,
 				F20000060000000000000001 /* PhotoLabEditorView.swift */,
 				F20000100000000000000001 /* PhotoGalleryView.swift */,
+				F20000160000000000000001 /* PhotoInfoSheetView.swift */,
 				F20000120000000000000001 /* PresetPickerSheet.swift */,
 				F20000150000000000000001 /* ColorGradingControls.swift */,
 				F20000140000000000000001 /* Haptics.swift */,
@@ -179,6 +182,7 @@
 				A20000110000000000000001 /* PresetPickerSheet.swift in Sources */,
 				A20000130000000000000001 /* Haptics.swift in Sources */,
 				A20000140000000000000001 /* ColorGradingControls.swift in Sources */,
+				A20000150000000000000001 /* PhotoInfoSheetView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

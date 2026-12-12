@@ -669,5 +669,179 @@ struct GRFilmCoreTests {
         let idx = (cy * w + cx) * 4
         return (buf[idx], buf[idx + 1], buf[idx + 2], buf[idx + 3])
     }
+
+    @Test("照片详情解析器完整回读 EXIF 曝光参数、GPS 坐标/海拔/朝向、IPTC 说明、文件体积与副底片大小")
+    func photoFileInspectorParsesFullMetadataAndDiskSizes() throws {
+        let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
+        let width = 600
+        let height = 450
+        let ctx = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: p3, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!
+        ctx.setFillColor(red: 0.35, green: 0.50, blue: 0.68, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let cg = ctx.makeImage()!
+
+        let sourceMeta: [String: Any] = [
+            kCGImagePropertyExifDictionary as String: [
+                kCGImagePropertyExifLensModel as String: "iPhone 16 Pro back camera 6.765mm f/1.78",
+                kCGImagePropertyExifFocalLength as String: 6.765,
+                kCGImagePropertyExifFNumber as String: 1.78,
+                kCGImagePropertyExifExposureTime as String: 0.008,
+                kCGImagePropertyExifISOSpeedRatings as String: [64],
+                kCGImagePropertyExifFocalLenIn35mmFilm as String: 24,
+                kCGImagePropertyExifFlash as String: 16,
+                kCGImagePropertyExifMeteringMode as String: 5
+            ],
+            kCGImagePropertyTIFFDictionary as String: [
+                kCGImagePropertyTIFFMake as String: "Apple",
+                kCGImagePropertyTIFFModel as String: "iPhone 16 Pro"
+            ]
+        ]
+        let inputData = try #require(FilmRenderPipeline.encodeCGImage(cg, utType: .jpeg, quality: 0.95, metadata: sourceMeta))
+
+        let tokyoTZ = try #require(TimeZone(secondsFromGMT: 9 * 3600))
+        let fixedDate = Date(timeIntervalSince1970: 1_765_543_210)
+        let location = PhotoLocationMetadata(
+            latitude: 35.6595,
+            longitude: 139.7004,
+            altitude: 42.5,
+            horizontalAccuracy: 6.2,
+            headingDegrees: 128.5,
+            headingIsTrueNorth: true,
+            timestamp: fixedDate
+        )
+        let captureMeta = PhotoCaptureMetadata(
+            capturedAt: fixedDate,
+            timeZone: tokyoTZ,
+            location: location,
+            softwareName: "GR Film Cam",
+            softwareVersion: "0.1.0",
+            deviceMake: "Apple",
+            deviceModel: "iPhone 16 Pro",
+            presetName: BuiltinPresets.ricohPositive.name,
+            recipe: BuiltinPresets.ricohPositive.recipe,
+            captureFormat: .heif,
+            qualityMode: .balanced,
+            requestedZoomFactor: 1.5,
+            softwareCropFactor: 1.5,
+            zoomStrategyDescription: "1.5× 48MP→12MP 真超采样",
+            isAutoWhiteBalance: false,
+            whiteBalanceTemperature: 5600,
+            whiteBalanceTint: 4,
+            exposureBias: -0.3,
+            oisStatus: "硬件 OIS 已生效",
+            colorSpaceName: "Display P3",
+            extraKeywords: ["SuperSampling"]
+        )
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("GRFilmInspectorTest_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = PresetStore(storageDirectory: tempDir, lutDimension: 17)
+        let pipeline = FilmRenderPipeline()
+        let bundle = try #require(pipeline.developCapturedPhoto(
+            rawOrCompressedData: inputData,
+            isRAW: false,
+            preset: BuiltinPresets.ricohPositive,
+            store: store,
+            zoomPostProcess: .cropAndSupersample(factor: 1.5, targetLongEdge: 300, allowMetalFXFallback: true),
+            captureMetadata: captureMeta
+        ))
+
+        let bakedURL = tempDir.appendingPathComponent("SOOC_test.\(bundle.bakedFileExtension)")
+        let masterURL = tempDir.appendingPathComponent("MASTER_test.jpg")
+        try bundle.bakedData.write(to: bakedURL)
+        try bundle.masterJPEGData.write(to: masterURL)
+
+        let info = PhotoFileInspector.inspect(url: bakedURL, masterURL: masterURL, fallbackDate: fixedDate)
+
+        #expect(info.fileName == bakedURL.lastPathComponent)
+        #expect(info.fileSizeBytes == Int64(bundle.bakedData.count))
+        #expect(info.masterFileSizeBytes == Int64(bundle.masterJPEGData.count))
+        #expect(info.pixelWidth == 300 && info.pixelHeight == 225)
+        #expect(info.dimensionsText == "300 × 225")
+        #expect(info.shortColorProfileName == "Display P3")
+        #expect(info.cameraDisplayName == "Apple iPhone 16 Pro")
+        #expect(info.lensModel == "iPhone 16 Pro back camera 6.765mm f/1.78")
+        #expect(info.software == "GR Film Cam 0.1.0")
+        #expect(info.formattedISO == "ISO 64")
+        #expect(info.formattedAperture == "ƒ/1.78")
+        #expect(info.formattedShutterSpeed == "1/125 s")
+        #expect(info.formattedFocalLength35mm == "36 mm")
+        #expect(info.formattedFocalLengthPhysical == "6.76 mm")
+        #expect(info.formattedExposureBias == "-0.3 EV")
+        #expect(info.whiteBalanceMode == "手动")
+        #expect(info.flashDescription == "未闪光")
+        #expect(info.meteringModeDescription == "评价测光")
+        #expect(info.timeZoneOffset == "+09:00")
+        #expect(info.hasValidLocation == true)
+        #expect(abs((info.latitude ?? 0) - 35.6595) < 1e-3)
+        #expect(abs((info.longitude ?? 0) - 139.7004) < 1e-3)
+        #expect(info.formattedCoordinates == "35.6595° N, 139.7004° E")
+        #expect(info.formattedAltitude == "42.5 m")
+        #expect(info.formattedAccuracy == "±6.2 m")
+        #expect(info.formattedHeading?.contains("东南") == true)
+        #expect(info.caption?.contains("GR Positive") == true)
+        #expect(info.zoomStrategyFromCaption == "1.5× 48MP→12MP 真超采样")
+        #expect(info.userCommentField(named: "WB")?.contains("5600K") == true)
+        #expect(info.userCommentField(named: "Zoom")?.contains("1.5x") == true)
+        #expect(info.userComment?.contains("??") == false)
+        #expect(info.keywords.contains("SuperSampling"))
+
+        // 校验南纬西经、负海拔与磁北解析
+        let swLoc = PhotoLocationMetadata(
+            latitude: -33.8688,
+            longitude: -151.2093,
+            altitude: -5.5,
+            headingDegrees: 245.0,
+            headingIsTrueNorth: false
+        )
+        let swMeta: [String: Any] = [
+            kCGImagePropertyGPSDictionary as String: swLoc.makeGPSDictionary()
+        ]
+        let swData = try #require(FilmRenderPipeline.encodeCGImage(cg, utType: .jpeg, quality: 0.9, metadata: swMeta))
+        let swInfo = PhotoFileInspector.inspect(data: swData, fileName: "sw.jpg")
+        #expect((swInfo.latitude ?? 0) < -33.8)
+        #expect((swInfo.longitude ?? 0) < -151.2)
+        #expect((swInfo.altitudeMeters ?? 0) < -5.0)
+        #expect(swInfo.headingIsTrueNorth == false)
+        #expect(swInfo.formattedCoordinates == "33.8688° S, 151.2093° W")
+    }
+
+    @Test("照片详情格式化覆盖各类快门、光圈、曝光补偿、机身去重与缺省回退")
+    func photoDetailedInfoFormattingEdgeCases() {
+        var info = PhotoDetailedInfo(
+            deviceMake: "Apple",
+            deviceModel: "Apple iPhone 16 Pro",
+            aperture: 2.0,
+            shutterSpeedSeconds: 0.001,
+            exposureBiasEV: 0.01
+        )
+        #expect(info.cameraDisplayName == "Apple iPhone 16 Pro")
+        #expect(info.formattedAperture == "ƒ/2")
+        #expect(info.formattedShutterSpeed == "1/1000 s")
+        #expect(info.formattedExposureBias == "0 EV")
+
+        info.aperture = 1.60
+        info.shutterSpeedSeconds = 0.5
+        info.exposureBiasEV = 1.33
+        #expect(info.formattedAperture == "ƒ/1.6")
+        #expect(info.formattedShutterSpeed == "0.5 s")
+        #expect(info.formattedExposureBias == "+1.3 EV")
+
+        info.shutterSpeedSeconds = 2.0
+        #expect(info.formattedShutterSpeed == "2 s")
+
+        // 非法数据回退不崩溃
+        let fallbackDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let broken = PhotoFileInspector.inspect(data: Data([0x00, 0x01, 0x02]), fileName: "broken.heic", fallbackDate: fallbackDate)
+        #expect(broken.formatBadge == "HEIC")
+        #expect(broken.dateTimeOriginal == fallbackDate)
+        #expect(!broken.hasValidLocation)
+    }
 }
 #endif

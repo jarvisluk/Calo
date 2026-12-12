@@ -5,8 +5,9 @@ import GRFilmCore
 
 /// 严格使用原生 `NavigationStack` + 系统顶/底 `.toolbar` 的 Apple Photos 全屏看图器：
 /// - 顶栏与底栏由系统原生导航栏 / 底部工具栏驱动（在 iOS 26 自动呈现原生 Liquid Glass，且全范围跟随 Dynamic Type 缩放）
-/// - 底部竖窄条 Scrubber 随翻页自动居中联动
-/// - 异步降采样缓存 + UIKit `UIScrollView` 无级缩放（1x~6x），缩放状态与 SwiftUI 重绘解耦
+/// - 底部竖窄条 Scrubber 随翻页自动居中联动，并支持点击 `i` / 标题 / 上滑查看完整 EXIF / GPS / 配方详情
+/// - 点击「调色」以 `.fullScreenCover` 进入全屏原生照片编辑器，彻底告别二级表单弹窗
+/// - 异步降采样缓存 + UIKit `UIScrollView` 无级缩放（1x~6x），跟随 `item.revision` 实时刷新重冲成片
 public struct PhotoGalleryView: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -16,6 +17,7 @@ public struct PhotoGalleryView: View {
 
     @State private var selectedID: UUID?
     @State private var isChromeHidden: Bool = false
+    @State private var isShowingPhotoInfo: Bool = false
     @State private var developingTargetItem: CapturedPhotoItem?
 
     public init(
@@ -59,6 +61,10 @@ public struct PhotoGalleryView: View {
                                     withAnimation(.easeInOut(duration: 0.18)) {
                                         isChromeHidden.toggle()
                                     }
+                                },
+                                onSwipeUpForInfo: {
+                                    Haptics.tap()
+                                    isShowingPhotoInfo = true
                                 }
                             )
                             .tag(Optional(item.id))
@@ -91,14 +97,29 @@ public struct PhotoGalleryView: View {
 
                 ToolbarItem(placement: .principal) {
                     if let item = currentItem {
-                        VStack(spacing: 1) {
-                            Text(item.capturedAt.formatted(date: .abbreviated, time: .shortened))
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.primary)
-                            Text(item.presetNameAtCapture)
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
+                        Button {
+                            Haptics.tap()
+                            isShowingPhotoInfo = true
+                        } label: {
+                            VStack(spacing: 1) {
+                                Text(item.capturedAt.formatted(date: .abbreviated, time: .shortened))
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                HStack(spacing: 4) {
+                                    Text(item.presetNameAtCapture)
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                    if item.lastEditedAt != nil {
+                                        Circle()
+                                            .fill(Color.appleCameraYellow)
+                                            .frame(width: 4.5, height: 4.5)
+                                    }
+                                }
+                            }
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("查看照片详情")
                     }
                 }
 
@@ -107,9 +128,16 @@ public struct PhotoGalleryView: View {
                         Menu {
                             Button {
                                 Haptics.tap()
+                                isShowingPhotoInfo = true
+                            } label: {
+                                Label("照片详情（EXIF / 位置 / 配方）", systemImage: "info.circle")
+                            }
+
+                            Button {
+                                Haptics.tap()
                                 developingTargetItem = item
                             } label: {
-                                Label("以此照片底片调色 / 重冲", systemImage: "slider.horizontal.3")
+                                Label("进入全屏调色 / 重冲", systemImage: "slider.horizontal.3")
                             }
 
                             ShareLink(item: captureStore.bakedImageURL(for: item)) {
@@ -141,11 +169,22 @@ public struct PhotoGalleryView: View {
 
                         Button {
                             Haptics.tap()
+                            isShowingPhotoInfo = true
+                        } label: {
+                            Image(systemName: isShowingPhotoInfo ? "info.circle.fill" : "info.circle")
+                                .foregroundStyle(isShowingPhotoInfo ? Color.appleCameraYellow : .white)
+                        }
+                        .accessibilityLabel("查看照片详情信息")
+
+                        Spacer()
+
+                        Button {
+                            Haptics.tap()
                             developingTargetItem = activeItem
                         } label: {
                             Label("调色", systemImage: "slider.horizontal.3")
                         }
-                        .accessibilityLabel("用此照片底片调色或重冲")
+                        .accessibilityLabel("进入全屏调色编辑页")
 
                         Spacer()
 
@@ -165,19 +204,31 @@ public struct PhotoGalleryView: View {
         .onChange(of: selectedID) { _, _ in
             Haptics.tick()
         }
-        .sheet(item: $developingTargetItem) { targetItem in
+        .sheet(isPresented: $isShowingPhotoInfo) {
+            if let item = currentItem {
+                PhotoInfoSheetView(
+                    item: item,
+                    captureStore: captureStore,
+                    onRequestEdit: {
+                        developingTargetItem = item
+                    }
+                )
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
+        }
+        .fullScreenCover(item: $developingTargetItem) { targetItem in
             PhotoLabEditorView(
                 presetStore: presetStore,
                 renderPipeline: renderPipeline,
-                initialMasterImage: captureStore.loadMasterCGImage(for: targetItem),
+                initialMasterImage: nil,
                 initialReferenceFilename: targetItem.masterFilename,
                 initialRecipeOverride: targetItem.recipeAtCapture,
                 initialPresetTitleOverride: targetItem.presetNameAtCapture,
                 targetCaptureItem: targetItem,
-                captureStore: captureStore
+                captureStore: captureStore,
+                initialPreviewPlaceholder: captureStore.cachedImage(for: targetItem, maxPixelSize: 2400)
             )
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
         }
     }
 
@@ -248,13 +299,17 @@ public struct PhotoGalleryView: View {
     }
 }
 
-/// 原生 Apple Photos 竖窄条 Scrubber 缩略图单元格（160px 异步降采样缓存）
+/// 原生 Apple Photos 竖窄条 Scrubber 缩略图单元格（160px 异步降采样缓存，跟随 revision 实时刷新）
 private struct ApplePhotosScrubberThumb: View {
     let item: CapturedPhotoItem
     let captureStore: CapturedPhotoStore
     let isCurrent: Bool
 
     @State private var thumbImage: UIImage?
+
+    private var thumbToken: String {
+        "\(item.id.uuidString)_r\(item.revision)_\(item.presetNameAtCapture)"
+    }
 
     var body: some View {
         Group {
@@ -273,22 +328,23 @@ private struct ApplePhotosScrubberThumb: View {
                 .strokeBorder(isCurrent ? Color.white.opacity(0.92) : .clear, lineWidth: 1.0)
         )
         .animation(.snappy(duration: 0.2), value: isCurrent)
-        .task(id: "\(item.id.uuidString)_\(item.presetNameAtCapture)") {
+        .task(id: thumbToken) {
             thumbImage = await captureStore.loadBakedImageAsync(for: item, maxPixelSize: 160)
         }
     }
 }
 
-/// 异步加载单页全屏图（按 item.id + 预设版本稳定持有 UIImage，缩放或隐藏工具栏绝不重置 zoomScale）
+/// 异步加载单页全屏图（按 item.id + revision 稳定持有 UIImage，重冲后立即可见，缩放或隐藏工具栏绝不重置 zoomScale）
 private struct AsyncZoomablePhotoPage: View {
     let item: CapturedPhotoItem
     let captureStore: CapturedPhotoStore
     let onSingleTap: () -> Void
+    let onSwipeUpForInfo: () -> Void
 
     @State private var loadedImage: UIImage?
 
     private var imageToken: String {
-        "\(item.id.uuidString)_\(item.presetNameAtCapture)_\(item.recipeAtCapture.exposureEV)"
+        "\(item.id.uuidString)_r\(item.revision)_\(item.presetNameAtCapture)"
     }
 
     var body: some View {
@@ -297,7 +353,8 @@ private struct AsyncZoomablePhotoPage: View {
                 ZoomablePhotoPage(
                     image: img,
                     token: imageToken,
-                    onSingleTap: onSingleTap
+                    onSingleTap: onSingleTap,
+                    onSwipeUpForInfo: onSwipeUpForInfo
                 )
             } else {
                 ProgressView().tint(.white)
@@ -313,11 +370,12 @@ private struct AsyncZoomablePhotoPage: View {
     }
 }
 
-/// 原生 UIKit `UIScrollView` 驱动的无级缩放看图页
+/// 原生 UIKit `UIScrollView` 驱动的无级缩放看图页（支持 1x 状态向上轻扫唤起照片详情）
 private struct ZoomablePhotoPage: UIViewRepresentable {
     let image: UIImage
     let token: String
     let onSingleTap: () -> Void
+    let onSwipeUpForInfo: () -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -352,6 +410,11 @@ private struct ZoomablePhotoPage: UIViewRepresentable {
         singleTap.numberOfTapsRequired = 1
         singleTap.require(toFail: doubleTap)
         scrollView.addGestureRecognizer(singleTap)
+
+        let swipeUp = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleSwipeUp(_:)))
+        swipeUp.direction = .up
+        swipeUp.delegate = context.coordinator
+        scrollView.addGestureRecognizer(swipeUp)
 
         return scrollView
     }
@@ -403,7 +466,7 @@ private struct ZoomablePhotoPage: UIViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, UIScrollViewDelegate {
+    final class Coordinator: NSObject, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         var parent: ZoomablePhotoPage
         weak var imageView: UIImageView?
         weak var scrollView: ZoomContainerScrollView?
@@ -419,6 +482,16 @@ private struct ZoomablePhotoPage: UIViewRepresentable {
 
         func scrollViewDidZoom(_ scrollView: UIScrollView) {
             (scrollView as? ZoomContainerScrollView)?.centerImageContent()
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            if gestureRecognizer is UISwipeGestureRecognizer {
+                return (scrollView?.zoomScale ?? 1.0) <= 1.02
+            }
+            return false
         }
 
         @objc func handleSingleTap(_ recognizer: UITapGestureRecognizer) {
@@ -438,6 +511,11 @@ private struct ZoomablePhotoPage: UIViewRepresentable {
                 let zoomRect = CGRect(x: point.x - w * 0.5, y: point.y - h * 0.5, width: w, height: h)
                 scrollView.zoom(to: zoomRect, animated: true)
             }
+        }
+
+        @objc func handleSwipeUp(_ recognizer: UISwipeGestureRecognizer) {
+            guard let scrollView, scrollView.zoomScale <= 1.02 else { return }
+            parent.onSwipeUpForInfo()
         }
     }
 }

@@ -5,46 +5,77 @@ import UIKit
 import simd
 import GRFilmCore
 
-/// 严格对齐原生 Apple Photos Dark Editor HIG 的 60fps 异步胶片调色台：
-/// - 纯黑暗房样张舞台 + systemYellow 苹果激活色 + 全范围 Dynamic Type 缩放 + 原生控件样式
-/// - 拖标尺时后台线程先用 17³ LUT（~1ms）实时出图，松手 120ms 后自动升级 33³ 全精度渲染
-/// - 完整支持影调、色彩、2D 白平衡矩阵 + 360° 色调分离、OKLab 三原色色相与可选胶片光学质感
+/// 全屏原生系统相册风格胶片调色编辑器：
+/// - 纯黑全屏画布 + 支持双指 1x~6x 缩放与双击放大（拖滑块/色轮实时渲染绝不重置缩放）+ 长按或一键对比原片
+/// - 底部原生暗房操控区：实时缩略图预设条 + 圆形进度弧转盘 + `PrecisionRulerSlider` + 2D 白平衡矩阵 + 360° 双色轮色调分离，彻底告别二级表单列表
+/// - 支持对称双向高光/暗部（左压暗、右提亮）、17³→33³ 双级异步 60fps 渲染、相册进入点「完成」全分辨率重冲覆盖、存为直出预设与 `.cube` 导出
 public struct PhotoLabEditorView: View {
     @Environment(\.dismiss) private var dismiss
 
     public let presetStore: PresetStore
     public let renderPipeline: FilmRenderPipeline
     public let initialMasterImage: CGImage?
+    public let initialPreviewPlaceholder: UIImage?
     public let initialReferenceFilename: String?
     public let targetCaptureItem: CapturedPhotoItem?
     public let captureStore: CapturedPhotoStore?
 
-    @ScaledMetric(relativeTo: .body) private var wbPadHeight: CGFloat = 170
-    @ScaledMetric(relativeTo: .body) private var wheelDiameter: CGFloat = 128
+    private let initialRecipe: FilmRecipe
+    private let initialPresetBaseName: String
 
     @State private var workingRecipe: FilmRecipe
+    @State private var activePresetBaseName: String
     @State private var editingExistingUserPresetID: UUID?
     @State private var draftPresetName: String
-    @State private var masterCGImage: CGImage
+
+    @State private var masterCGImage: CGImage?
+    @State private var masterLayoutToken: Int = 0
     @State private var previewUIImage: UIImage?
+    @State private var presetThumbnails: [UUID: UIImage] = [:]
+
     @State private var isPressingOriginal: Bool = false
-    @State private var selectedSection: LabCategory = .tone
+    @State private var isComparingOriginalPinned: Bool = false
+    @State private var activeTab: EditorModeTab = .tone
+    @State private var activeColorToneSubmode: ColorToneSubmode = .wbMatrix
+    @State private var selectedDialByTab: [EditorModeTab: AdjustmentDialID] = [
+        .tone: .exposure,
+        .color: .saturation,
+        .calibration: .redHue,
+        .character: .vignette
+    ]
+
     @State private var pickedPhotoItem: PhotosPickerItem?
     @State private var exportedCubeURL: URL?
 
-    @State private var isShowingSaveAlert = false
-    @State private var saveOverwritesCurrent = false
+    @State private var isSavingPhoto: Bool = false
+    @State private var isShowingDiscardConfirm: Bool = false
+    @State private var isShowingSaveAlert: Bool = false
+    @State private var saveOverwritesCurrent: Bool = false
     @State private var savedBannerTitle: String?
+
     @State private var renderTask: Task<Void, Never>?
+    @State private var presetThumbTask: Task<Void, Never>?
 
-    enum LabCategory: String, CaseIterable, Identifiable {
-        case tone = "影调"
-        case color = "色彩"
-        case whiteBalance = "色调"
-        case calibration = "三原色"
-        case character = "质感"
-
+    private enum ColorToneSubmode: String, CaseIterable, Identifiable {
+        case wbMatrix   = "2D 白平衡"
+        case splitTone  = "360° 分离色调"
         var id: String { rawValue }
+    }
+
+    private var isPhotoEditMode: Bool {
+        targetCaptureItem != nil && captureStore != nil
+    }
+
+    private var isShowingOriginal: Bool {
+        isPressingOriginal || isComparingOriginalPinned
+    }
+
+    private var hasRecipeChangedFromInitial: Bool {
+        workingRecipe != initialRecipe
+    }
+
+    private var hasAnyNonNeutralChange: Bool {
+        workingRecipe != .neutral
     }
 
     public init(
@@ -55,20 +86,30 @@ public struct PhotoLabEditorView: View {
         initialRecipeOverride: FilmRecipe? = nil,
         initialPresetTitleOverride: String? = nil,
         targetCaptureItem: CapturedPhotoItem? = nil,
-        captureStore: CapturedPhotoStore? = nil
+        captureStore: CapturedPhotoStore? = nil,
+        initialPreviewPlaceholder: UIImage? = nil
     ) {
         self.presetStore = presetStore
         self.renderPipeline = renderPipeline
         self.initialMasterImage = initialMasterImage
+        self.initialPreviewPlaceholder = initialPreviewPlaceholder
         self.initialReferenceFilename = initialReferenceFilename
         self.targetCaptureItem = targetCaptureItem
         self.captureStore = captureStore
 
         let active = presetStore.activePreset
         let baseRecipe = initialRecipeOverride ?? active.recipe
-        let baseTitle: String = {
-            if let customTitle = initialPresetTitleOverride, customTitle != BuiltinPresets.neutral.name {
-                return "\(customTitle) 微调"
+        let resolvedBaseName: String = {
+            if let custom = initialPresetTitleOverride, !custom.isEmpty {
+                return custom
+            }
+            return active.name
+        }()
+        let baseDraftTitle: String = {
+            if let customTitle = initialPresetTitleOverride,
+               !customTitle.isEmpty,
+               customTitle != BuiltinPresets.neutral.name {
+                return Self.cleanedMicroTweakTitle(from: customTitle)
             }
             if active.id == BuiltinPresets.neutralID {
                 return "自定义直出"
@@ -76,608 +117,1041 @@ public struct PhotoLabEditorView: View {
             return active.isBuiltIn ? "\(active.name) 自调" : active.name
         }()
 
+        self.initialRecipe = baseRecipe
+        self.initialPresetBaseName = resolvedBaseName
+
         _workingRecipe = State(initialValue: baseRecipe)
+        _activePresetBaseName = State(initialValue: resolvedBaseName)
         _editingExistingUserPresetID = State(initialValue: (initialRecipeOverride == nil && !active.isBuiltIn) ? active.id : nil)
-        _draftPresetName = State(initialValue: baseTitle)
-        _masterCGImage = State(initialValue: Self.downsampleIfNeeded(initialMasterImage ?? Self.makeSyntheticColorTestCard(), maxEdge: 1400))
+        _draftPresetName = State(initialValue: baseDraftTitle)
+
+        if let initialMasterImage {
+            _masterCGImage = State(initialValue: Self.downsampleIfNeeded(initialMasterImage, maxEdge: 1600))
+        } else if targetCaptureItem == nil {
+            _masterCGImage = State(initialValue: Self.makeSyntheticColorTestCard())
+        } else {
+            _masterCGImage = State(initialValue: nil)
+        }
+        _previewUIImage = State(initialValue: initialPreviewPlaceholder)
     }
 
     public var body: some View {
-        NavigationStack {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
             VStack(spacing: 0) {
-                samplePreviewHeader
+                topEditorBar
 
-                Rectangle()
-                    .fill(Color.white.opacity(0.10))
-                    .frame(height: 0.5)
+                photoCanvasArea
 
-                List {
-                    Section {
-                        Picker("调整维度", selection: $selectedSection) {
-                            ForEach(LabCategory.allCases) { cat in
-                                Text(cat.rawValue).tag(cat)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
-                        .listRowBackground(Color.clear)
+                bottomEditorDock
+            }
+
+            if isSavingPhoto {
+                ZStack {
+                    Color.black.opacity(0.45).ignoresSafeArea()
+                    VStack(spacing: 12) {
+                        ProgressView()
+                            .tint(.appleCameraYellow)
+                            .scaleEffect(1.15)
+                        Text("正在全分辨率冲印保存…")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(.white)
                     }
-
-                    switch selectedSection {
-                    case .tone:
-                        toneCurveSection
-                    case .color:
-                        colorSaturationSection
-                    case .whiteBalance:
-                        whiteBalanceAndSplitSection
-                    case .calibration:
-                        primaryCalibrationSection
-                    case .character:
-                        filmCharacterSection
-                    }
-
-                    presetManagementSection
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 20)
+                    .viewfinderScrimSurface(in: RoundedRectangle(cornerRadius: 16, style: .continuous), opacity: 0.84)
                 }
-                .listStyle(.insetGrouped)
-                .scrollContentBackground(.hidden)
-                .background(Color.black)
-            }
-            .background(Color.black.ignoresSafeArea())
-            .navigationTitle("调色台")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .toolbarBackground(Color.black, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") {
-                        Haptics.tap()
-                        dismiss()
-                    }
-                    .foregroundStyle(.white.opacity(0.88))
-                }
-
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Section("切换胶片色彩基底") {
-                            Button("还原无滤镜标准色") {
-                                Haptics.detent()
-                                workingRecipe = .neutral
-                                editingExistingUserPresetID = nil
-                                draftPresetName = "自定义直出"
-                            }
-                            ForEach(presetStore.allPresets) { preset in
-                                Button {
-                                    Haptics.tap()
-                                    workingRecipe = preset.recipe
-                                    if preset.isBuiltIn {
-                                        editingExistingUserPresetID = nil
-                                        draftPresetName = "\(preset.name) 自调"
-                                    } else {
-                                        editingExistingUserPresetID = preset.id
-                                        draftPresetName = preset.name
-                                    }
-                                } label: {
-                                    Label(preset.name, systemImage: preset.isBuiltIn ? "film" : "bookmark.fill")
-                                }
-                            }
-                        }
-
-                        if targetCaptureItem != nil, captureStore != nil {
-                            Section("当前照片重冲") {
-                                Button {
-                                    Haptics.tap()
-                                    reDevelopTargetPhoto()
-                                } label: {
-                                    Label("用当前配方重冲覆盖此照片", systemImage: "photo.badge.checkmark")
-                                }
-                            }
-                        }
-
-                        if let cubeURL = exportedCubeURL {
-                            Section("3D LUT 导出") {
-                                ShareLink(item: cubeURL) {
-                                    Label("导出当前配方 33³ .cube", systemImage: "square.and.arrow.up")
-                                }
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                            .foregroundStyle(.white.opacity(0.88))
-                    }
-                }
-
-                ToolbarItem(placement: .confirmationAction) {
-                    if editingExistingUserPresetID != nil {
-                        Menu("存储") {
-                            Button {
-                                Haptics.tap()
-                                saveOverwritesCurrent = true
-                                commitSavePreset()
-                            } label: {
-                                Label("更新“\(draftPresetName)”并设为直出", systemImage: "arrow.triangle.2.circlepath")
-                            }
-
-                            Button {
-                                Haptics.tap()
-                                saveOverwritesCurrent = false
-                                isShowingSaveAlert = true
-                            } label: {
-                                Label("另存为新直出预设…", systemImage: "plus.circle")
-                            }
-                        }
-                        .fontWeight(.semibold)
-                    } else {
-                        Button("存储") {
-                            Haptics.tap()
-                            saveOverwritesCurrent = false
-                            isShowingSaveAlert = true
-                        }
-                        .fontWeight(.semibold)
-                    }
-                }
-            }
-            .alert("存储为相机直出预设", isPresented: $isShowingSaveAlert) {
-                TextField("预设名称（如：理光街拍直出）", text: $draftPresetName)
-                Button("取消", role: .cancel) {
-                    Haptics.tap()
-                }
-                Button("存储并启用直出") {
-                    commitSavePreset()
-                }
-            } message: {
-                Text("保存后将烘焙为 Display P3 33³ 3D LUT 并设为当前相机预设，后续取景与快门成片均按此色彩直出。")
-            }
-            .onChange(of: selectedSection) { _, _ in
-                Haptics.tick()
-            }
-            .onChange(of: workingRecipe.isMonochrome) { _, _ in
-                Haptics.tap()
-            }
-            .task {
-                scheduleAsyncPreviewRender(fullQualityImmediately: true)
-            }
-            .onChange(of: workingRecipe) { _, _ in
-                scheduleAsyncPreviewRender(fullQualityImmediately: false)
-            }
-            .onChange(of: pickedPhotoItem) { _, newItem in
-                guard let newItem else { return }
-                Haptics.tap()
-                Task {
-                    if let data = try? await newItem.loadTransferable(type: Data.self) {
-                        let orientedCG = await Task.detached(priority: .userInitiated) {
-                            CapturedPhotoStore.decodeOrientedCGImage(from: data, maxPixelSize: 1400)
-                        }.value
-                        if let cg = orientedCG {
-                            masterCGImage = cg
-                            scheduleAsyncPreviewRender(fullQualityImmediately: true)
-                        }
-                    }
-                }
-            }
-            .onDisappear {
-                renderTask?.cancel()
+                .transition(.opacity)
             }
         }
         .preferredColorScheme(.dark)
         .tint(.appleCameraYellow)
-    }
-
-    private var samplePreviewHeader: some View {
-        ZStack(alignment: .bottom) {
-            Color.black
-
-            Group {
-                if isPressingOriginal {
-                    Image(decorative: masterCGImage, scale: 1.0, orientation: .up)
-                        .resizable()
-                        .scaledToFit()
-                } else if let uiImage = previewUIImage {
-                    Image(uiImage: uiImage)
-                        .resizable()
-                        .scaledToFit()
-                } else {
-                    ProgressView().tint(.white)
+        .statusBarHidden(true)
+        .onChange(of: activeTab) { _, _ in
+            Haptics.tick()
+        }
+        .onChange(of: currentSelectedDial) { _, _ in
+            Haptics.tick()
+        }
+        .confirmationDialog("放弃此次调色更改？", isPresented: $isShowingDiscardConfirm, titleVisibility: .visible) {
+            Button("放弃更改", role: .destructive) {
+                Haptics.warning()
+                dismiss()
+            }
+            Button("继续编辑", role: .cancel) {
+                Haptics.tap()
+            }
+        }
+        .alert("存储为相机直出预设", isPresented: $isShowingSaveAlert) {
+            TextField("预设名称（如：理光街拍直出）", text: $draftPresetName)
+            Button("取消", role: .cancel) {
+                Haptics.tap()
+            }
+            Button("存储并启用直出") {
+                commitSavePreset()
+            }
+        } message: {
+            Text("保存后将烘焙为 Display P3 33³ 3D LUT 并设为当前相机预设，后续取景与快门成片均按此色彩直出。")
+        }
+        .task {
+            await prepareMasterImageAndInitialRender()
+        }
+        .onChange(of: workingRecipe) { _, _ in
+            scheduleAsyncPreviewRender(fullQualityImmediately: false)
+        }
+        .onChange(of: pickedPhotoItem) { _, newItem in
+            guard let newItem else { return }
+            Haptics.tap()
+            Task {
+                if let data = try? await newItem.loadTransferable(type: Data.self) {
+                    let orientedCG = await Task.detached(priority: .userInitiated) {
+                        CapturedPhotoStore.decodeOrientedCGImage(from: data, maxPixelSize: 1600)
+                    }.value
+                    if let cg = orientedCG {
+                        masterCGImage = cg
+                        masterLayoutToken &+= 1
+                        scheduleAsyncPreviewRender(fullQualityImmediately: true)
+                        schedulePresetThumbnailGeneration(for: cg)
+                    }
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.vertical, 6)
+        }
+        .onDisappear {
+            renderTask?.cancel()
+            presetThumbTask?.cancel()
+        }
+    }
 
-            VStack {
-                HStack {
-                    if isPressingOriginal {
+    // MARK: - 1. 顶部原生相册风格操作栏
+    private var topEditorBar: some View {
+        HStack(spacing: 12) {
+            Button {
+                Haptics.tap()
+                if hasRecipeChangedFromInitial {
+                    isShowingDiscardConfirm = true
+                } else {
+                    dismiss()
+                }
+            } label: {
+                Text("取消")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.92))
+                    .padding(.horizontal, 4)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(CameraPressButtonStyle(pressedScale: 0.94))
+            .disabled(isSavingPhoto)
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 8) {
+                if hasRecipeChangedFromInitial || hasAnyNonNeutralChange {
+                    revertControl
+                }
+
+                Button {
+                    Haptics.soft()
+                    withAnimation(.easeInOut(duration: 0.14)) {
+                        isComparingOriginalPinned.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: isShowingOriginal ? "eye.fill" : "eye")
+                            .font(.footnote.weight(.semibold))
                         Text("原片")
                             .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .viewfinderScrimSurface(in: Capsule(), opacity: 0.76)
-                    } else if let savedTitle = savedBannerTitle {
-                        Label(savedTitle, systemImage: "checkmark.circle.fill")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(.green)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .viewfinderScrimSurface(in: Capsule(), opacity: 0.80)
-                            .transition(.move(edge: .top).combined(with: .opacity))
                     }
-                    Spacer()
+                    .foregroundStyle(isShowingOriginal ? .black : .white.opacity(0.90))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(
+                        isShowingOriginal ? Color.appleCameraYellow : Color.white.opacity(0.14),
+                        in: Capsule()
+                    )
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(CameraPressButtonStyle(pressedScale: 0.94))
+                .accessibilityLabel(isShowingOriginal ? "正在查看原片，轻点回到调色效果" : "对比原片")
+            }
 
+            Spacer(minLength: 4)
+
+            HStack(spacing: 6) {
+                if !isPhotoEditMode {
                     PhotosPicker(selection: $pickedPhotoItem, matching: .images) {
                         Image(systemName: "photo.badge.arrow.down")
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 38, height: 38)
-                            .viewfinderScrimSurface(in: Circle(), opacity: 0.72)
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(.white.opacity(0.90))
+                            .frame(width: 36, height: 36)
+                            .background(Color.white.opacity(0.14), in: Circle())
                             .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
                     .accessibilityLabel("更换参考照片")
                 }
-                .padding(10)
-                Spacer()
+
+                moreActionsMenu
+
+                primaryConfirmAction
             }
         }
-        .frame(height: 256)
-        .contentShape(Rectangle())
-        .onLongPressGesture(minimumDuration: 0.15, maximumDistance: 30, pressing: { pressing in
-            if isPressingOriginal != pressing {
-                isPressingOriginal = pressing
-                if pressing {
-                    Haptics.soft()
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .background(Color.black)
+    }
+
+    @ViewBuilder
+    private var revertControl: some View {
+        if initialRecipe != .neutral && hasRecipeChangedFromInitial {
+            Menu {
+                Button {
+                    Haptics.detent()
+                    workingRecipe = initialRecipe
+                    activePresetBaseName = initialPresetBaseName
+                } label: {
+                    Label("恢复打开时状态", systemImage: "arrow.uturn.backward")
+                }
+                Button(role: .destructive) {
+                    Haptics.detent()
+                    workingRecipe = .neutral
+                    activePresetBaseName = BuiltinPresets.neutral.name
+                    editingExistingUserPresetID = nil
+                    draftPresetName = "自定义直出"
+                } label: {
+                    Label("还原为无滤镜原色", systemImage: "circle.slash")
+                }
+            } label: {
+                Text("复原")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.red)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Color.red.opacity(0.16), in: Capsule())
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+        } else {
+            Button {
+                Haptics.detent()
+                if hasRecipeChangedFromInitial {
+                    workingRecipe = initialRecipe
+                    activePresetBaseName = initialPresetBaseName
                 } else {
-                    Haptics.tick()
+                    workingRecipe = .neutral
+                    activePresetBaseName = BuiltinPresets.neutral.name
+                    editingExistingUserPresetID = nil
+                    draftPresetName = "自定义直出"
+                }
+            } label: {
+                Text("复原")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.red)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Color.red.opacity(0.16), in: Capsule())
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var moreActionsMenu: some View {
+        Menu {
+            Section("相机直出预设") {
+                if editingExistingUserPresetID != nil {
+                    Button {
+                        Haptics.tap()
+                        saveOverwritesCurrent = true
+                        commitSavePreset()
+                    } label: {
+                        Label("更新“\(draftPresetName)”并设为直出", systemImage: "arrow.triangle.2.circlepath")
+                    }
+                }
+                Button {
+                    Haptics.tap()
+                    saveOverwritesCurrent = false
+                    prepareDraftPresetNameForSave()
+                    isShowingSaveAlert = true
+                } label: {
+                    Label("将当前调色存为直出预设…", systemImage: "plus.circle")
                 }
             }
-        }, perform: {})
+
+            if let cubeURL = exportedCubeURL {
+                Section("3D LUT 导出") {
+                    ShareLink(item: cubeURL) {
+                        Label("导出当前配方 33³ .cube", systemImage: "square.and.arrow.up")
+                    }
+                }
+            }
+
+            Section("复位") {
+                if hasRecipeChangedFromInitial {
+                    Button {
+                        Haptics.detent()
+                        workingRecipe = initialRecipe
+                        activePresetBaseName = initialPresetBaseName
+                    } label: {
+                        Label("恢复打开时状态", systemImage: "arrow.uturn.backward")
+                    }
+                }
+                Button {
+                    Haptics.detent()
+                    workingRecipe = .neutral
+                    activePresetBaseName = BuiltinPresets.neutral.name
+                    editingExistingUserPresetID = nil
+                    draftPresetName = "自定义直出"
+                } label: {
+                    Label("还原无滤镜标准色", systemImage: "circle.slash")
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .font(.title3.weight(.medium))
+                .foregroundStyle(.white.opacity(0.90))
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("更多调色选项")
     }
 
-    // MARK: - 1. 影调曲线分区
-    private var toneCurveSection: some View {
-        Section {
-            HIGSliderRow(
-                title: "曝光补偿",
-                symbol: "plusminus.circle",
-                value: $workingRecipe.exposureEV,
-                range: -1.0...1.0,
-                defaultValue: 0.0,
-                format: "%+.2f EV"
-            )
-            HIGSliderRow(
-                title: "对比度",
-                symbol: "circle.lefthalf.filled",
-                value: $workingRecipe.contrast,
-                range: -0.60...0.85,
-                defaultValue: 0.0
-            )
-            HIGSliderRow(
-                title: "高光",
-                symbol: "sun.haze",
-                value: Binding(
-                    get: { -workingRecipe.highlightRollOff },
-                    set: { workingRecipe.highlightRollOff = -$0 }
-                ),
-                range: -0.85...0.85,
-                defaultValue: 0.0
-            )
-            HIGSliderRow(
-                title: "暗部",
-                symbol: "moon",
-                value: Binding(
-                    get: { -workingRecipe.shadowToe },
-                    set: { workingRecipe.shadowToe = -$0 }
-                ),
-                range: -0.50...0.50,
-                defaultValue: 0.0
-            )
-            HIGSliderRow(
-                title: "白点",
-                symbol: "circle.fill",
-                value: $workingRecipe.whitePoint,
-                range: -0.25...0.25,
-                defaultValue: 0.0
-            )
-            HIGSliderRow(
-                title: "黑点",
-                symbol: "circle.bottomhalf.filled",
-                value: $workingRecipe.blackFloorLift,
-                range: -0.12...0.12,
-                defaultValue: 0.0,
-                format: "%+.3f"
-            )
-        } header: {
-            Text("曝光与影调曲线")
-        } footer: {
-            Text("长按上方样张可对比原片；高光与暗部向左压暗、向右提亮；双击滑条或标题复位默认。")
+    @ViewBuilder
+    private var primaryConfirmAction: some View {
+        if isPhotoEditMode {
+            Button {
+                Haptics.tap()
+                if hasRecipeChangedFromInitial {
+                    reDevelopTargetPhotoAndDismiss()
+                } else {
+                    dismiss()
+                }
+            } label: {
+                Text("完成")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(Color.appleCameraYellow, in: Capsule())
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(CameraPressButtonStyle(pressedScale: 0.94))
+            .disabled(isSavingPhoto)
+        } else if editingExistingUserPresetID != nil {
+            Menu {
+                Button {
+                    Haptics.tap()
+                    saveOverwritesCurrent = true
+                    commitSavePreset()
+                } label: {
+                    Label("更新“\(draftPresetName)”并设为直出", systemImage: "arrow.triangle.2.circlepath")
+                }
+
+                Button {
+                    Haptics.tap()
+                    saveOverwritesCurrent = false
+                    isShowingSaveAlert = true
+                } label: {
+                    Label("另存为新直出预设…", systemImage: "plus.circle")
+                }
+            } label: {
+                Text("存储预设")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(Color.appleCameraYellow, in: Capsule())
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+        } else {
+            Button {
+                Haptics.tap()
+                saveOverwritesCurrent = false
+                prepareDraftPresetNameForSave()
+                isShowingSaveAlert = true
+            } label: {
+                Text("存储预设")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.black)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(Color.appleCameraYellow, in: Capsule())
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(CameraPressButtonStyle(pressedScale: 0.94))
         }
     }
 
-    // MARK: - 2. 饱和度与色彩密度分区
-    private var colorSaturationSection: some View {
-        Section("饱和度与色彩密度") {
-            Toggle(isOn: $workingRecipe.isMonochrome) {
-                Label("黑白模式", systemImage: "circle.grid.cross.left.filled")
-                    .font(.body)
+    // MARK: - 2. 中央全幅可缩放实时画布
+    private var photoCanvasArea: some View {
+        let displayImage: UIImage? = {
+            if isShowingOriginal, let master = masterCGImage {
+                return UIImage(cgImage: master)
             }
-            .tint(.appleCameraYellow)
+            return previewUIImage ?? masterCGImage.map { UIImage(cgImage: $0) }
+        }()
 
-            if workingRecipe.isMonochrome {
-                HIGSliderRow(
-                    title: "红色滤镜权重（压暗蓝天）",
-                    symbol: "r.circle",
-                    value: $workingRecipe.monoChannelWeights.x,
-                    range: 0.05...0.85,
-                    defaultValue: 0.299
-                )
-                HIGSliderRow(
-                    title: "绿色滤镜权重（肤色亮度）",
-                    symbol: "g.circle",
-                    value: $workingRecipe.monoChannelWeights.y,
-                    range: 0.05...0.85,
-                    defaultValue: 0.587
+        return ZStack {
+            Color.black
+
+            if let image = displayImage {
+                EditableZoomablePhotoCanvas(
+                    image: image,
+                    layoutToken: masterLayoutToken,
+                    onLongPressChanged: { pressing in
+                        if isPressingOriginal != pressing {
+                            isPressingOriginal = pressing
+                            if pressing {
+                                Haptics.soft()
+                            } else {
+                                Haptics.tick()
+                            }
+                        }
+                    }
                 )
             } else {
-                HIGSliderRow(
-                    title: "基础饱和度",
-                    symbol: "drop.halffull",
-                    value: $workingRecipe.baseSaturation,
-                    range: 0.2...1.40,
-                    defaultValue: 1.0
-                )
-                HIGSliderRow(
-                    title: "中间调饱和增益",
-                    symbol: "waveform.path.ecg",
-                    value: $workingRecipe.midtoneSaturationBoost,
-                    range: -0.35...0.65,
-                    defaultValue: 0.0
-                )
-                HIGSliderRow(
-                    title: "色彩纯净度（DIR 耦合）",
-                    symbol: "sparkles",
-                    value: $workingRecipe.dirCouplerPurity,
-                    range: 0.0...0.80,
-                    defaultValue: 0.0
-                )
-                HIGSliderRow(
-                    title: "高饱和色彩密度（Color Chrome）",
-                    symbol: "paintpalette",
-                    value: $workingRecipe.colorChromeDensity,
-                    range: 0.0...0.85,
-                    defaultValue: 0.0
-                )
+                ProgressView().tint(.white)
             }
+
+            VStack {
+                if isShowingOriginal {
+                    Text("原片")
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(Color.appleCameraYellow, in: Capsule())
+                        .transition(.opacity)
+                } else if let savedTitle = savedBannerTitle {
+                    Label(savedTitle, systemImage: "checkmark.circle.fill")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.green)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .viewfinderScrimSurface(in: Capsule(), opacity: 0.80)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+                Spacer()
+            }
+            .padding(.top, 10)
+            .allowsHitTesting(false)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+    }
+
+    // MARK: - 3. 底部原生系统相册风格调色操控区
+    private var bottomEditorDock: some View {
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(Color.white.opacity(0.08))
+                .frame(height: 0.5)
+
+            Group {
+                switch activeTab {
+                case .presets:
+                    presetStripDock
+                case .whiteBalance:
+                    colorToneMatrixAndWheelsDock
+                default:
+                    adjustmentDialsAndRulerDock
+                }
+            }
+            .transition(.opacity)
+
+            modeTabBar
+        }
+        .background(Color.black)
+    }
+
+    // MARK: - 3A. 胶片预设实时缩略图条（对标 iOS Photos 滤镜页）
+    private var presetStripDock: some View {
+        let presetsList: [FilmPreset] = [BuiltinPresets.neutral] + presetStore.userPresets + BuiltinPresets.filmPresets
+
+        return VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(activePresetBaseName)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    Text("轻点套用胶片色彩基底 · 长按自定义预设可管理")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.5))
+                        .lineLimit(1)
+                }
+
+                Spacer()
+
+                if isPhotoEditMode {
+                    Button {
+                        Haptics.tap()
+                        saveOverwritesCurrent = false
+                        prepareDraftPresetNameForSave()
+                        isShowingSaveAlert = true
+                    } label: {
+                        Label("存为预设", systemImage: "plus")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color.appleCameraYellow)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4.5)
+                            .background(Color.appleCameraYellow.opacity(0.14), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 10) {
+                    ForEach(presetsList) { preset in
+                        let isMatched = (workingRecipe == preset.recipe)
+                        Button {
+                            Haptics.tap()
+                            workingRecipe = preset.recipe
+                            activePresetBaseName = preset.name
+                            if preset.isBuiltIn {
+                                editingExistingUserPresetID = nil
+                                draftPresetName = preset.id == BuiltinPresets.neutralID ? "自定义直出" : "\(preset.name) 自调"
+                            } else {
+                                editingExistingUserPresetID = preset.id
+                                draftPresetName = preset.name
+                            }
+                        } label: {
+                            VStack(spacing: 5) {
+                                ZStack(alignment: .topTrailing) {
+                                    Group {
+                                        if let thumb = presetThumbnails[preset.id] {
+                                            Image(uiImage: thumb)
+                                                .resizable()
+                                                .scaledToFill()
+                                        } else {
+                                            PresetFallbackSwatch(recipe: preset.recipe)
+                                        }
+                                    }
+                                    .frame(width: 68, height: 68)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .strokeBorder(
+                                                isMatched ? Color.appleCameraYellow : Color.white.opacity(0.16),
+                                                lineWidth: isMatched ? 2.2 : 0.7
+                                            )
+                                    )
+
+                                    if !preset.isBuiltIn {
+                                        Image(systemName: "bookmark.fill")
+                                            .font(.system(size: 9, weight: .bold))
+                                            .foregroundStyle(Color.appleCameraYellow)
+                                            .padding(4)
+                                            .background(.black.opacity(0.55), in: Circle())
+                                            .padding(4)
+                                    }
+                                }
+
+                                Text(preset.name)
+                                    .font(.system(size: 10, weight: isMatched ? .bold : .medium))
+                                    .foregroundStyle(isMatched ? Color.appleCameraYellow : Color.white.opacity(0.80))
+                                    .lineLimit(1)
+                                    .frame(width: 72)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu {
+                            if !preset.isBuiltIn {
+                                Button(role: .destructive) {
+                                    Haptics.warning()
+                                    try? presetStore.deleteUserPreset(id: preset.id)
+                                    presetThumbnails.removeValue(forKey: preset.id)
+                                    if editingExistingUserPresetID == preset.id {
+                                        editingExistingUserPresetID = nil
+                                    }
+                                } label: {
+                                    Label("删除预设“\(preset.name)”", systemImage: "trash")
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            .frame(height: 98)
+            .padding(.bottom, 6)
         }
     }
 
-    // MARK: - 3. OKLab 三原色平滑色相校准
-    private var primaryCalibrationSection: some View {
-        Section {
-            HIGSliderRow(
-                title: "红色色相（品红 ↔ 暖橙红）",
-                symbol: "r.square.fill",
-                value: $workingRecipe.redHueShift,
-                range: -0.80...0.80,
-                defaultValue: 0.0
-            )
-            HIGSliderRow(
-                title: "绿色色相（翠青 ↔ 暖黄绿）",
-                symbol: "g.square.fill",
-                value: $workingRecipe.greenHueShift,
-                range: -0.80...0.80,
-                defaultValue: 0.0
-            )
-            HIGSliderRow(
-                title: "蓝色色相（深钴蓝 ↔ 理光青蓝）",
-                symbol: "b.square.fill",
-                value: $workingRecipe.blueHueShift,
-                range: -0.80...0.80,
-                defaultValue: 0.0
-            )
-        } header: {
-            Text("OKLab 三原色平滑色相校准")
-        } footer: {
-            Text("基于 OKLab 余弦瓣平滑旋转色相角，无色阶断层且严格保持中性黑白灰零偏色。")
-        }
-    }
-
-    // MARK: - 4. 二维白平衡偏移矩阵 + 360° 双色轮色调分离
-    private var whiteBalanceAndSplitSection: some View {
+    // MARK: - 3B. 2D 白平衡矩阵 + 360° 双色轮色调分离暗房操控区
+    private var colorToneMatrixAndWheelsDock: some View {
         let isWBModified = abs(workingRecipe.wbTemperatureShift) > 0.005 || abs(workingRecipe.wbTintShift) > 0.005
         let isSplitModified = simd_length(workingRecipe.shadowTint) > 0.002
             || simd_length(workingRecipe.highlightTint) > 0.002
             || abs(workingRecipe.splitBalance - 0.50) > 0.015
-        let clampedWheel = min(144, max(112, wheelDiameter))
 
-        return Group {
-            Section {
-                VStack(spacing: 10) {
-                    HStack(spacing: 8) {
-                        Label("2D 白平衡矩阵", systemImage: "square.grid.3x3")
-                            .font(.callout.weight(.semibold))
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        Text(String(format: "A/B %+.0f · G/M %+.0f",
-                                    workingRecipe.wbTemperatureShift * 100.0,
-                                    workingRecipe.wbTintShift * 100.0))
-                            .font(.subheadline.monospacedDigit().weight(.medium))
-                            .foregroundStyle(isWBModified ? Color.appleCameraYellow : .secondary)
-
-                        if isWBModified {
-                            Button {
-                                Haptics.detent()
-                                withAnimation(.snappy(duration: 0.18)) {
-                                    workingRecipe.wbTemperatureShift = 0.0
-                                    workingRecipe.wbTintShift = 0.0
-                                }
-                            } label: {
-                                Text("复位")
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(Color.appleCameraYellow)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(Color.appleCameraYellow.opacity(0.16), in: Capsule())
-                                    .frame(minHeight: 44)
-                                    .contentShape(Rectangle())
+        return VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                HStack(spacing: 4) {
+                    ForEach(ColorToneSubmode.allCases) { mode in
+                        let selected = (activeColorToneSubmode == mode)
+                        Button {
+                            Haptics.tap()
+                            withAnimation(.snappy(duration: 0.18)) {
+                                activeColorToneSubmode = mode
                             }
-                            .buttonStyle(CameraPressButtonStyle(pressedScale: 0.94))
+                        } label: {
+                            Text(mode.rawValue)
+                                .font(.system(size: 11, weight: selected ? .bold : .medium))
+                                .foregroundStyle(selected ? .black : .white.opacity(0.80))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4.5)
+                                .background(
+                                    selected ? Color.appleCameraYellow : Color.white.opacity(0.11),
+                                    in: Capsule()
+                                )
                         }
+                        .buttonStyle(.plain)
                     }
-
-                    WhiteBalanceMatrixPad(
-                        xValue: $workingRecipe.wbTemperatureShift,
-                        yValue: $workingRecipe.wbTintShift,
-                        xRange: -0.80...0.80,
-                        yRange: -0.80...0.80,
-                        baselineX: 0.0,
-                        baselineY: 0.0,
-                        yTopIsMin: true
-                    )
-                    .frame(height: min(210, max(150, wbPadHeight)))
                 }
-                .padding(.vertical, 4)
-            } header: {
-                Text("亮度守恒二维白平衡矩阵")
-            } footer: {
-                Text("X 轴控制冷蓝 (B) 与暖琥珀 (A)，Y 轴控制青绿 (G) 与洋红 (M)；双击矩阵归零。")
-            }
 
-            Section {
-                VStack(spacing: 10) {
-                    if isSplitModified {
-                        HStack {
-                            Spacer()
-                            Button {
-                                Haptics.detent()
-                                withAnimation(.snappy(duration: 0.18)) {
-                                    workingRecipe.shadowTint = .zero
-                                    workingRecipe.highlightTint = .zero
-                                    workingRecipe.splitBalance = 0.50
-                                }
-                            } label: {
-                                Text("复位色调分离")
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(Color.appleCameraYellow)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(Color.appleCameraYellow.opacity(0.16), in: Capsule())
-                                    .frame(minHeight: 44)
-                                    .contentShape(Rectangle())
+                Spacer()
+
+                if activeColorToneSubmode == .wbMatrix {
+                    Text(String(format: "A/B %+.0f · G/M %+.0f",
+                                workingRecipe.wbTemperatureShift * 100.0,
+                                workingRecipe.wbTintShift * 100.0))
+                        .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(isWBModified ? Color.appleCameraYellow : .white.opacity(0.55))
+
+                    if isWBModified {
+                        Button("复位") {
+                            Haptics.detent()
+                            withAnimation(.snappy(duration: 0.16)) {
+                                workingRecipe.wbTemperatureShift = 0.0
+                                workingRecipe.wbTintShift = 0.0
                             }
-                            .buttonStyle(CameraPressButtonStyle(pressedScale: 0.94))
+                        }
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.appleCameraYellow)
+                        .buttonStyle(.plain)
+                    }
+                } else if isSplitModified {
+                    Button("复位分离") {
+                        Haptics.detent()
+                        withAnimation(.snappy(duration: 0.16)) {
+                            workingRecipe.shadowTint = .zero
+                            workingRecipe.highlightTint = .zero
+                            workingRecipe.splitBalance = 0.50
                         }
                     }
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.appleCameraYellow)
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
 
-                    HStack {
+            if activeColorToneSubmode == .wbMatrix {
+                WhiteBalanceMatrixPad(
+                    xValue: $workingRecipe.wbTemperatureShift,
+                    yValue: $workingRecipe.wbTintShift,
+                    xRange: -0.80...0.80,
+                    yRange: -0.80...0.80,
+                    baselineX: 0.0,
+                    baselineY: 0.0,
+                    yTopIsMin: true
+                )
+                .frame(height: 132)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 6)
+            } else {
+                VStack(spacing: 8) {
+                    HStack(spacing: 24) {
                         Spacer()
                         ColorGradingWheel(
                             rgbTint: $workingRecipe.shadowTint,
                             title: "暗部色调",
-                            diameter: clampedWheel
+                            diameter: 96
                         )
                         Spacer()
                         ColorGradingWheel(
                             rgbTint: $workingRecipe.highlightTint,
                             title: "高光色调",
-                            diameter: clampedWheel
+                            diameter: 96
                         )
                         Spacer()
                     }
-                }
-                .padding(.vertical, 6)
 
-                HIGSliderRow(
-                    title: "暗部 / 高光分离平衡",
-                    symbol: "scale.3d",
-                    value: $workingRecipe.splitBalance,
-                    range: 0.15...0.85,
-                    defaultValue: 0.50
-                )
-            } header: {
-                Text("360° 色调分离（Split Toning）")
-            } footer: {
-                Text("自由旋转暗部与高光的色相与浓度，纯黑与纯白两端自动收敛，绝不染脏画面；双击任意色轮复位。")
+                    HStack(spacing: 10) {
+                        Text("分离平衡")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.75))
+
+                        PrecisionRulerSlider(
+                            value: $workingRecipe.splitBalance,
+                            range: 0.15...0.85,
+                            baseline: 0.50,
+                            onDoubleTapReset: {
+                                withAnimation(.snappy(duration: 0.16)) {
+                                    workingRecipe.splitBalance = 0.50
+                                }
+                            }
+                        )
+
+                        Text(String(format: "%.0f%%", workingRecipe.splitBalance * 100.0))
+                            .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(abs(workingRecipe.splitBalance - 0.50) > 0.015 ? Color.appleCameraYellow : .white.opacity(0.6))
+                            .frame(width: 34, alignment: .trailing)
+                    }
+                    .padding(.horizontal, 18)
+                }
+                .padding(.bottom, 4)
             }
         }
     }
 
-    // MARK: - 5. 可选胶片光学质感
-    private var filmCharacterSection: some View {
-        Section {
-            HIGSliderRow(
-                title: "镜头光学暗角",
-                symbol: "circle.dashed",
-                value: $workingRecipe.vignetteAmount,
-                range: 0.0...0.65,
-                defaultValue: 0.0
-            )
-            HIGSliderRow(
-                title: "单色银盐颗粒",
-                symbol: "aqi.medium",
-                value: $workingRecipe.grainIntensity,
-                range: 0.0...0.60,
-                defaultValue: 0.0
-            )
-            HIGSliderRow(
-                title: "高光红晕（Halation）",
-                symbol: "sun.dust",
-                value: $workingRecipe.halationAmount,
-                range: 0.0...0.50,
-                defaultValue: 0.0
-            )
-        } header: {
-            Text("可选空间光学质感")
-        } footer: {
-            Text("默认关闭颗粒与暗角以保持通透；如需胶片质感可按需轻度叠加，由 Metal 管线统一渲染。")
-        }
-    }
+    // MARK: - 3C. 圆形参数刻度转盘 + 精密标尺滑轨（对标 iOS Photos 调节页）
+    private var adjustmentDialsAndRulerDock: some View {
+        let dials = dialsForTab(activeTab)
+        let activeDial = currentSelectedDial
 
-    @ViewBuilder
-    private var presetManagementSection: some View {
-        if !presetStore.userPresets.isEmpty {
-            Section("我保存的直出预设") {
-                ForEach(presetStore.userPresets) { userPreset in
+        return VStack(spacing: 8) {
+            GeometryReader { geo in
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 14) {
+                            ForEach(dials) { dial in
+                                let isSelected = (dial == activeDial)
+                                if dial == .monochrome {
+                                    MonochromeDialButton(
+                                        isMonochromeOn: workingRecipe.isMonochrome,
+                                        onTap: {
+                                            Haptics.tap()
+                                            withAnimation(.snappy(duration: 0.18)) {
+                                                workingRecipe.isMonochrome.toggle()
+                                                selectedDialByTab[.color] = workingRecipe.isMonochrome ? .monoRed : .saturation
+                                            }
+                                        }
+                                    )
+                                    .id(dial)
+                                } else {
+                                    NativePhotoDialButton(
+                                        dial: dial,
+                                        value: dialValue(for: dial),
+                                        isSelected: isSelected,
+                                        onSelect: {
+                                            withAnimation(.snappy(duration: 0.18)) {
+                                                selectedDialByTab[activeTab] = dial
+                                            }
+                                        },
+                                        onDoubleTapReset: {
+                                            Haptics.detent()
+                                            withAnimation(.snappy(duration: 0.16)) {
+                                                resetDial(dial)
+                                            }
+                                        }
+                                    )
+                                    .id(dial)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 18)
+                        .frame(minWidth: geo.size.width, alignment: dials.count <= 4 ? .center : .leading)
+                    }
+                    .onChange(of: activeDial) { _, newDial in
+                        withAnimation(.snappy(duration: 0.2)) {
+                            proxy.scrollTo(newDial, anchor: .center)
+                        }
+                    }
+                }
+            }
+            .frame(height: 74)
+            .padding(.top, 10)
+
+            VStack(spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(activeDial.detailTitle)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.82))
+                        .lineLimit(1)
+
+                    Spacer()
+
+                    let modified = isDialModified(activeDial)
                     Button {
-                        Haptics.tap()
-                        workingRecipe = userPreset.recipe
-                        editingExistingUserPresetID = userPreset.id
-                        draftPresetName = userPreset.name
-                        presetStore.activePresetID = userPreset.id
+                        guard modified else { return }
+                        Haptics.detent()
+                        withAnimation(.snappy(duration: 0.16)) {
+                            resetDial(activeDial)
+                        }
                     } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(userPreset.name)
-                                    .font(.body.weight(presetStore.activePresetID == userPreset.id ? .semibold : .regular))
-                                    .foregroundStyle(presetStore.activePresetID == userPreset.id ? Color.appleCameraYellow : .primary)
-                                Text(userPreset.updatedAt.formatted(date: .abbreviated, time: .shortened))
-                                    .font(.footnote)
-                                    .foregroundStyle(.secondary)
+                        HStack(spacing: 4) {
+                            if modified {
+                                Image(systemName: "arrow.counterclockwise")
+                                    .font(.system(size: 9.5, weight: .bold))
                             }
-                            Spacer()
-                            if presetStore.activePresetID == userPreset.id {
-                                Image(systemName: "checkmark")
-                                    .font(.body.weight(.semibold))
-                                    .foregroundStyle(Color.appleCameraYellow)
-                            }
+                            Text(activeDial.formatFull(dialValue(for: activeDial)))
+                                .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())
                         }
+                        .foregroundStyle(modified ? Color.appleCameraYellow : Color.white.opacity(0.60))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2.5)
+                        .background(
+                            modified ? Color.appleCameraYellow.opacity(0.14) : Color.clear,
+                            in: Capsule()
+                        )
                     }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                        Button("删除", role: .destructive) {
-                            Haptics.warning()
-                            try? presetStore.deleteUserPreset(id: userPreset.id)
-                            if editingExistingUserPresetID == userPreset.id {
-                                editingExistingUserPresetID = nil
-                            }
-                        }
-                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("轻点复位\(activeDial.shortTitle)")
                 }
+                .padding(.horizontal, 18)
+
+                PrecisionRulerSlider(
+                    value: dialBinding(for: activeDial),
+                    range: activeDial.range,
+                    baseline: activeDial.defaultValue,
+                    accentGradient: activeDial.spectrumColors ?? [],
+                    onDoubleTapReset: {
+                        withAnimation(.snappy(duration: 0.16)) {
+                            resetDial(activeDial)
+                        }
+                    }
+                )
+                .padding(.horizontal, 18)
             }
+            .padding(.bottom, 6)
         }
     }
 
-    // MARK: - 后台两级异步渲染
+    // MARK: - 3D. 最底部 6 项编辑模式切换栏
+    private var modeTabBar: some View {
+        HStack(spacing: 0) {
+            ForEach(EditorModeTab.allCases) { tab in
+                let isSelected = (activeTab == tab)
+                let hasEdits = tabHasModifications(tab)
+
+                Button {
+                    withAnimation(.snappy(duration: 0.18)) {
+                        activeTab = tab
+                        ensureValidDialSelected(for: tab)
+                    }
+                } label: {
+                    VStack(spacing: 4) {
+                        ZStack(alignment: .topTrailing) {
+                            Image(systemName: tab.symbol)
+                                .font(.body.weight(isSelected ? .semibold : .regular))
+                                .foregroundStyle(isSelected ? Color.appleCameraYellow : Color.white.opacity(0.72))
+                                .frame(width: 28, height: 22)
+
+                            if hasEdits && tab != .presets {
+                                Circle()
+                                    .fill(Color.appleCameraYellow)
+                                    .frame(width: 5, height: 5)
+                                    .offset(x: 2, y: 0)
+                            }
+                        }
+
+                        Text(tab.rawValue)
+                            .font(.caption2.weight(isSelected ? .bold : .medium))
+                            .foregroundStyle(isSelected ? Color.appleCameraYellow : Color.white.opacity(0.68))
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, 2)
+        .padding(.bottom, 6)
+    }
+
+    // MARK: - 参数映射与读写（对齐对称双向高光/暗部）
+    private var currentSelectedDial: AdjustmentDialID {
+        let dials = dialsForTab(activeTab).filter { $0 != .monochrome }
+        if let saved = selectedDialByTab[activeTab], dials.contains(saved) {
+            return saved
+        }
+        return dials.first ?? .exposure
+    }
+
+    private func ensureValidDialSelected(for tab: EditorModeTab) {
+        let dials = dialsForTab(tab).filter { $0 != .monochrome }
+        guard let first = dials.first else { return }
+        if let current = selectedDialByTab[tab], dials.contains(current) {
+            return
+        }
+        selectedDialByTab[tab] = first
+    }
+
+    private func dialsForTab(_ tab: EditorModeTab) -> [AdjustmentDialID] {
+        switch tab {
+        case .presets, .whiteBalance:
+            return []
+        case .tone:
+            return [.exposure, .contrast, .highlights, .shadows, .whitePoint, .blackPoint]
+        case .color:
+            if workingRecipe.isMonochrome {
+                return [.monochrome, .monoRed, .monoGreen]
+            } else {
+                return [.monochrome, .saturation, .midtoneSat, .dirPurity, .colorChrome]
+            }
+        case .calibration:
+            return [.redHue, .greenHue, .blueHue]
+        case .character:
+            return [.vignette, .grain, .halation]
+        }
+    }
+
+    private func tabHasModifications(_ tab: EditorModeTab) -> Bool {
+        switch tab {
+        case .presets:
+            return workingRecipe != .neutral
+        case .whiteBalance:
+            return abs(workingRecipe.wbTemperatureShift) > 0.005
+                || abs(workingRecipe.wbTintShift) > 0.005
+                || simd_length(workingRecipe.shadowTint) > 0.002
+                || simd_length(workingRecipe.highlightTint) > 0.002
+                || abs(workingRecipe.splitBalance - 0.50) > 0.015
+        case .color:
+            if workingRecipe.isMonochrome { return true }
+            return dialsForTab(.color).contains { $0 != .monochrome && isDialModified($0) }
+        default:
+            return dialsForTab(tab).contains { isDialModified($0) }
+        }
+    }
+
+    private func isDialModified(_ dial: AdjustmentDialID) -> Bool {
+        if dial == .monochrome {
+            return workingRecipe.isMonochrome
+        }
+        return abs(dialValue(for: dial) - dial.defaultValue) > dial.epsilon
+    }
+
+    private func dialValue(for dial: AdjustmentDialID) -> Float {
+        switch dial {
+        case .exposure:    return workingRecipe.exposureEV
+        case .contrast:    return workingRecipe.contrast
+        case .highlights:  return -workingRecipe.highlightRollOff // 左压暗、右提亮
+        case .shadows:     return -workingRecipe.shadowToe        // 左压暗、右提亮
+        case .whitePoint:  return workingRecipe.whitePoint
+        case .blackPoint:  return workingRecipe.blackFloorLift
+        case .monochrome:  return workingRecipe.isMonochrome ? 1.0 : 0.0
+        case .monoRed:     return workingRecipe.monoChannelWeights.x
+        case .monoGreen:   return workingRecipe.monoChannelWeights.y
+        case .saturation:  return workingRecipe.baseSaturation
+        case .midtoneSat:  return workingRecipe.midtoneSaturationBoost
+        case .dirPurity:   return workingRecipe.dirCouplerPurity
+        case .colorChrome: return workingRecipe.colorChromeDensity
+        case .redHue:      return workingRecipe.redHueShift
+        case .greenHue:    return workingRecipe.greenHueShift
+        case .blueHue:     return workingRecipe.blueHueShift
+        case .vignette:    return workingRecipe.vignetteAmount
+        case .grain:       return workingRecipe.grainIntensity
+        case .halation:    return workingRecipe.halationAmount
+        }
+    }
+
+    private func setDialValue(_ val: Float, for dial: AdjustmentDialID) {
+        switch dial {
+        case .exposure:    workingRecipe.exposureEV = val
+        case .contrast:    workingRecipe.contrast = val
+        case .highlights:  workingRecipe.highlightRollOff = -val
+        case .shadows:     workingRecipe.shadowToe = -val
+        case .whitePoint:  workingRecipe.whitePoint = val
+        case .blackPoint:  workingRecipe.blackFloorLift = val
+        case .monochrome:  workingRecipe.isMonochrome = (val > 0.5)
+        case .monoRed:     workingRecipe.monoChannelWeights.x = val
+        case .monoGreen:   workingRecipe.monoChannelWeights.y = val
+        case .saturation:  workingRecipe.baseSaturation = val
+        case .midtoneSat:  workingRecipe.midtoneSaturationBoost = val
+        case .dirPurity:   workingRecipe.dirCouplerPurity = val
+        case .colorChrome: workingRecipe.colorChromeDensity = val
+        case .redHue:      workingRecipe.redHueShift = val
+        case .greenHue:    workingRecipe.greenHueShift = val
+        case .blueHue:     workingRecipe.blueHueShift = val
+        case .vignette:    workingRecipe.vignetteAmount = val
+        case .grain:       workingRecipe.grainIntensity = val
+        case .halation:    workingRecipe.halationAmount = val
+        }
+    }
+
+    private func dialBinding(for dial: AdjustmentDialID) -> Binding<Float> {
+        Binding(
+            get: { dialValue(for: dial) },
+            set: { setDialValue($0, for: dial) }
+        )
+    }
+
+    private func resetDial(_ dial: AdjustmentDialID) {
+        if dial == .monochrome {
+            workingRecipe.isMonochrome = false
+        } else {
+            setDialValue(dial.defaultValue, for: dial)
+        }
+    }
+
+    // MARK: - 异步加载底片、双级实时渲染与预设缩略图生成
+    private func prepareMasterImageAndInitialRender() async {
+        if let existing = masterCGImage {
+            scheduleAsyncPreviewRender(fullQualityImmediately: true)
+            schedulePresetThumbnailGeneration(for: existing)
+            return
+        }
+
+        if let item = targetCaptureItem, let store = captureStore {
+            let loaded = await store.loadMasterCGImageAsync(for: item, maxPixelSize: 1600)
+            let resolved = loaded ?? Self.makeSyntheticColorTestCard()
+            masterCGImage = resolved
+            masterLayoutToken &+= 1
+            scheduleAsyncPreviewRender(fullQualityImmediately: true)
+            schedulePresetThumbnailGeneration(for: resolved)
+        } else {
+            let fallback = Self.makeSyntheticColorTestCard()
+            masterCGImage = fallback
+            masterLayoutToken &+= 1
+            scheduleAsyncPreviewRender(fullQualityImmediately: true)
+            schedulePresetThumbnailGeneration(for: fallback)
+        }
+    }
+
+    private func schedulePresetThumbnailGeneration(for master: CGImage) {
+        presetThumbTask?.cancel()
+        let presetsList: [FilmPreset] = [BuiltinPresets.neutral] + presetStore.userPresets + BuiltinPresets.filmPresets
+        let pipeline = renderPipeline
+
+        presetThumbTask = Task {
+            let generated: [UUID: UIImage] = await Task.detached(priority: .utility) {
+                let small = Self.downsampleIfNeeded(master, maxEdge: 160)
+                var map: [UUID: UIImage] = [:]
+                for preset in presetsList {
+                    if Task.isCancelled { break }
+                    if let cg = pipeline.renderGradedCGImage(
+                        from: small,
+                        recipe: preset.recipe,
+                        lutDimension: CubeLUTGenerator.previewDimension
+                    ) {
+                        map[preset.id] = UIImage(cgImage: cg)
+                    }
+                }
+                return map
+            }.value
+            guard !Task.isCancelled else { return }
+            presetThumbnails = generated
+        }
+    }
+
     private func scheduleAsyncPreviewRender(fullQualityImmediately: Bool) {
+        guard let master = masterCGImage else { return }
         renderTask?.cancel()
         let recipeSnapshot = workingRecipe
-        let master = masterCGImage
         let pipeline = renderPipeline
         let store = presetStore
         let exportTitle = draftPresetName.isEmpty ? "GRFilm_Custom" : draftPresetName
@@ -724,6 +1198,32 @@ public struct PhotoLabEditorView: View {
         }
     }
 
+    // MARK: - 保存直出预设与全分辨率重冲覆盖照片
+    private func prepareDraftPresetNameForSave() {
+        if let matched = ([BuiltinPresets.neutral] + presetStore.allPresets).first(where: { $0.recipe == workingRecipe }) {
+            if matched.id == BuiltinPresets.neutralID {
+                draftPresetName = "自定义直出 \(presetStore.userPresets.count + 1)"
+            } else if matched.isBuiltIn {
+                draftPresetName = "\(matched.name) 自调"
+            } else {
+                draftPresetName = matched.name
+            }
+        } else if draftPresetName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            draftPresetName = Self.cleanedMicroTweakTitle(from: activePresetBaseName)
+        }
+    }
+
+    private func resolvedTitleForReDevelop() -> String {
+        let allCandidates = [BuiltinPresets.neutral] + presetStore.allPresets
+        if let exact = allCandidates.first(where: { $0.recipe == workingRecipe }) {
+            return exact.name
+        }
+        if activePresetBaseName == BuiltinPresets.neutral.name || activePresetBaseName.isEmpty {
+            return "自定义调色"
+        }
+        return Self.cleanedMicroTweakTitle(from: activePresetBaseName)
+    }
+
     private func commitSavePreset() {
         do {
             let saved = try presetStore.saveUserPresetFromPhotoGrade(
@@ -736,8 +1236,13 @@ public struct PhotoLabEditorView: View {
             )
             editingExistingUserPresetID = saved.id
             draftPresetName = saved.name
+            activePresetBaseName = saved.name
             Haptics.success()
             showTransientBanner("已启用“\(saved.name)”直出")
+
+            if let master = masterCGImage {
+                schedulePresetThumbnailGeneration(for: master)
+            }
 
             let store = presetStore
             Task.detached(priority: .utility) {
@@ -751,11 +1256,12 @@ public struct PhotoLabEditorView: View {
         }
     }
 
-    private func reDevelopTargetPhoto() {
-        guard let item = targetCaptureItem, let store = captureStore else { return }
+    private func reDevelopTargetPhotoAndDismiss() {
+        guard let item = targetCaptureItem, let store = captureStore, !isSavingPhoto else { return }
+        isSavingPhoto = true
         let masterURL = store.masterImageURL(for: item)
         let recipe = workingRecipe
-        let title = draftPresetName.isEmpty ? "自定义重冲" : draftPresetName
+        let title = resolvedTitleForReDevelop()
         let pipeline = renderPipeline
         let pStore = presetStore
         let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
@@ -784,6 +1290,7 @@ public struct PhotoLabEditorView: View {
                 )
             }.value
 
+            isSavingPhoto = false
             if let newBakedData {
                 store.updateReDevelopedPhoto(
                     itemID: item.id,
@@ -792,7 +1299,10 @@ public struct PhotoLabEditorView: View {
                     newRecipe: recipe
                 )
                 Haptics.success()
-                showTransientBanner("已重冲并更新照片")
+                dismiss()
+            } else {
+                Haptics.error()
+                showTransientBanner("重冲保存失败，请重试")
             }
         }
     }
@@ -811,7 +1321,15 @@ public struct PhotoLabEditorView: View {
         }
     }
 
-    private static func downsampleIfNeeded(_ image: CGImage, maxEdge: Int) -> CGImage {
+    private static func cleanedMicroTweakTitle(from base: String) -> String {
+        let trimmed = base.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasSuffix("微调") || trimmed.hasSuffix("自调") {
+            return trimmed
+        }
+        return "\(trimmed) 微调"
+    }
+
+    private nonisolated static func downsampleIfNeeded(_ image: CGImage, maxEdge: Int) -> CGImage {
         let longest = max(image.width, image.height)
         guard longest > maxEdge else { return image }
         let scale = CGFloat(maxEdge) / CGFloat(longest)
@@ -873,56 +1391,500 @@ public struct PhotoLabEditorView: View {
     }
 }
 
-/// 原生 Apple Photos 编辑风格参数标尺行（随 Dynamic Type 自动缩放 + 双击滑条/标题复位）
-private struct HIGSliderRow: View {
-    let title: String
-    let symbol: String
-    @Binding var value: Float
-    let range: ClosedRange<Float>
-    var defaultValue: Float = 0.0
-    var format: String = "%+.2f"
+// MARK: - 编辑模式分类枚举
+private enum EditorModeTab: String, CaseIterable, Identifiable, Hashable {
+    case presets      = "预设"
+    case tone         = "影调"
+    case color        = "色彩"
+    case whiteBalance = "色调"
+    case calibration  = "三原色"
+    case character    = "质感"
 
-    @ScaledMetric(relativeTo: .subheadline) private var symbolWidth: CGFloat = 22
+    var id: String { rawValue }
+
+    var symbol: String {
+        switch self {
+        case .presets:      return "film.stack"
+        case .tone:         return "sun.max"
+        case .color:        return "drop.halffull"
+        case .whiteBalance: return "square.grid.3x3"
+        case .calibration:  return "circle.hexagongrid"
+        case .character:    return "sparkles"
+        }
+    }
+}
+
+// MARK: - 调色转盘参数定义
+private enum AdjustmentDialID: String, Identifiable, Hashable {
+    // 影调
+    case exposure
+    case contrast
+    case highlights
+    case shadows
+    case whitePoint
+    case blackPoint
+    // 色彩
+    case monochrome
+    case monoRed
+    case monoGreen
+    case saturation
+    case midtoneSat
+    case dirPurity
+    case colorChrome
+    // OKLab 三原色
+    case redHue
+    case greenHue
+    case blueHue
+    // 光学质感
+    case vignette
+    case grain
+    case halation
+
+    var id: String { rawValue }
+
+    var shortTitle: String {
+        switch self {
+        case .exposure:    return "曝光"
+        case .contrast:    return "对比"
+        case .highlights:  return "高光"
+        case .shadows:     return "暗部"
+        case .whitePoint:  return "白点"
+        case .blackPoint:  return "黑点"
+        case .monochrome:  return "黑白"
+        case .monoRed:     return "红滤镜"
+        case .monoGreen:   return "绿滤镜"
+        case .saturation:  return "饱和"
+        case .midtoneSat:  return "中调饱和"
+        case .dirPurity:   return "纯净度"
+        case .colorChrome: return "色彩密度"
+        case .redHue:      return "红相"
+        case .greenHue:    return "绿相"
+        case .blueHue:     return "蓝相"
+        case .vignette:    return "暗角"
+        case .grain:       return "颗粒"
+        case .halation:    return "红晕"
+        }
+    }
+
+    var detailTitle: String {
+        switch self {
+        case .exposure:    return "曝光补偿"
+        case .contrast:    return "对比度曲线"
+        case .highlights:  return "高光（左压暗 ↔ 右提亮）"
+        case .shadows:     return "暗部（左压暗 ↔ 右提亮）"
+        case .whitePoint:  return "白点（纸白 ↔ 通透纯白）"
+        case .blackPoint:  return "黑点（压实黑场 ↔ 胶片柔黑）"
+        case .monochrome:  return "黑白胶片模式"
+        case .monoRed:     return "红色滤镜权重（压暗蓝天）"
+        case .monoGreen:   return "绿色滤镜权重（肤色亮度）"
+        case .saturation:  return "基础饱和度"
+        case .midtoneSat:  return "中间调饱和增益（理光耦合）"
+        case .dirPurity:   return "色彩纯净度（DIR 耦合）"
+        case .colorChrome: return "高饱和色彩密度（Color Chrome）"
+        case .redHue:      return "红色色相（品红 ↔ 暖橙红）"
+        case .greenHue:    return "绿色色相（翠青 ↔ 暖黄绿）"
+        case .blueHue:     return "蓝色色相（深钴蓝 ↔ 理光青蓝）"
+        case .vignette:    return "镜头光学暗角"
+        case .grain:       return "单色银盐颗粒"
+        case .halation:    return "高光红晕（Halation）"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .exposure:    return "plusminus.circle"
+        case .contrast:    return "circle.lefthalf.filled"
+        case .highlights:  return "sun.haze"
+        case .shadows:     return "moon"
+        case .whitePoint:  return "circle.fill"
+        case .blackPoint:  return "circle.bottomhalf.filled"
+        case .monochrome:  return "circle.grid.cross.left.filled"
+        case .monoRed:     return "r.circle"
+        case .monoGreen:   return "g.circle"
+        case .saturation:  return "drop.halffull"
+        case .midtoneSat:  return "waveform.path.ecg"
+        case .dirPurity:   return "sparkles"
+        case .colorChrome: return "paintpalette"
+        case .redHue:      return "r.square"
+        case .greenHue:    return "g.square"
+        case .blueHue:     return "b.square"
+        case .vignette:    return "circle.dashed"
+        case .grain:       return "aqi.medium"
+        case .halation:    return "sun.dust"
+        }
+    }
+
+    var range: ClosedRange<Float> {
+        switch self {
+        case .exposure:    return -1.0...1.0
+        case .contrast:    return -0.60...0.85
+        case .highlights:  return -0.85...0.85
+        case .shadows:     return -0.50...0.50
+        case .whitePoint:  return -0.25...0.25
+        case .blackPoint:  return -0.12...0.12
+        case .monochrome:  return 0.0...1.0
+        case .monoRed:     return 0.05...0.85
+        case .monoGreen:   return 0.05...0.85
+        case .saturation:  return 0.20...1.40
+        case .midtoneSat:  return -0.35...0.65
+        case .dirPurity:   return 0.0...0.80
+        case .colorChrome: return 0.0...0.85
+        case .redHue:      return -0.80...0.80
+        case .greenHue:    return -0.80...0.80
+        case .blueHue:     return -0.80...0.80
+        case .vignette:    return 0.0...0.65
+        case .grain:       return 0.0...0.60
+        case .halation:    return 0.0...0.50
+        }
+    }
+
+    var defaultValue: Float {
+        switch self {
+        case .saturation: return 1.0
+        case .monoRed:    return 0.299
+        case .monoGreen:  return 0.587
+        default:          return 0.0
+        }
+    }
+
+    var epsilon: Float {
+        switch self {
+        case .blackPoint: return 0.003
+        default: return 0.006
+        }
+    }
+
+    var spectrumColors: [Color]? {
+        switch self {
+        case .redHue:
+            return [Color(red: 0.92, green: 0.24, blue: 0.54), Color(red: 0.92, green: 0.26, blue: 0.24), Color(red: 1.0, green: 0.54, blue: 0.20)]
+        case .greenHue:
+            return [Color(red: 0.16, green: 0.76, blue: 0.64), Color(red: 0.30, green: 0.78, blue: 0.34), Color(red: 0.78, green: 0.84, blue: 0.22)]
+        case .blueHue:
+            return [Color(red: 0.36, green: 0.34, blue: 0.94), Color(red: 0.22, green: 0.54, blue: 0.96), Color(red: 0.18, green: 0.76, blue: 0.88)]
+        default:
+            return nil
+        }
+    }
+
+    func normalizedDeviation(for value: Float) -> Double {
+        let delta = value - defaultValue
+        if delta >= 0 {
+            let maxPos = max(1e-5, range.upperBound - defaultValue)
+            return min(1.0, Double(delta / maxPos))
+        } else {
+            let maxNeg = max(1e-5, defaultValue - range.lowerBound)
+            return max(-1.0, Double(delta / maxNeg))
+        }
+    }
+
+    func formatCompact(_ value: Float) -> String {
+        switch self {
+        case .exposure:
+            return String(format: "%+.1f", value)
+        case .whitePoint:
+            return String(format: "%+.0f", (value / 0.25) * 100.0)
+        case .blackPoint:
+            return String(format: "%+.0f", (value / 0.12) * 100.0)
+        case .saturation:
+            return String(format: "%+.0f", (value - 1.0) * 100.0)
+        case .monoRed, .monoGreen:
+            return String(format: "%.0f", value * 100.0)
+        case .dirPurity, .colorChrome, .vignette, .grain, .halation:
+            return String(format: "%.0f", value * 100.0)
+        default:
+            return String(format: "%+.0f", value * 100.0)
+        }
+    }
+
+    func formatFull(_ value: Float) -> String {
+        switch self {
+        case .exposure:
+            return String(format: "%+.2f EV", value)
+        case .whitePoint:
+            return String(format: "%+.0f", (value / 0.25) * 100.0)
+        case .blackPoint:
+            return String(format: "%+.0f", (value / 0.12) * 100.0)
+        case .saturation:
+            return String(format: "%.0f%%", value * 100.0)
+        case .monoRed, .monoGreen:
+            return String(format: "%.0f%%", value * 100.0)
+        case .dirPurity, .colorChrome, .vignette, .grain, .halation:
+            return String(format: "%.0f", value * 100.0)
+        default:
+            return String(format: "%+.0f", value * 100.0)
+        }
+    }
+}
+
+// MARK: - 原生 iOS Photos 风格圆形进度弧转盘按钮
+private struct NativePhotoDialButton: View {
+    let dial: AdjustmentDialID
+    let value: Float
+    let isSelected: Bool
+    let onSelect: () -> Void
+    let onDoubleTapReset: () -> Void
 
     private var isModified: Bool {
-        abs(value - defaultValue) > 0.005
+        abs(value - dial.defaultValue) > dial.epsilon
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Image(systemName: symbol)
-                    .font(.callout)
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(isModified ? Color.appleCameraYellow : .secondary)
-                    .frame(width: symbolWidth)
+        let dev = dial.normalizedDeviation(for: value)
+        let ringColor: Color = isSelected ? Color.appleCameraYellow : (isModified ? Color.white : Color.clear)
 
-                Text(title)
-                    .font(.callout)
-                    .foregroundStyle(.primary)
+        VStack(spacing: 5) {
+            ZStack {
+                Circle()
+                    .fill(isSelected ? Color.white.opacity(0.14) : Color.white.opacity(0.07))
+                    .frame(width: 46, height: 46)
 
-                Spacer()
+                Circle()
+                    .strokeBorder(Color.white.opacity(isSelected ? 0.30 : 0.14), lineWidth: 1.5)
+                    .frame(width: 46, height: 46)
 
-                Text(String(format: format, value))
-                    .font(.subheadline.monospacedDigit().weight(isModified ? .semibold : .regular))
-                    .foregroundStyle(isModified ? Color.appleCameraYellow : .secondary)
-                    .fixedSize()
-            }
-            .contentShape(Rectangle())
-            .onTapGesture(count: 2) {
-                Haptics.detent()
-                withAnimation(.snappy(duration: 0.18)) {
-                    value = defaultValue
+                if abs(dev) > 0.01 {
+                    if dev > 0 {
+                        Circle()
+                            .trim(from: 0, to: CGFloat(dev))
+                            .stroke(ringColor, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .frame(width: 44, height: 44)
+                    } else {
+                        Circle()
+                            .trim(from: CGFloat(1.0 + dev), to: 1.0)
+                            .stroke(ringColor, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .frame(width: 44, height: 44)
+                    }
+                }
+
+                if isModified && !isSelected {
+                    Text(dial.formatCompact(value))
+                        .font(.system(size: 11, weight: .bold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .padding(.horizontal, 4)
+                } else {
+                    Image(systemName: dial.symbol)
+                        .font(.system(size: 17, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(isSelected ? Color.appleCameraYellow : Color.white.opacity(0.84))
                 }
             }
 
-            PrecisionRulerSlider(
-                value: $value,
-                range: range,
-                baseline: defaultValue
-            )
+            Text(dial.shortTitle)
+                .font(.system(size: 10, weight: isSelected ? .bold : .medium))
+                .foregroundStyle(isSelected ? Color.appleCameraYellow : (isModified ? Color.white.opacity(0.92) : Color.white.opacity(0.56)))
+                .lineLimit(1)
         }
-        .padding(.vertical, 2)
+        .frame(width: 54)
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) {
+            onDoubleTapReset()
+        }
+        .onTapGesture(count: 1) {
+            onSelect()
+        }
+    }
+}
+
+/// 黑白胶片模式专属圆形切换转盘
+private struct MonochromeDialButton: View {
+    let isMonochromeOn: Bool
+    let onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            VStack(spacing: 5) {
+                ZStack {
+                    Circle()
+                        .fill(isMonochromeOn ? Color.appleCameraYellow : Color.white.opacity(0.07))
+                        .frame(width: 46, height: 46)
+
+                    Circle()
+                        .strokeBorder(
+                            isMonochromeOn ? Color.appleCameraYellow : Color.white.opacity(0.16),
+                            lineWidth: 1.5
+                        )
+                        .frame(width: 46, height: 46)
+
+                    Image(systemName: "circle.grid.cross.left.filled")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(isMonochromeOn ? .black : .white.opacity(0.84))
+                }
+
+                Text(isMonochromeOn ? "黑白开" : "黑白")
+                    .font(.system(size: 10, weight: isMonochromeOn ? .bold : .medium))
+                    .foregroundStyle(isMonochromeOn ? Color.appleCameraYellow : Color.white.opacity(0.56))
+                    .lineLimit(1)
+            }
+            .frame(width: 54)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// 缩略图尚未生成前的三段胶片色卡占位
+private struct PresetFallbackSwatch: View {
+    let recipe: FilmRecipe
+
+    var body: some View {
+        let shadow = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(0.18, 0.24, 0.34), recipe: recipe)
+        let mid    = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(0.24, 0.50, 0.26), recipe: recipe)
+        let warm   = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(0.84, 0.62, 0.44), recipe: recipe)
+
+        LinearGradient(
+            colors: [
+                Color(red: Double(shadow.x), green: Double(shadow.y), blue: Double(shadow.z)),
+                Color(red: Double(mid.x), green: Double(mid.y), blue: Double(mid.z)),
+                Color(red: Double(warm.x), green: Double(warm.y), blue: Double(warm.z))
+            ],
+            startPoint: .bottomLeading,
+            endPoint: .topTrailing
+        )
+    }
+}
+
+/// 全屏编辑页专用无级缩放画布：
+/// - 拖滑块高频刷新 `image` 时仅替换纹理，绝不重置缩放倍率与平移位置
+/// - 支持双击定点放大、长按即时对比原片
+private struct EditableZoomablePhotoCanvas: UIViewRepresentable {
+    let image: UIImage
+    let layoutToken: Int
+    let onLongPressChanged: (Bool) -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(parent: self)
+    }
+
+    func makeUIView(context: Context) -> CanvasScrollView {
+        let scrollView = CanvasScrollView()
+        scrollView.minimumZoomScale = 1.0
+        scrollView.maximumZoomScale = 6.0
+        scrollView.bouncesZoom = true
+        scrollView.showsHorizontalScrollIndicator = false
+        scrollView.showsVerticalScrollIndicator = false
+        scrollView.backgroundColor = .clear
+        scrollView.contentInsetAdjustmentBehavior = .never
+        scrollView.delegate = context.coordinator
+
+        let imageView = UIImageView(image: image)
+        imageView.contentMode = .scaleAspectFit
+        imageView.isUserInteractionEnabled = true
+        scrollView.addSubview(imageView)
+        scrollView.imageView = imageView
+
+        context.coordinator.imageView = imageView
+        context.coordinator.scrollView = scrollView
+        context.coordinator.lastLayoutToken = layoutToken
+
+        let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleDoubleTap(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        scrollView.addGestureRecognizer(doubleTap)
+
+        let longPress = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleLongPress(_:)))
+        longPress.minimumPressDuration = 0.18
+        longPress.allowableMovement = 24
+        scrollView.addGestureRecognizer(longPress)
+
+        return scrollView
+    }
+
+    func updateUIView(_ uiView: CanvasScrollView, context: Context) {
+        context.coordinator.parent = self
+        let oldAspect = uiView.imageView?.image.map { $0.size.width / max(1, $0.size.height) }
+        let newAspect = image.size.width / max(1, image.size.height)
+        uiView.imageView?.image = image
+
+        let tokenChanged = (context.coordinator.lastLayoutToken != layoutToken)
+        let aspectChanged = oldAspect.map { abs($0 - newAspect) > 0.02 } ?? true
+        if tokenChanged || aspectChanged {
+            context.coordinator.lastLayoutToken = layoutToken
+            uiView.layoutFittedImageIfNeeded(force: true)
+        }
+    }
+
+    final class CanvasScrollView: UIScrollView {
+        weak var imageView: UIImageView?
+        private var lastBoundsSize: CGSize = .zero
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            if bounds.size != lastBoundsSize {
+                lastBoundsSize = bounds.size
+                layoutFittedImageIfNeeded(force: true)
+            } else {
+                centerImageContent()
+            }
+        }
+
+        func layoutFittedImageIfNeeded(force: Bool) {
+            guard let imageView, let img = imageView.image, bounds.width > 0, bounds.height > 0 else { return }
+            if !force && imageView.frame.size != .zero { return }
+
+            let imgSize = img.size
+            guard imgSize.width > 0, imgSize.height > 0 else { return }
+            let scale = min(bounds.width / imgSize.width, bounds.height / imgSize.height)
+            let fittedSize = CGSize(width: imgSize.width * scale, height: imgSize.height * scale)
+
+            setZoomScale(1.0, animated: false)
+            imageView.frame = CGRect(origin: .zero, size: fittedSize)
+            contentSize = fittedSize
+            centerImageContent()
+        }
+
+        func centerImageContent() {
+            guard let imageView else { return }
+            let offsetX = max(0, (bounds.width - imageView.frame.width) * 0.5)
+            let offsetY = max(0, (bounds.height - imageView.frame.height) * 0.5)
+            contentInset = UIEdgeInsets(top: offsetY, left: offsetX, bottom: offsetY, right: offsetX)
+        }
+    }
+
+    final class Coordinator: NSObject, UIScrollViewDelegate {
+        var parent: EditableZoomablePhotoCanvas
+        weak var imageView: UIImageView?
+        weak var scrollView: CanvasScrollView?
+        var lastLayoutToken: Int = -1
+
+        init(parent: EditableZoomablePhotoCanvas) {
+            self.parent = parent
+        }
+
+        func viewForZooming(in scrollView: UIScrollView) -> UIView? {
+            imageView
+        }
+
+        func scrollViewDidZoom(_ scrollView: UIScrollView) {
+            (scrollView as? CanvasScrollView)?.centerImageContent()
+        }
+
+        @objc func handleDoubleTap(_ recognizer: UITapGestureRecognizer) {
+            guard let scrollView, let imageView else { return }
+            Haptics.soft()
+            if scrollView.zoomScale > 1.05 {
+                scrollView.setZoomScale(1.0, animated: true)
+            } else {
+                let point = recognizer.location(in: imageView)
+                let targetScale: CGFloat = 2.5
+                let w = scrollView.bounds.width / targetScale
+                let h = scrollView.bounds.height / targetScale
+                let zoomRect = CGRect(x: point.x - w * 0.5, y: point.y - h * 0.5, width: w, height: h)
+                scrollView.zoom(to: zoomRect, animated: true)
+            }
+        }
+
+        @objc func handleLongPress(_ recognizer: UILongPressGestureRecognizer) {
+            switch recognizer.state {
+            case .began:
+                parent.onLongPressChanged(true)
+            case .ended, .cancelled, .failed:
+                parent.onLongPressChanged(false)
+            default:
+                break
+            }
+        }
     }
 }
 #endif

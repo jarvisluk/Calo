@@ -303,6 +303,9 @@ public struct CameraMainView: View {
         }
         .onChange(of: isShowingGallery) { _, showing in
             camera.setSessionPaused(showing || isShowingPhotoLabFromPresets || scenePhase != .active)
+            if !showing {
+                camera.refreshLatestCapturePreviewFromStore()
+            }
         }
         .onChange(of: isShowingPhotoLabFromPresets) { _, showing in
             camera.setSessionPaused(showing || isShowingGallery || scenePhase != .active)
@@ -328,7 +331,7 @@ public struct CameraMainView: View {
                 renderPipeline: camera.renderPipeline
             )
         }
-        .sheet(isPresented: $isShowingPhotoLabFromPresets) {
+        .fullScreenCover(isPresented: $isShowingPhotoLabFromPresets) {
             PhotoLabEditorView(
                 presetStore: camera.presetStore,
                 renderPipeline: camera.renderPipeline,
@@ -337,8 +340,6 @@ public struct CameraMainView: View {
                 initialRecipeOverride: camera.presetStore.hasLiveRecipeModifications ? camera.presetStore.liveRecipe : nil,
                 initialPresetTitleOverride: camera.presetStore.hasLiveRecipeModifications ? camera.presetStore.activePreset.name : nil
             )
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
         }
         .alert("存储为相机直出预设", isPresented: $isShowingQuickSaveAlert) {
             TextField("预设名称（如：晴天暖调直出）", text: $quickSavePresetName)
@@ -353,10 +354,11 @@ public struct CameraMainView: View {
         }
     }
 
-    // MARK: - 1. 顶部纯黑极简工具栏（每项均严格保证 ≥ 44×44pt iOS HIG 触控热区与清晰文字层级）
+    // MARK: - 1. 顶部纯黑极简工具栏（闪光灯 · 格式 · 48MP/24MP 超采 · EV · 九宫格 · 更多，每项均 ≥ 44×44pt）
     private var appleTopBar: some View {
         let isRaw = camera.captureConfig.formatMode != .heif
         let isEVModified = abs(camera.exposureBias) >= 0.05
+        let superSamplingEnabled = camera.captureConfig.superSamplingZoomEnabled
 
         return HStack(spacing: 0) {
             // 闪光灯
@@ -367,11 +369,13 @@ public struct CameraMainView: View {
                 Image(systemName: flashSymbolName)
                     .font(.title3.weight(.medium))
                     .foregroundStyle(camera.flashMode == .off ? .white : Color.appleCameraYellow)
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(CameraPressButtonStyle(pressedScale: 0.90))
             .accessibilityLabel("闪光灯")
+
+            Spacer(minLength: 2)
 
             // 采集格式菜单（HEIF / ProRAW / RAW）
             Menu {
@@ -399,7 +403,7 @@ public struct CameraMainView: View {
                     .lineLimit(1)
                     .fixedSize()
                     .foregroundStyle(isRaw ? Color.appleCameraYellow : .white)
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 7)
                     .padding(.vertical, 4)
                     .overlay(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -408,11 +412,88 @@ public struct CameraMainView: View {
                                 lineWidth: 1.0
                             )
                     )
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .accessibilityLabel("照片采集格式")
+
+            Spacer(minLength: 2)
+
+            // 变焦超分采样分辨率开关（48MP 超采 / 24MP 标准；轻点即切，长按可切换输出策略）
+            Button {
+                Haptics.tap()
+                camera.toggleSuperSamplingZoom()
+            } label: {
+                Text(superSamplingEnabled ? "48MP" : "24MP")
+                    .font(.footnote.weight(.bold))
+                    .fontDesign(.rounded)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .fixedSize()
+                    .foregroundStyle(superSamplingEnabled ? Color.appleCameraYellow : .white.opacity(0.84))
+                    .contentTransition(.identity)
+                    .transaction { $0.animation = nil }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(
+                                superSamplingEnabled ? Color.appleCameraYellow.opacity(0.65) : Color.white.opacity(0.30),
+                                lineWidth: 1.0
+                            )
+                    )
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(CameraPressButtonStyle(pressedScale: 0.90))
+            .contextMenu {
+                Section("变焦超分采样（48MP / 24MP）") {
+                    Button {
+                        Haptics.tap()
+                        camera.setSuperSamplingZoomEnabled(true)
+                    } label: {
+                        HStack {
+                            Text("48MP 超分采样（开启）")
+                            if superSamplingEnabled {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+
+                    Button {
+                        Haptics.tap()
+                        camera.setSuperSamplingZoomEnabled(false)
+                    } label: {
+                        HStack {
+                            Text("24MP 标准变焦（关闭超采）")
+                            if !superSamplingEnabled {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+
+                Section("48MP 超采输出模式") {
+                    ForEach(SuperSamplingOutputMode.allCases, id: \.self) { mode in
+                        Button {
+                            Haptics.tap()
+                            camera.setSuperSamplingZoomEnabled(true)
+                            camera.setSuperSamplingOutputMode(mode)
+                        } label: {
+                            HStack {
+                                Text(mode.displayTitle)
+                                if superSamplingEnabled && camera.captureConfig.superSamplingOutputMode == mode {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .accessibilityLabel(superSamplingEnabled ? "48MP 超分采样已开启，轻点切换至 24MP" : "24MP 标准模式，轻点开启 48MP 超分采样")
+
+            Spacer(minLength: 2)
 
             // 原生双行 EV 指示器（点击快速切到亮度标尺）
             Button {
@@ -431,11 +512,13 @@ public struct CameraMainView: View {
                         .foregroundStyle(isEVModified ? Color.appleCameraYellow : .white.opacity(0.72))
                 }
                 .foregroundStyle(isEVModified ? Color.appleCameraYellow : .white)
-                .frame(maxWidth: .infinity, minHeight: 44)
+                .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(CameraPressButtonStyle(pressedScale: 0.90))
             .accessibilityLabel("曝光补偿")
+
+            Spacer(minLength: 2)
 
             // 九宫格开关
             Button {
@@ -445,11 +528,13 @@ public struct CameraMainView: View {
                 Image(systemName: "grid")
                     .font(.title3.weight(.medium))
                     .foregroundStyle(showGrid ? Color.appleCameraYellow : .white)
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(CameraPressButtonStyle(pressedScale: 0.90))
             .accessibilityLabel(showGrid ? "隐藏九宫格" : "显示九宫格")
+
+            Spacer(minLength: 2)
 
             // 更多拍摄设置菜单（变焦超采 / 画质 / 防抖 / EXIF GPS / 完整硬件遥测）
             Menu {
@@ -459,7 +544,7 @@ public struct CameraMainView: View {
                         camera.toggleSuperSamplingZoom()
                     } label: {
                         HStack {
-                            Text("开启变焦超分采样")
+                            Text("开启 48MP 变焦超分采样")
                             if camera.captureConfig.superSamplingZoomEnabled {
                                 Image(systemName: "checkmark")
                             }
@@ -559,7 +644,7 @@ public struct CameraMainView: View {
                 Image(systemName: "ellipsis.circle")
                     .font(.title3.weight(.medium))
                     .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
@@ -664,8 +749,6 @@ public struct CameraMainView: View {
             } else {
                 HStack(spacing: 8) {
                     minimalZoomSwitcher
-
-                    superSamplingToggleButton
 
                     if hasAnyLiveAdjustment {
                         Button {
@@ -801,44 +884,6 @@ public struct CameraMainView: View {
                 .accessibilityLabel("当前倍率 \(ZoomSuperSamplingPlan.formatZoomLabel(camera.currentZoomFactor))，轻点展开变焦标尺")
             }
         }
-    }
-
-    private var superSamplingToggleButton: some View {
-        let enabled = camera.captureConfig.superSamplingZoomEnabled
-        let activelyEngaged = enabled && camera.currentZoomFactor > 1.02
-
-        return Button {
-            Haptics.tap()
-            camera.toggleSuperSamplingZoom()
-        } label: {
-            Label("超采", systemImage: enabled ? "sparkles" : "circle.slash")
-                .font(.footnote.weight(.semibold))
-                .fontDesign(.rounded)
-                .lineLimit(1)
-                .fixedSize()
-                .foregroundStyle(
-                    activelyEngaged
-                        ? Color.appleCameraYellow
-                        : (enabled ? Color.white.opacity(0.94) : Color.white.opacity(0.58))
-                )
-                .padding(.horizontal, 12)
-                .frame(minHeight: 38)
-                .background(
-                    Capsule()
-                        .fill(Color.black.opacity(enabled ? 0.64 : 0.48))
-                )
-                .overlay(
-                    Capsule()
-                        .strokeBorder(
-                            activelyEngaged ? Color.appleCameraYellow.opacity(0.50) : Color.white.opacity(enabled ? 0.18 : 0.12),
-                            lineWidth: activelyEngaged ? 0.85 : 0.5
-                        )
-                )
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(CameraPressButtonStyle(pressedScale: 0.94))
-        .accessibilityLabel(enabled ? "变焦超分采样已开启，轻点关闭" : "变焦超分采样已关闭，轻点开启")
     }
 
     // MARK: - 3. 临时悬浮的 2D 白平衡矩阵面板（无玻璃态中性暗房底，杜绝画面色彩折射干扰判断）
