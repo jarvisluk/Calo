@@ -15,6 +15,8 @@ public struct PhotoInfoSheetView: View {
     public var onRequestEdit: (() -> Void)?
 
     @State private var info: PhotoDetailedInfo?
+    @State private var histogram: ImageHistogram?
+    @State private var histogramMode: HistogramDisplayMode = .rgbOverlay
     @State private var resolvedPlaceName: String?
     @State private var isTechnicalExpanded: Bool = false
 
@@ -39,6 +41,12 @@ public struct PhotoInfoSheetView: View {
                     headerDateBlock
 
                     presetSummaryCard
+
+                    PhotoHistogramCard(
+                        histogram: histogram,
+                        mode: $histogramMode,
+                        hdrHeadroom: info?.hdrHeadroom
+                    )
 
                     if let info {
                         cameraExposureCard(info)
@@ -87,10 +95,13 @@ public struct PhotoInfoSheetView: View {
         }
         .preferredColorScheme(.dark)
         .task(id: inspectionTaskID) {
-            let loaded = await captureStore.inspectPhotoDetails(for: item)
-            info = loaded
+            async let loadedInfo = captureStore.inspectPhotoDetails(for: item)
+            async let loadedHist = captureStore.computeHistogramAsync(for: item, binCount: 128)
+            let resolvedInfo = await loadedInfo
+            info = resolvedInfo
+            histogram = await loadedHist
             resolvedPlaceName = nil
-            if loaded.hasValidLocation, let lat = loaded.latitude, let lon = loaded.longitude {
+            if resolvedInfo.hasValidLocation, let lat = resolvedInfo.latitude, let lon = resolvedInfo.longitude {
                 resolvedPlaceName = await reverseGeocodePlaceName(latitude: lat, longitude: lon)
             }
         }
@@ -199,6 +210,9 @@ public struct PhotoInfoSheetView: View {
 
                     HStack(spacing: 5) {
                         badgePill(info.formatBadge, highlighted: info.formatBadge == "RAW" || info.formatBadge == "DNG")
+                        if info.isHDR {
+                            badgePill("HDR", highlighted: true)
+                        }
                         if let profile = info.shortColorProfileName {
                             badgePill(profile, highlighted: profile == "Display P3")
                         }
@@ -561,6 +575,8 @@ public struct PhotoInfoSheetView: View {
         if !colorSummary.isEmpty {
             rows.append(("色彩配置", colorSummary))
         }
+
+        rows.append(("动态范围", info.formattedDynamicRangeSummary))
 
         if let formatDetail = info.userCommentField(named: "Format") {
             rows.append(("采集格式", formatDetail))

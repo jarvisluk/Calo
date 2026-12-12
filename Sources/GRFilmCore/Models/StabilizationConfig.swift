@@ -88,6 +88,72 @@ public enum SuperSamplingOutputMode: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// 照片 HDR（ISO 21496-1 / Apple 自适应增益图）拍摄与直出模式
+public enum PhotoHDRMode: String, Codable, CaseIterable, Sendable {
+    /// 关闭 HDR，输出标准动态范围 (SDR) Display P3 成片
+    case off = "OFF"
+    /// 标准 HDR：自然胶片高光肩部 + 自适应增益图（默认推荐，兼容 iOS 相册与 SDR 设备回退）
+    case standard = "STANDARD"
+    /// 鲜明 HDR：保留更宽广的 XDR 高光动态范围余量
+    case vivid = "VIVID"
+
+    public var isEnabled: Bool {
+        self != .off
+    }
+
+    public var shortBadge: String {
+        switch self {
+        case .off: return "SDR"
+        case .standard: return "HDR"
+        case .vivid: return "HDR+"
+        }
+    }
+
+    public var displayTitle: String {
+        switch self {
+        case .off: return "关闭 HDR（标准 SDR）"
+        case .standard: return "标准 HDR（自然高光·推荐）"
+        case .vivid: return "鲜明 HDR（宽广 XDR 高光）"
+        }
+    }
+
+    /// 光学 HDR 重建允许的线性峰值余量上限
+    public var maxHeadroom: Float {
+        switch self {
+        case .off: return 1.0
+        case .standard: return 2.2
+        case .vivid: return 3.5
+        }
+    }
+
+    /// 传感器真实高光增益注入强度
+    public var gainStrength: Float {
+        switch self {
+        case .off: return 0.0
+        case .standard: return 0.85
+        case .vivid: return 1.0
+        }
+    }
+
+    /// 无原生增益图底片（如普通 SDR JPEG/HEIF）下的高光立体感扩展余量
+    public var syntheticHeadroom: Float {
+        switch self {
+        case .off: return 1.0
+        case .standard: return 1.65
+        case .vivid: return 2.25
+        }
+    }
+
+    /// CIRAWFilter 线性扩展动态范围系数
+    public var rawEDRAmount: Float {
+        switch self {
+        case .off: return 0.0
+        case .standard: return 1.0
+        case .vivid: return 1.6
+        }
+    }
+}
+
 /// 传感器采集分辨率档位
 public enum ZoomCaptureTier: String, Equatable, Sendable {
     case standard12MP
@@ -353,6 +419,9 @@ public struct CapturePipelineConfig: Codable, Equatable, Sendable {
     public var superSamplingZoomEnabled: Bool
     public var superSamplingOutputMode: SuperSamplingOutputMode
     public var embedLocationMetadata: Bool
+    public var hdrMode: PhotoHDRMode
+    public var showHistogram: Bool
+    public var histogramMode: HistogramDisplayMode
 
     public init(
         formatMode: CaptureFormatMode = .heif,
@@ -360,7 +429,10 @@ public struct CapturePipelineConfig: Codable, Equatable, Sendable {
         viewfinderStabilization: ViewfinderStabilizationMode = .off,
         superSamplingZoomEnabled: Bool = true,
         superSamplingOutputMode: SuperSamplingOutputMode = .supersampled12MP,
-        embedLocationMetadata: Bool = true
+        embedLocationMetadata: Bool = true,
+        hdrMode: PhotoHDRMode = .standard,
+        showHistogram: Bool = true,
+        histogramMode: HistogramDisplayMode = .rgbOverlay
     ) {
         self.formatMode = formatMode
         self.qualityMode = qualityMode
@@ -368,6 +440,9 @@ public struct CapturePipelineConfig: Codable, Equatable, Sendable {
         self.superSamplingZoomEnabled = superSamplingZoomEnabled
         self.superSamplingOutputMode = superSamplingOutputMode
         self.embedLocationMetadata = embedLocationMetadata
+        self.hdrMode = hdrMode
+        self.showHistogram = showHistogram
+        self.histogramMode = histogramMode
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -377,6 +452,9 @@ public struct CapturePipelineConfig: Codable, Equatable, Sendable {
         case superSamplingZoomEnabled
         case superSamplingOutputMode
         case embedLocationMetadata
+        case hdrMode
+        case showHistogram
+        case histogramMode
     }
 
     public init(from decoder: Decoder) throws {
@@ -387,6 +465,9 @@ public struct CapturePipelineConfig: Codable, Equatable, Sendable {
         superSamplingZoomEnabled = try c.decodeIfPresent(Bool.self, forKey: .superSamplingZoomEnabled) ?? true
         superSamplingOutputMode = try c.decodeIfPresent(SuperSamplingOutputMode.self, forKey: .superSamplingOutputMode) ?? .supersampled12MP
         embedLocationMetadata = try c.decodeIfPresent(Bool.self, forKey: .embedLocationMetadata) ?? true
+        hdrMode = try c.decodeIfPresent(PhotoHDRMode.self, forKey: .hdrMode) ?? .standard
+        showHistogram = try c.decodeIfPresent(Bool.self, forKey: .showHistogram) ?? true
+        histogramMode = try c.decodeIfPresent(HistogramDisplayMode.self, forKey: .histogramMode) ?? .rgbOverlay
     }
 }
 
@@ -404,6 +485,8 @@ public struct CaptureRuntimeTelemetry: Equatable, Sendable {
     public var lastPhotoOISStatusDescription: String
     public var activeViewfinderStabilizationDescription: String
     public var locationStatusDescription: String
+    public var activeHDRDescription: String
+    public var lastCapturedHDRDescription: String
 
     public init(
         supportsProRAW: Bool = false,
@@ -417,7 +500,9 @@ public struct CaptureRuntimeTelemetry: Equatable, Sendable {
         lastCapturedDimensionsDescription: String = "--",
         lastPhotoOISStatusDescription: String = "硬件 OIS 自动管理",
         activeViewfinderStabilizationDescription: String = "关闭（1:1 取景）",
-        locationStatusDescription: String = "等待定位"
+        locationStatusDescription: String = "等待定位",
+        activeHDRDescription: String = "标准 HDR（自然高光）",
+        lastCapturedHDRDescription: String = "--"
     ) {
         self.supportsProRAW = supportsProRAW
         self.supportsBayerRAW = supportsBayerRAW
@@ -431,5 +516,7 @@ public struct CaptureRuntimeTelemetry: Equatable, Sendable {
         self.lastPhotoOISStatusDescription = lastPhotoOISStatusDescription
         self.activeViewfinderStabilizationDescription = activeViewfinderStabilizationDescription
         self.locationStatusDescription = locationStatusDescription
+        self.activeHDRDescription = activeHDRDescription
+        self.lastCapturedHDRDescription = lastCapturedHDRDescription
     }
 }

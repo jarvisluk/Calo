@@ -843,5 +843,281 @@ struct GRFilmCoreTests {
         #expect(broken.dateTimeOriginal == fallbackDate)
         #expect(!broken.hasValidLocation)
     }
+
+    @Test("直方图引擎精准统计纯黑/纯白溢出、三原色通道隔离、稳健峰值归一化与 HDR 线性余量")
+    func histogramCalculatorCoversSDRAndHDRMetrics() {
+        let width = 40
+        let height = 20
+        let total = width * height
+        let bins = 64
+
+        func makeSolidRGBA8(r: UInt8, g: UInt8, b: UInt8) -> [UInt8] {
+            var buf = [UInt8](repeating: 255, count: total * 4)
+            for i in 0..<total {
+                buf[i * 4 + 0] = r
+                buf[i * 4 + 1] = g
+                buf[i * 4 + 2] = b
+            }
+            return buf
+        }
+
+        // 1. 纯黑溢出
+        let blackBuf = makeSolidRGBA8(r: 0, g: 0, b: 0)
+        let blackHist = blackBuf.withUnsafeBufferPointer { ptr in
+            HistogramCalculator.compute(
+                fromRGBA8: ptr.baseAddress!, width: width, height: height, bytesPerRow: width * 4, binCount: bins
+            )
+        }
+        #expect(blackHist.shadowClipFraction > 0.99)
+        #expect(blackHist.highlightClipFraction == 0)
+        #expect(blackHist.meanLuminance < 0.02)
+        #expect(blackHist.red[0] == 1.0 && blackHist.luminance[0] == 1.0)
+
+        // 2. 纯白溢出
+        let whiteBuf = makeSolidRGBA8(r: 255, g: 255, b: 255)
+        let whiteHist = whiteBuf.withUnsafeBufferPointer { ptr in
+            HistogramCalculator.compute(
+                fromRGBA8: ptr.baseAddress!, width: width, height: height, bytesPerRow: width * 4, binCount: bins
+            )
+        }
+        #expect(whiteHist.highlightClipFraction > 0.99)
+        #expect(whiteHist.shadowClipFraction == 0)
+        #expect(whiteHist.meanLuminance > 0.98)
+        #expect(whiteHist.red[bins - 1] == 1.0 && whiteHist.luminance[bins - 1] == 1.0)
+
+        // 3. 纯红/纯绿/纯蓝通道严格隔离
+        let redBuf = makeSolidRGBA8(r: 255, g: 0, b: 0)
+        let redHist = redBuf.withUnsafeBufferPointer { ptr in
+            HistogramCalculator.compute(
+                fromRGBA8: ptr.baseAddress!, width: width, height: height, bytesPerRow: width * 4, binCount: bins
+            )
+        }
+        #expect(redHist.red[bins - 1] == 1.0)
+        #expect(redHist.green[0] == 1.0 && redHist.green[bins - 1] == 0.0)
+        #expect(redHist.blue[0] == 1.0 && redHist.blue[bins - 1] == 0.0)
+
+        let greenBuf = makeSolidRGBA8(r: 0, g: 255, b: 0)
+        let greenHist = greenBuf.withUnsafeBufferPointer { ptr in
+            HistogramCalculator.compute(
+                fromRGBA8: ptr.baseAddress!, width: width, height: height, bytesPerRow: width * 4, binCount: bins
+            )
+        }
+        #expect(greenHist.green[bins - 1] == 1.0)
+        #expect(greenHist.red[0] == 1.0 && greenHist.blue[0] == 1.0)
+
+        let blueBuf = makeSolidRGBA8(r: 0, g: 0, b: 255)
+        let blueHist = blueBuf.withUnsafeBufferPointer { ptr in
+            HistogramCalculator.compute(
+                fromRGBA8: ptr.baseAddress!, width: width, height: height, bytesPerRow: width * 4, binCount: bins
+            )
+        }
+        #expect(blueHist.blue[bins - 1] == 1.0)
+        #expect(blueHist.red[0] == 1.0 && blueHist.green[0] == 1.0)
+
+        // 4. 中灰与 90% 纯黑 + 10% 中灰稳健归一化（边界黑场尖峰绝不压扁中间调曲线）
+        var mixedBuf = makeSolidRGBA8(r: 0, g: 0, b: 0)
+        let midStart = Int(Double(total) * 0.90)
+        for i in midStart..<total {
+            mixedBuf[i * 4 + 0] = 128
+            mixedBuf[i * 4 + 1] = 128
+            mixedBuf[i * 4 + 2] = 128
+        }
+        let mixedHist = mixedBuf.withUnsafeBufferPointer { ptr in
+            HistogramCalculator.compute(
+                fromRGBA8: ptr.baseAddress!, width: width, height: height, bytesPerRow: width * 4, binCount: bins
+            )
+        }
+        let expectedMidIdx = min(bins - 1, (128 * (bins - 1) + 127) / 255)
+        #expect(mixedHist.luminance[expectedMidIdx] > 0.99, "90% 黑场下中间调峰值不应被压扁: \(mixedHist.luminance[expectedMidIdx])")
+        #expect(abs(mixedHist.shadowClipFraction - 0.90) < 0.02)
+
+        // 5. HDR 线性浮点直方图（一半 0.21 线性中灰 + 一半 2.4 线性高光）
+        var floatBuf = [Float](repeating: 1.0, count: total * 4)
+        for i in 0..<total {
+            let v: Float = (i < total / 2) ? 0.21 : 2.4
+            floatBuf[i * 4 + 0] = v
+            floatBuf[i * 4 + 1] = v
+            floatBuf[i * 4 + 2] = v
+        }
+        let hdrHist = floatBuf.withUnsafeBufferPointer { ptr in
+            HistogramCalculator.compute(
+                fromRGBAFloat: ptr.baseAddress!, width: width, height: height, floatsPerRow: width * 4, binCount: bins, isLinearDisplayP3: true
+            )
+        }
+        #expect(hdrHist.hasHDRHeadroom)
+        #expect(hdrHist.hdrPeakHeadroom > 2.3)
+        #expect(hdrHist.hdrHighlightFraction > 0.45)
+    }
+
+    @Test("端到端自适应照片 HDR 管线保留胶片色彩、ISO 21496-1 增益图、EXIF/GPS、黑白纯度与旧配置兼容解码")
+    func endToEndPhotoHDRAndLegacyConfigDecoding() throws {
+        // 1. 旧版 CapturePipelineConfig JSON 默认启用 HDR 与直方图
+        let legacyJSON = #"{"formatMode":"HEIF","qualityMode":"BALANCED","viewfinderStabilization":"OFF"}"#.data(using: .utf8)!
+        let decodedConfig = try JSONDecoder().decode(CapturePipelineConfig.self, from: legacyJSON)
+        #expect(decodedConfig.hdrMode == .standard)
+        #expect(decodedConfig.showHistogram == true)
+        #expect(decodedConfig.histogramMode == .rgbOverlay)
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("GRFilmHDRTest_\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = PresetStore(storageDirectory: tempDir, lutDimension: 17)
+        let pipeline = FilmRenderPipeline()
+        let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
+        let linP3 = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)!
+
+        // 2. 构造纯 SDR 亮场图：HDR 关闭输出纯 SDR；HDR 标准模式输出自然合成高光余量
+        let w = 160
+        let h = 120
+        let ctx = CGContext(
+            data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+            space: p3, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!
+        ctx.setFillColor(red: 0.25, green: 0.35, blue: 0.50, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h / 2))
+        ctx.setFillColor(red: 0.96, green: 0.94, blue: 0.90, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: h / 2, width: w, height: h / 2))
+        let sdrCG = ctx.makeImage()!
+        let sdrMeta: [String: Any] = [
+            kCGImagePropertyExifDictionary as String: [
+                kCGImagePropertyExifLensModel as String: "iPhone 16 Pro back camera 6.765mm f/1.78"
+            ],
+            kCGImagePropertyGPSDictionary as String: PhotoLocationMetadata(latitude: 35.6595, longitude: 139.7004).makeGPSDictionary()
+        ]
+        let sdrInputData = try #require(FilmRenderPipeline.encodeCGImage(sdrCG, utType: .jpeg, quality: 0.95, metadata: sdrMeta))
+
+        let sdrOffBundle = try #require(pipeline.developCapturedPhoto(
+            rawOrCompressedData: sdrInputData,
+            isRAW: false,
+            preset: BuiltinPresets.ricohPositive,
+            store: store,
+            hdrMode: .off
+        ))
+        #expect(!sdrOffBundle.isHDR)
+        #expect(sdrOffBundle.hdrHeadroom == 1.0)
+        let sdrOffInfo = PhotoFileInspector.inspect(data: sdrOffBundle.bakedData, fileName: "sdr.\(sdrOffBundle.bakedFileExtension)")
+        #expect(!sdrOffInfo.isHDR)
+
+        let sdrToHDRBundle = try #require(pipeline.developCapturedPhoto(
+            rawOrCompressedData: sdrInputData,
+            isRAW: false,
+            preset: BuiltinPresets.ricohPositive,
+            store: store,
+            hdrMode: .standard
+        ))
+        if #available(macOS 15.0, *) {
+            #expect(sdrToHDRBundle.isHDR)
+            #expect(sdrToHDRBundle.hdrHeadroom > 1.1)
+        }
+
+        // 3. 构造带 2.6× 真实光学 HDR 高光的输入底片，校验 .standard / .vivid / 黑白 / 副底片重冲
+        if #available(macOS 15.0, *) {
+            let rect = CGRect(x: 0, y: 0, width: w, height: h)
+            let midBase = CIImage(color: CIColor(red: 0.22, green: 0.20, blue: 0.18, alpha: 1.0, colorSpace: linP3)!).cropped(to: rect)
+            let hiSDR = CIImage(color: CIColor(red: 0.92, green: 0.88, blue: 0.82, alpha: 1.0, colorSpace: linP3)!)
+                .cropped(to: CGRect(x: 0, y: h / 2, width: w, height: h / 2))
+            let sdrBaseCI = hiSDR.composited(over: midBase).settingProperties(sdrMeta)
+
+            let hiHDR = CIImage(color: CIColor(red: 2.6, green: 2.4, blue: 2.1, alpha: 1.0, colorSpace: linP3)!)
+                .cropped(to: CGRect(x: 0, y: h / 2, width: w, height: h / 2))
+            let hdrSourceCI = hiHDR.composited(over: midBase)
+
+            let qualityKey = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
+            let hdrInputHEIC = try #require(pipeline.ciContext.heifRepresentation(
+                of: sdrBaseCI,
+                format: .RGBA8,
+                colorSpace: p3,
+                options: [qualityKey: 0.95, .hdrImage: hdrSourceCI]
+            ))
+
+            let hdrStdBundle = try #require(pipeline.developCapturedPhoto(
+                rawOrCompressedData: hdrInputHEIC,
+                isRAW: false,
+                preset: BuiltinPresets.ricohPositive,
+                store: store,
+                hdrMode: .standard
+            ))
+            let hdrVividBundle = try #require(pipeline.developCapturedPhoto(
+                rawOrCompressedData: hdrInputHEIC,
+                isRAW: false,
+                preset: BuiltinPresets.ricohPositive,
+                store: store,
+                hdrMode: .vivid
+            ))
+
+            #expect(hdrStdBundle.isHDR)
+            #expect(hdrStdBundle.hdrHeadroom > 1.2)
+            #expect(hdrVividBundle.isHDR)
+            #expect(hdrVividBundle.hdrHeadroom >= hdrStdBundle.hdrHeadroom - 0.02)
+
+            let stdSrc = try #require(CGImageSourceCreateWithData(hdrStdBundle.bakedData as CFData, nil))
+            let stdProps = try #require(CGImageSourceCopyPropertiesAtIndex(stdSrc, 0, nil) as? [String: Any])
+            #expect(stdProps[kCGImagePropertyHasAlpha as String] == nil)
+            #expect((stdProps[kCGImagePropertyProfileName as String] as? String)?.contains("P3") == true)
+            let stdISO = CGImageSourceCopyAuxiliaryDataInfoAtIndex(stdSrc, 0, kCGImageAuxiliaryDataTypeISOGainMap)
+            #expect(stdISO != nil)
+
+            let stdInfo = PhotoFileInspector.inspect(data: hdrStdBundle.bakedData, fileName: "hdr.\(hdrStdBundle.bakedFileExtension)")
+            #expect(stdInfo.isHDR)
+            #expect(stdInfo.hasHDRGainMap)
+            #expect((stdInfo.hdrHeadroom ?? 1.0) > 1.2)
+            #expect(stdInfo.formattedHDRHeadroom != nil)
+            #expect(stdInfo.lensModel == "iPhone 16 Pro back camera 6.765mm f/1.78")
+            #expect(abs((stdInfo.latitude ?? 0) - 35.6595) < 1e-3)
+            #expect(stdInfo.keywords.contains("HDR"))
+            #expect(stdInfo.caption?.contains("HDR") == true)
+
+            // 展开 HDR 验证高光真实突破 1.2 线性光，并校验磁盘直方图识别 HDR 余量
+            let expandedCI = try #require(CIImage(data: hdrStdBundle.bakedData, options: [.expandToHDR: true]))
+            let expandedPeak = HDRPipelineHelper.measureLinearPeak(
+                of: expandedCI, using: pipeline.ciContext, workingColorSpace: pipeline.workingColorSpace
+            )
+            #expect(expandedPeak > 1.2, "展开 HDR 成片高光峰值不足: \(expandedPeak)")
+
+            let hdrURL = tempDir.appendingPathComponent("hdr_test.\(hdrStdBundle.bakedFileExtension)")
+            try hdrStdBundle.bakedData.write(to: hdrURL)
+            let fileHist = try #require(HistogramCalculator.compute(fromImageURL: hdrURL, binCount: 64))
+            #expect(fileHist.hasHDRHeadroom)
+            #expect(fileHist.hdrPeakHeadroom > 1.2)
+
+            // 4. 黑白预设开启 HDR 时，SDR 与展开 HDR 均严格保持中性灰度零偏色
+            let bwHDRBundle = try #require(pipeline.developCapturedPhoto(
+                rawOrCompressedData: hdrInputHEIC,
+                isRAW: false,
+                preset: BuiltinPresets.ricohMoriyamaBW,
+                store: store,
+                hdrMode: .standard
+            ))
+            #expect(bwHDRBundle.isHDR)
+            let bwExpanded = try #require(CIImage(data: bwHDRBundle.bakedData, options: [.expandToHDR: true]))
+            var bwPixel = [Float](repeating: 0, count: 4)
+            pipeline.ciContext.render(
+                bwExpanded,
+                toBitmap: &bwPixel,
+                rowBytes: 16,
+                bounds: CGRect(x: w / 2, y: h * 3 / 4, width: 1, height: 1),
+                format: .RGBAf,
+                colorSpace: pipeline.workingColorSpace
+            )
+            #expect(abs(bwPixel[0] - bwPixel[1]) < 0.03 && abs(bwPixel[1] - bwPixel[2]) < 0.03,
+                    "黑白 HDR 高光出现偏色: \(bwPixel)")
+
+            // 5. 从 HDR 副底片重冲保留 HDR Gain Map 与原始 GPS/镜头 EXIF
+            let redevelopedHDR = try #require(pipeline.renderStraightOutOfCameraPhoto(
+                rawOrCompressedData: hdrStdBundle.masterJPEGData,
+                isRAW: false,
+                preset: BuiltinPresets.ricohNegative,
+                store: store,
+                hdrMode: .vivid
+            ))
+            let reInfo = PhotoFileInspector.inspect(data: redevelopedHDR, fileName: "re_hdr.heic")
+            #expect(reInfo.isHDR)
+            #expect(reInfo.hasHDRGainMap)
+            #expect(abs((reInfo.latitude ?? 0) - 35.6595) < 1e-3)
+            #expect(reInfo.lensModel == "iPhone 16 Pro back camera 6.765mm f/1.78")
+        }
+    }
 }
 #endif

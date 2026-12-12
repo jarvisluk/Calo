@@ -117,10 +117,10 @@ public struct CameraMainView: View {
                 .allowsHitTesting(false)
 
                 VStack(spacing: 0) {
-                    // 1. 顶部纯黑极简工具栏（每项均满足 iOS HIG 44×44pt 最小触控热区）
+                    // 1. 顶部纯黑极简工具栏（每项均满足 iOS HIG 44pt 最小热区高度）
                     appleTopBar
                         .frame(minHeight: resolvedTopBarHeight)
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, 10)
                         .padding(.bottom, 4)
 
                     // 2. 无遮挡 4:3 Display P3 实时取景窗（底层画面手势与上层 HUD 按钮严格分层，绝不互相拦截）
@@ -240,9 +240,35 @@ public struct CameraMainView: View {
                             .opacity(shutterFlashOpacity)
                             .allowsHitTesting(false)
 
-                        // Layer 2：交互式 HUD 控件层（位于手势层之上，焦段/超采/复位/2D 面板触控 100% 独立响应）
+                        // Layer 2：交互式 HUD 控件层（位于手势层之上，焦段/超采/复位/2D 面板/直方图触控 100% 独立响应）
                         VStack(spacing: 8) {
-                            topViewfinderStatusBadges
+                            ZStack(alignment: .top) {
+                                topViewfinderStatusBadges
+                                    .frame(maxWidth: .infinity)
+
+                                if camera.captureConfig.showHistogram {
+                                    HStack {
+                                        Spacer()
+                                        LiveHistogramHUDView(
+                                            model: camera.histogramModel,
+                                            onToggleMode: {
+                                                Haptics.tick()
+                                                camera.cycleHistogramMode()
+                                            },
+                                            onSelectMode: { mode in
+                                                Haptics.tick()
+                                                camera.setHistogramMode(mode)
+                                            },
+                                            onHide: {
+                                                Haptics.soft()
+                                                camera.toggleHistogram()
+                                            }
+                                        )
+                                    }
+                                    .padding(.trailing, 10)
+                                    .opacity(camera.saveFeedbackMessage != nil ? 0.25 : 1.0)
+                                }
+                            }
 
                             Spacer()
 
@@ -354,11 +380,13 @@ public struct CameraMainView: View {
         }
     }
 
-    // MARK: - 1. 顶部纯黑极简工具栏（闪光灯 · 格式 · 48MP/24MP 超采 · EV · 九宫格 · 更多，每项均 ≥ 44×44pt）
+    // MARK: - 1. 顶部纯黑极简工具栏（闪光灯 · 格式 · 48MP/24MP · HDR · EV · 九宫格 · 更多，每项均 ≥ 44pt 高）
     private var appleTopBar: some View {
         let isRaw = camera.captureConfig.formatMode != .heif
         let isEVModified = abs(camera.exposureBias) >= 0.05
         let superSamplingEnabled = camera.captureConfig.superSamplingZoomEnabled
+        let hdrMode = camera.captureConfig.hdrMode
+        let hdrEnabled = hdrMode.isEnabled
 
         return HStack(spacing: 0) {
             // 闪光灯
@@ -369,13 +397,13 @@ public struct CameraMainView: View {
                 Image(systemName: flashSymbolName)
                     .font(.title3.weight(.medium))
                     .foregroundStyle(camera.flashMode == .off ? .white : Color.appleCameraYellow)
-                    .frame(minWidth: 44, minHeight: 44)
+                    .frame(minWidth: 40, minHeight: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(CameraPressButtonStyle(pressedScale: 0.90))
             .accessibilityLabel("闪光灯")
 
-            Spacer(minLength: 2)
+            Spacer(minLength: 1)
 
             // 采集格式菜单（HEIF / ProRAW / RAW）
             Menu {
@@ -412,13 +440,13 @@ public struct CameraMainView: View {
                                 lineWidth: 1.0
                             )
                     )
-                    .frame(minWidth: 44, minHeight: 44)
+                    .frame(minWidth: 40, minHeight: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
             .accessibilityLabel("照片采集格式")
 
-            Spacer(minLength: 2)
+            Spacer(minLength: 1)
 
             // 变焦超分采样分辨率开关（48MP 超采 / 24MP 标准；轻点即切，长按可切换输出策略）
             Button {
@@ -443,7 +471,7 @@ public struct CameraMainView: View {
                                 lineWidth: 1.0
                             )
                     )
-                    .frame(minWidth: 44, minHeight: 44)
+                    .frame(minWidth: 40, minHeight: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(CameraPressButtonStyle(pressedScale: 0.90))
@@ -493,7 +521,54 @@ public struct CameraMainView: View {
             }
             .accessibilityLabel(superSamplingEnabled ? "48MP 超分采样已开启，轻点切换至 24MP" : "24MP 标准模式，轻点开启 48MP 超分采样")
 
-            Spacer(minLength: 2)
+            Spacer(minLength: 1)
+
+            // 照片 HDR（自适应增益图）开关（轻点开/关，长按可切换标准/鲜明 HDR 档位）
+            Button {
+                Haptics.tap()
+                camera.togglePhotoHDR()
+            } label: {
+                Text(hdrEnabled ? hdrMode.shortBadge : "HDR")
+                    .font(.footnote.weight(.bold))
+                    .fontDesign(.rounded)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .foregroundStyle(hdrEnabled ? Color.appleCameraYellow : .white.opacity(0.68))
+                    .contentTransition(.identity)
+                    .transaction { $0.animation = nil }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(
+                                hdrEnabled ? Color.appleCameraYellow.opacity(0.65) : Color.white.opacity(0.28),
+                                lineWidth: 1.0
+                            )
+                    )
+                    .frame(minWidth: 40, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(CameraPressButtonStyle(pressedScale: 0.90))
+            .contextMenu {
+                Section("照片 HDR（ISO 21496-1 自适应增益图）") {
+                    ForEach(PhotoHDRMode.allCases, id: \.self) { mode in
+                        Button {
+                            Haptics.tap()
+                            camera.setPhotoHDRMode(mode)
+                        } label: {
+                            HStack {
+                                Text(mode.displayTitle)
+                                if camera.captureConfig.hdrMode == mode {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .accessibilityLabel(hdrEnabled ? "照片 HDR 已开启：\(hdrMode.displayTitle)" : "照片 HDR 已关闭，轻点开启")
+
+            Spacer(minLength: 1)
 
             // 原生双行 EV 指示器（点击快速切到亮度标尺）
             Button {
@@ -512,13 +587,13 @@ public struct CameraMainView: View {
                         .foregroundStyle(isEVModified ? Color.appleCameraYellow : .white.opacity(0.72))
                 }
                 .foregroundStyle(isEVModified ? Color.appleCameraYellow : .white)
-                .frame(minWidth: 44, minHeight: 44)
+                .frame(minWidth: 40, minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(CameraPressButtonStyle(pressedScale: 0.90))
             .accessibilityLabel("曝光补偿")
 
-            Spacer(minLength: 2)
+            Spacer(minLength: 1)
 
             // 九宫格开关
             Button {
@@ -528,16 +603,63 @@ public struct CameraMainView: View {
                 Image(systemName: "grid")
                     .font(.title3.weight(.medium))
                     .foregroundStyle(showGrid ? Color.appleCameraYellow : .white)
-                    .frame(minWidth: 44, minHeight: 44)
+                    .frame(minWidth: 40, minHeight: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(CameraPressButtonStyle(pressedScale: 0.90))
             .accessibilityLabel(showGrid ? "隐藏九宫格" : "显示九宫格")
 
-            Spacer(minLength: 2)
+            Spacer(minLength: 1)
 
-            // 更多拍摄设置菜单（变焦超采 / 画质 / 防抖 / EXIF GPS / 完整硬件遥测）
+            // 更多拍摄设置菜单（HDR / 直方图 / 变焦超采 / 画质 / 防抖 / EXIF GPS / 完整硬件遥测）
             Menu {
+                Section("照片 HDR（自适应增益图）") {
+                    ForEach(PhotoHDRMode.allCases, id: \.self) { mode in
+                        Button {
+                            Haptics.tap()
+                            camera.setPhotoHDRMode(mode)
+                        } label: {
+                            HStack {
+                                Text(mode.displayTitle)
+                                if camera.captureConfig.hdrMode == mode {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Section("实时直方图") {
+                    Button {
+                        Haptics.tap()
+                        camera.toggleHistogram()
+                    } label: {
+                        HStack {
+                            Text("显示实时直方图")
+                            if camera.captureConfig.showHistogram {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+
+                    ForEach(HistogramDisplayMode.allCases, id: \.self) { mode in
+                        Button {
+                            Haptics.tap()
+                            if !camera.captureConfig.showHistogram {
+                                camera.toggleHistogram()
+                            }
+                            camera.setHistogramMode(mode)
+                        } label: {
+                            HStack {
+                                Text(mode.displayTitle)
+                                if camera.captureConfig.showHistogram && camera.captureConfig.histogramMode == mode {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Section("变焦超分采样（1.5× / 2×）") {
                     Button {
                         Haptics.tap()
@@ -616,6 +738,8 @@ public struct CameraMainView: View {
                 Section("管线与硬件遥测") {
                     Text("预设: \(camera.presetStore.activePreset.name)")
                     Text("色域: \(camera.telemetry.activeColorSpaceDescription)")
+                    Text("HDR 模式: \(camera.telemetry.activeHDRDescription)")
+                    Text("最近 HDR: \(camera.telemetry.lastCapturedHDRDescription)")
                     Text("分辨率: \(camera.telemetry.activePhotoResolutionDescription)")
                     Text("48MP / 原生 2×: \(camera.telemetry.supports48MPSensor ? "48MP✓" : "12MP") · \(camera.telemetry.supportsHardware2xNative ? "2×原生✓" : (camera.telemetry.supportsMetalFXSuperRes ? "MetalFX✓" : "软件"))")
                     Text("变焦管线: \(camera.telemetry.activeZoomStrategyDescription)")
@@ -644,7 +768,7 @@ public struct CameraMainView: View {
                 Image(systemName: "ellipsis.circle")
                     .font(.title3.weight(.medium))
                     .foregroundStyle(.white)
-                    .frame(minWidth: 44, minHeight: 44)
+                    .frame(minWidth: 40, minHeight: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)

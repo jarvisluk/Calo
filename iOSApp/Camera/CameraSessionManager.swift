@@ -30,6 +30,9 @@ public final class CameraSessionManager: NSObject {
     public let captureStore: CapturedPhotoStore
     public let previewRenderer: MetalPreviewRenderer
     public let locationManager: CameraLocationManager
+    /// 独立可观察直方图模型（12Hz 刷新直方图浮窗本身，绝不触发 CameraMainView 整页重绘）
+    public let histogramModel = LiveHistogramModel()
+    private var lastNonOffHDRMode: PhotoHDRMode = .standard
 
     // MARK: - 相机配置与状态（严格 @MainActor 隔离）
     public var captureConfig = CapturePipelineConfig() {
@@ -153,6 +156,7 @@ public final class CameraSessionManager: NSObject {
         var locationStatus: String = "等待定位"
         var firstFrameNotified: Bool = false
         var lastPhotoOISStatus: String = "硬件自动托管"
+        var lastCapturedHDR: String = "--"
         var isAutoWhiteBalance: Bool = true
         var lastAWBPollTimestamp: CFAbsoluteTime = 0
     }
@@ -163,6 +167,7 @@ public final class CameraSessionManager: NSObject {
         let presetSnapshot: FilmPreset
         let expectsRAW: Bool
         let expectsProRAW: Bool
+        let hdrMode: PhotoHDRMode
         let zoomPostProcess: ZoomPostProcessMode
         let zoomStrategyDescription: String
         let captureMetadata: PhotoCaptureMetadata
@@ -198,6 +203,15 @@ public final class CameraSessionManager: NSObject {
             self.locationAuthorized = authorized
             self.telemetry.locationStatusDescription = desc
             self.videoThreadState.withLock { $0.locationStatus = desc }
+        }
+
+        self.histogramModel.isEnabled = captureConfig.showHistogram
+        self.histogramModel.displayMode = captureConfig.histogramMode
+        self.previewRenderer.setHistogramEnabled(captureConfig.showHistogram)
+        self.previewRenderer.setHistogramHandler { [weak self] histogram in
+            Task { @MainActor [weak self] in
+                self?.histogramModel.histogram = histogram
+            }
         }
 
         refreshLatestCapturePreviewFromStore()
@@ -525,6 +539,34 @@ public final class CameraSessionManager: NSObject {
         captureConfig.embedLocationMetadata.toggle()
     }
 
+    public func setPhotoHDRMode(_ mode: PhotoHDRMode) {
+        if mode != .off {
+            lastNonOffHDRMode = mode
+        }
+        captureConfig.hdrMode = mode
+    }
+
+    public func togglePhotoHDR() {
+        if captureConfig.hdrMode.isEnabled {
+            lastNonOffHDRMode = captureConfig.hdrMode
+            captureConfig.hdrMode = .off
+        } else {
+            captureConfig.hdrMode = lastNonOffHDRMode == .off ? .standard : lastNonOffHDRMode
+        }
+    }
+
+    public func toggleHistogram() {
+        captureConfig.showHistogram.toggle()
+    }
+
+    public func setHistogramMode(_ mode: HistogramDisplayMode) {
+        captureConfig.histogramMode = mode
+    }
+
+    public func cycleHistogramMode() {
+        captureConfig.histogramMode = (captureConfig.histogramMode == .rgbOverlay) ? .luminance : .rgbOverlay
+    }
+
     /// 在 sessionQueue 上统一解算并应用硬件/软件混合变焦（确保 1.5× 锁定 1× 采 48MP、2× 优先命中硬件原生 12MP、Bayer RAW 严守 1× 防崩）
     private nonisolated func applyZoomPlanOnSessionQueue(
         requestedZoom: CGFloat,
@@ -740,6 +782,7 @@ public final class CameraSessionManager: NSObject {
                 exposureBias: exposureBias,
                 oisStatus: nil,
                 colorSpaceName: colorSpaceName,
+                hdrMode: config.hdrMode,
                 extraKeywords: extraKeywords
             )
 
@@ -749,6 +792,7 @@ public final class CameraSessionManager: NSObject {
                     presetSnapshot: lockedPreset,
                     expectsRAW: resolved.expectsRAW,
                     expectsProRAW: resolved.expectsProRAW,
+                    hdrMode: config.hdrMode,
                     zoomPostProcess: zoomPlan.postProcess,
                     zoomStrategyDescription: zoomPlan.strategyDescription,
                     captureMetadata: captureMeta,
@@ -807,6 +851,9 @@ public final class CameraSessionManager: NSObject {
                     }
                     if camera.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
                         camera.whiteBalanceMode = .continuousAutoWhiteBalance
+                    }
+                    if camera.activeFormat.isVideoHDRSupported {
+                        camera.automaticallyAdjustsVideoHDREnabled = true
                     }
                     camera.unlockForConfiguration()
                 } catch {}
@@ -878,8 +925,8 @@ public final class CameraSessionManager: NSObject {
                 animated: false
             )
 
-            let (lastOIS, activeStrategy, lastDims, locStatus) = self.videoThreadState.withLock {
-                ($0.lastPhotoOISStatus, $0.activeZoomStrategy, $0.lastCapturedDimensions, $0.locationStatus)
+            let (lastOIS, activeStrategy, lastDims, locStatus, lastHDR) = self.videoThreadState.withLock {
+                ($0.lastPhotoOISStatus, $0.activeZoomStrategy, $0.lastCapturedDimensions, $0.locationStatus, $0.lastCapturedHDR)
             }
             let updatedTelemetry = StabilizationController.applyViewfinderStabilization(
                 config: initialConfig,
@@ -890,7 +937,8 @@ public final class CameraSessionManager: NSObject {
                 activeZoomStrategy: activeStrategy,
                 lastCapturedDimensions: lastDims,
                 supportsMetalFX: self.renderPipeline.supportsMetalFXSpatialScaling,
-                locationStatus: locStatus
+                locationStatus: locStatus,
+                lastCapturedHDR: lastHDR
             )
 
             let minEV = max(-2.0, self.activeVideoDevice?.minExposureTargetBias ?? -2.0)
@@ -981,6 +1029,9 @@ public final class CameraSessionManager: NSObject {
     private func syncCaptureConfiguration() {
         let currentConfig = captureConfig
         let requestedZoom = currentZoomFactor
+        histogramModel.isEnabled = currentConfig.showHistogram
+        histogramModel.displayMode = currentConfig.histogramMode
+        previewRenderer.setHistogramEnabled(currentConfig.showHistogram)
         locationManager.updateTracking(
             enabled: currentConfig.embedLocationMetadata,
             isCameraActive: cameraAuthorized && !isPausedByOverlayOrBackground,
@@ -993,8 +1044,8 @@ public final class CameraSessionManager: NSObject {
                 config: currentConfig,
                 animated: false
             )
-            let (lastOIS, activeStrategy, lastDims, locStatus) = self.videoThreadState.withLock {
-                ($0.lastPhotoOISStatus, $0.activeZoomStrategy, $0.lastCapturedDimensions, $0.locationStatus)
+            let (lastOIS, activeStrategy, lastDims, locStatus, lastHDR) = self.videoThreadState.withLock {
+                ($0.lastPhotoOISStatus, $0.activeZoomStrategy, $0.lastCapturedDimensions, $0.locationStatus, $0.lastCapturedHDR)
             }
             let updatedTelemetry = StabilizationController.applyViewfinderStabilization(
                 config: currentConfig,
@@ -1005,7 +1056,8 @@ public final class CameraSessionManager: NSObject {
                 activeZoomStrategy: activeStrategy,
                 lastCapturedDimensions: lastDims,
                 supportsMetalFX: self.renderPipeline.supportsMetalFXSpatialScaling,
-                locationStatus: locStatus
+                locationStatus: locStatus,
+                lastCapturedHDR: lastHDR
             )
             Task { @MainActor [weak self] in
                 self?.telemetry = updatedTelemetry
@@ -1172,7 +1224,7 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
         photoProcessingQueue.async { [weak self] in
             guard let self else { return }
 
-            // 单遍冲印：一次解码完成中心超分采样/裁切、完整 EXIF/GPS/TIFF/IPTC 写入、无 Alpha 广色域 HEIC 成片与副底片
+            // 单遍冲印：一次解码完成中心超分采样/裁切、自适应 HDR 增益图重建、完整 EXIF/GPS/TIFF/IPTC 写入、HEIC 成片与副底片
             guard let bundle = pipeline.developCapturedPhoto(
                 rawOrCompressedData: sourceData,
                 isRAW: useRAW,
@@ -1180,7 +1232,8 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
                 preset: lockedPreset,
                 store: store,
                 zoomPostProcess: zoomPostProcess,
-                captureMetadata: finalCaptureMetadata
+                captureMetadata: finalCaptureMetadata,
+                hdrMode: finished.hdrMode
             ) else {
                 auditCompletion?(nil, sourceData, useRAW, "胶片渲染导出失败")
                 Task { @MainActor [weak self] in
@@ -1201,7 +1254,17 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
                 }
                 return "\(dw)×\(dh)"
             }()
-            self.videoThreadState.withLock { $0.lastCapturedDimensions = dimsDesc }
+            let hdrDesc: String = {
+                if bundle.isHDR {
+                    let stops = log2(max(1.0, bundle.hdrHeadroom))
+                    return String(format: "HDR · +%.1f EV (%.1f×)", stops, bundle.hdrHeadroom)
+                }
+                return "SDR"
+            }()
+            self.videoThreadState.withLock {
+                $0.lastCapturedDimensions = dimsDesc
+                $0.lastCapturedHDR = hdrDesc
+            }
 
             if let auditCompletion {
                 auditCompletion(bundle, sourceData, useRAW, oisDesc)
@@ -1209,6 +1272,7 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
                     guard let self else { return }
                     self.telemetry.lastCapturedDimensionsDescription = dimsDesc
                     self.telemetry.activeZoomStrategyDescription = zoomStrategyDesc
+                    self.telemetry.lastCapturedHDRDescription = hdrDesc
                     self.developingPhotoCount = max(0, self.developingPhotoCount - 1)
                 }
                 return
@@ -1220,7 +1284,8 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
                 bakedExtension: bundle.bakedFileExtension,
                 masterJPEGData: bundle.masterJPEGData,
                 preset: lockedPreset,
-                oisStatus: oisDesc
+                oisStatus: oisDesc,
+                hdrMode: bundle.isHDR ? finished.hdrMode : .off
             )
             let thumbUI = bundle.thumbnailCGImage.map { UIImage(cgImage: $0) }
 
@@ -1228,6 +1293,7 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
                 guard let self else { return }
                 self.telemetry.lastCapturedDimensionsDescription = dimsDesc
                 self.telemetry.activeZoomStrategyDescription = zoomStrategyDesc
+                self.telemetry.lastCapturedHDRDescription = hdrDesc
                 if let item = savedItem {
                     self.captureStore.commitAppendedItem(item, previewThumbnail: thumbUI)
                     self.lastCaptureFilename = item.masterFilename

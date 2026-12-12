@@ -80,7 +80,8 @@ public enum StabilizationController {
         activeZoomStrategy: String = "1× 原生广角 (12MP)",
         lastCapturedDimensions: String = "--",
         supportsMetalFX: Bool = false,
-        locationStatus: String = "等待定位"
+        locationStatus: String = "等待定位",
+        lastCapturedHDR: String = "--"
     ) -> CaptureRuntimeTelemetry {
         var activeVFDesc = "关闭（1:1 取景）"
 
@@ -126,7 +127,9 @@ public enum StabilizationController {
             lastCapturedDimensionsDescription: lastCapturedDimensions,
             lastPhotoOISStatusDescription: lastOISStatus,
             activeViewfinderStabilizationDescription: activeVFDesc,
-            locationStatusDescription: locationStatus
+            locationStatusDescription: locationStatus,
+            activeHDRDescription: config.hdrMode.displayTitle,
+            lastCapturedHDRDescription: lastCapturedHDR
         )
     }
 
@@ -213,7 +216,7 @@ public enum StabilizationController {
             case .balanced: desired = .balanced
             case .quality: desired = .quality
             }
-            if zoomPlan?.captureTier == .full48MP && desired == .speed {
+            if (zoomPlan?.captureTier == .full48MP || config.hdrMode.isEnabled) && desired == .speed {
                 desired = .balanced
             }
             settings.photoQualityPrioritization = clampPrioritization(

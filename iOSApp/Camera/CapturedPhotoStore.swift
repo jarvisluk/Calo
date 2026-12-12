@@ -16,6 +16,7 @@ public struct CapturedPhotoItem: Identifiable, Codable, Equatable, Sendable {
     public let masterFilename: String
     public var revision: Int
     public var lastEditedAt: Date?
+    public var hdrModeAtCapture: PhotoHDRMode
 
     public init(
         id: UUID = UUID(),
@@ -26,7 +27,8 @@ public struct CapturedPhotoItem: Identifiable, Codable, Equatable, Sendable {
         bakedFilename: String,
         masterFilename: String,
         revision: Int = 0,
-        lastEditedAt: Date? = nil
+        lastEditedAt: Date? = nil,
+        hdrModeAtCapture: PhotoHDRMode = .off
     ) {
         self.id = id
         self.capturedAt = capturedAt
@@ -37,6 +39,7 @@ public struct CapturedPhotoItem: Identifiable, Codable, Equatable, Sendable {
         self.masterFilename = masterFilename
         self.revision = revision
         self.lastEditedAt = lastEditedAt
+        self.hdrModeAtCapture = hdrModeAtCapture
     }
 
     public init(from decoder: Decoder) throws {
@@ -50,6 +53,7 @@ public struct CapturedPhotoItem: Identifiable, Codable, Equatable, Sendable {
         masterFilename = try c.decode(String.self, forKey: .masterFilename)
         revision = try c.decodeIfPresent(Int.self, forKey: .revision) ?? 0
         lastEditedAt = try c.decodeIfPresent(Date.self, forKey: .lastEditedAt)
+        hdrModeAtCapture = try c.decodeIfPresent(PhotoHDRMode.self, forKey: .hdrModeAtCapture) ?? .off
     }
 }
 
@@ -101,45 +105,61 @@ public final class CapturedPhotoStore {
     }
 
     /// 内存缓存命中查询（O(1) 无磁盘 I/O，可安全用于 SwiftUI 视图初始化）
-    public func cachedImage(for item: CapturedPhotoItem, maxPixelSize: Int) -> UIImage? {
-        let key = cacheKey(for: item, maxPixelSize: maxPixelSize)
+    public func cachedImage(for item: CapturedPhotoItem, maxPixelSize: Int, preferHDR: Bool = false) -> UIImage? {
+        let key = cacheKey(for: item, maxPixelSize: maxPixelSize, preferHDR: preferHDR)
         return imageCache.object(forKey: key)
     }
 
-    /// 异步降采样解码直出成片（用于相册页与底部胶片缩略图条，绝不阻塞主线程、绝不 OOM）
-    public func loadBakedImageAsync(for item: CapturedPhotoItem, maxPixelSize: Int) async -> UIImage? {
-        let key = cacheKey(for: item, maxPixelSize: maxPixelSize)
+    /// 异步降采样解码直出成片（支持 HDR XDR 增益图解码；用于相册页与底部胶片缩略图条，绝不阻塞主线程、绝不 OOM）
+    public func loadBakedImageAsync(for item: CapturedPhotoItem, maxPixelSize: Int, preferHDR: Bool = false) async -> UIImage? {
+        let key = cacheKey(for: item, maxPixelSize: maxPixelSize, preferHDR: preferHDR)
         if let cached = imageCache.object(forKey: key) {
             return cached
         }
         let url = bakedImageURL(for: item)
         let decoded: UIImage? = await Task.detached(priority: .userInitiated) {
-            Self.decodeDownsampledUIImage(at: url, maxPixelSize: maxPixelSize)
+            Self.decodeDownsampledUIImage(at: url, maxPixelSize: maxPixelSize, preferHDR: preferHDR)
         }.value
 
         if let decoded {
-            let cost = Int(decoded.size.width * decoded.size.height * 4)
+            let cost = Int(decoded.size.width * decoded.size.height * (preferHDR ? 8 : 4))
             imageCache.setObject(decoded, forKey: key, cost: cost)
         }
         return decoded
     }
 
     /// 读取已校正 EXIF 方向的无损数字副底片（供调色台使用，避免竖拍图歪 90°）
-    public func loadMasterCGImage(for item: CapturedPhotoItem, maxPixelSize: Int = 2048) -> CGImage? {
-        Self.decodeDownsampledCGImage(at: masterImageURL(for: item), maxPixelSize: maxPixelSize)
+    public func loadMasterCGImage(for item: CapturedPhotoItem, maxPixelSize: Int = 2048, preferHDR: Bool = false) -> CGImage? {
+        Self.decodeDownsampledCGImage(at: masterImageURL(for: item), maxPixelSize: maxPixelSize, preferHDR: preferHDR)
     }
 
-    public func loadMasterCGImageAsync(for item: CapturedPhotoItem, maxPixelSize: Int = 2048) async -> CGImage? {
+    public func loadMasterCGImageAsync(for item: CapturedPhotoItem, maxPixelSize: Int = 2048, preferHDR: Bool = false) async -> CGImage? {
         let url = masterImageURL(for: item)
         return await Task.detached(priority: .userInitiated) {
-            Self.decodeDownsampledCGImage(at: url, maxPixelSize: maxPixelSize)
+            Self.decodeDownsampledCGImage(at: url, maxPixelSize: maxPixelSize, preferHDR: preferHDR)
+        }.value
+    }
+
+    /// 读取数字副底片的原始文件字节（供调色台双路解码内置 HDR 增益图与全动态范围）
+    public func loadMasterRawDataAsync(for item: CapturedPhotoItem) async -> Data? {
+        let url = masterImageURL(for: item)
+        return await Task.detached(priority: .userInitiated) {
+            try? Data(contentsOf: url)
+        }.value
+    }
+
+    /// 异步计算单张直出照片的高精度 RGB/亮度直方图（包含 HDR 动态范围余量）
+    public func computeHistogramAsync(for item: CapturedPhotoItem, binCount: Int = 128) async -> ImageHistogram? {
+        let bakedURL = bakedImageURL(for: item)
+        return await Task.detached(priority: .userInitiated) {
+            HistogramCalculator.compute(fromImageURL: bakedURL, binCount: binCount)
         }.value
     }
 
     /// 静态工具：按 EXIF 方向正确解码并降采样任意图像 Data（用于从系统相册导入参考图）
-    public nonisolated static func decodeOrientedCGImage(from data: Data, maxPixelSize: Int = 1800) -> CGImage? {
+    public nonisolated static func decodeOrientedCGImage(from data: Data, maxPixelSize: Int = 1800, preferHDR: Bool = false) -> CGImage? {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        return decodeDownsampledCGImage(from: src, maxPixelSize: maxPixelSize)
+        return decodeDownsampledCGImage(from: src, maxPixelSize: maxPixelSize, preferHDR: preferHDR)
     }
 
     /// 异步读取单张照片的 EXIF / TIFF / GPS / IPTC 与磁盘信息（仅读图像头，不解码像素）
@@ -163,7 +183,8 @@ public final class CapturedPhotoStore {
         bakedExtension: String,
         masterJPEGData: Data,
         preset: FilmPreset,
-        oisStatus: String
+        oisStatus: String,
+        hdrMode: PhotoHDRMode = .off
     ) -> CapturedPhotoItem? {
         let id = UUID()
         let shortID = id.uuidString.prefix(8)
@@ -186,14 +207,15 @@ public final class CapturedPhotoStore {
             recipeAtCapture: preset.recipe,
             oisStatusAtCapture: oisStatus,
             bakedFilename: bakedName,
-            masterFilename: masterName
+            masterFilename: masterName,
+            hdrModeAtCapture: hdrMode
         )
     }
 
     public func commitAppendedItem(_ item: CapturedPhotoItem, previewThumbnail: UIImage? = nil) {
         items.insert(item, at: 0)
         if let thumb = previewThumbnail {
-            imageCache.setObject(thumb, forKey: cacheKey(for: item, maxPixelSize: 160), cost: 160 * 160 * 4)
+            imageCache.setObject(thumb, forKey: cacheKey(for: item, maxPixelSize: 160, preferHDR: false), cost: 160 * 160 * 4)
         }
         persistManifestAsync()
     }
@@ -203,7 +225,8 @@ public final class CapturedPhotoStore {
         itemID: UUID,
         newBakedData: Data,
         newPresetName: String,
-        newRecipe: FilmRecipe
+        newRecipe: FilmRecipe,
+        newHDRMode: PhotoHDRMode? = nil
     ) {
         guard let idx = items.firstIndex(where: { $0.id == itemID }) else { return }
         let item = items[idx]
@@ -211,6 +234,9 @@ public final class CapturedPhotoStore {
         try? newBakedData.write(to: url, options: .atomic)
         items[idx].presetNameAtCapture = newPresetName
         items[idx].recipeAtCapture = newRecipe
+        if let newHDRMode {
+            items[idx].hdrModeAtCapture = newHDRMode
+        }
         items[idx].revision &+= 1
         items[idx].lastEditedAt = Date()
         imageCache.removeAllObjects()
@@ -230,8 +256,8 @@ public final class CapturedPhotoStore {
         persistManifestAsync()
     }
 
-    private func cacheKey(for item: CapturedPhotoItem, maxPixelSize: Int) -> NSString {
-        "\(item.id.uuidString)_r\(item.revision)_\(item.presetNameAtCapture)_\(maxPixelSize)" as NSString
+    private func cacheKey(for item: CapturedPhotoItem, maxPixelSize: Int, preferHDR: Bool) -> NSString {
+        "\(item.id.uuidString)_r\(item.revision)_\(item.presetNameAtCapture)_\(maxPixelSize)_\(preferHDR ? "hdr" : "sdr")" as NSString
     }
 
     private func persistManifestAsync() {
@@ -246,25 +272,28 @@ public final class CapturedPhotoStore {
         }
     }
 
-    private nonisolated static func decodeDownsampledUIImage(at url: URL, maxPixelSize: Int) -> UIImage? {
-        guard let cg = decodeDownsampledCGImage(at: url, maxPixelSize: maxPixelSize) else { return nil }
+    private nonisolated static func decodeDownsampledUIImage(at url: URL, maxPixelSize: Int, preferHDR: Bool) -> UIImage? {
+        guard let cg = decodeDownsampledCGImage(at: url, maxPixelSize: maxPixelSize, preferHDR: preferHDR) else { return nil }
         return UIImage(cgImage: cg)
     }
 
-    private nonisolated static func decodeDownsampledCGImage(at url: URL, maxPixelSize: Int) -> CGImage? {
+    private nonisolated static func decodeDownsampledCGImage(at url: URL, maxPixelSize: Int, preferHDR: Bool) -> CGImage? {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
             return nil
         }
-        return decodeDownsampledCGImage(from: src, maxPixelSize: maxPixelSize)
+        return decodeDownsampledCGImage(from: src, maxPixelSize: maxPixelSize, preferHDR: preferHDR)
     }
 
-    private nonisolated static func decodeDownsampledCGImage(from src: CGImageSource, maxPixelSize: Int) -> CGImage? {
-        let options: [CFString: Any] = [
+    private nonisolated static func decodeDownsampledCGImage(from src: CGImageSource, maxPixelSize: Int, preferHDR: Bool) -> CGImage? {
+        var options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
         ]
+        if preferHDR {
+            options[kCGImageSourceDecodeRequest] = kCGImageSourceDecodeToHDR
+        }
         return CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary)
     }
 

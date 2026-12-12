@@ -109,6 +109,14 @@ public struct PhotoGalleryView: View {
                                     Text(item.presetNameAtCapture)
                                         .font(.caption.weight(.medium))
                                         .foregroundStyle(.secondary)
+                                    if item.hdrModeAtCapture.isEnabled {
+                                        Text(item.hdrModeAtCapture.shortBadge)
+                                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                            .foregroundStyle(.black)
+                                            .padding(.horizontal, 5)
+                                            .padding(.vertical, 1.5)
+                                            .background(Color.appleCameraYellow, in: Capsule())
+                                    }
                                     if item.lastEditedAt != nil {
                                         Circle()
                                             .fill(Color.appleCameraYellow)
@@ -227,7 +235,7 @@ public struct PhotoGalleryView: View {
                 initialPresetTitleOverride: targetItem.presetNameAtCapture,
                 targetCaptureItem: targetItem,
                 captureStore: captureStore,
-                initialPreviewPlaceholder: captureStore.cachedImage(for: targetItem, maxPixelSize: 2400)
+                initialPreviewPlaceholder: captureStore.cachedImage(for: targetItem, maxPixelSize: 2400, preferHDR: true)
             )
         }
     }
@@ -361,11 +369,11 @@ private struct AsyncZoomablePhotoPage: View {
             }
         }
         .task(id: imageToken) {
-            if let cached = captureStore.cachedImage(for: item, maxPixelSize: 2400) {
+            if let cached = captureStore.cachedImage(for: item, maxPixelSize: 2400, preferHDR: true) {
                 loadedImage = cached
                 return
             }
-            loadedImage = await captureStore.loadBakedImageAsync(for: item, maxPixelSize: 2400)
+            loadedImage = await captureStore.loadBakedImageAsync(for: item, maxPixelSize: 2400, preferHDR: true)
         }
     }
 }
@@ -394,6 +402,7 @@ private struct ZoomablePhotoPage: UIViewRepresentable {
 
         let imageView = UIImageView(image: image)
         imageView.contentMode = .scaleAspectFit
+        imageView.preferredImageDynamicRange = .high
         imageView.isUserInteractionEnabled = true
         scrollView.addSubview(imageView)
         scrollView.imageView = imageView

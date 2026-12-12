@@ -26,15 +26,35 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
         var drawScheduled: Bool = false
         var lastRenderedCIImage: CIImage?
         var pendingSnapZoom: CGFloat?
+        var histogramEnabled: Bool = true
+        var histogramInFlight: Bool = false
+        var lastHistogramSampleTime: CFAbsoluteTime = 0
+        var onHistogramUpdate: (@Sendable (ImageHistogram) -> Void)?
+    }
+
+    private struct UncheckedTextureBox: @unchecked Sendable {
+        let texture: MTLTexture
     }
 
     private let lock = OSAllocatedUnfairLock(initialState: FrameSlot())
+    private let histogramQueue = DispatchQueue(label: "com.jarvislu.grfilmcamera.histogram", qos: .utility)
+    private let histogramSampleSize = (width: 96, height: 72)
+    private let histogramReadbackLock = OSAllocatedUnfairLock(initialState: [UInt8](repeating: 0, count: 96 * 72 * 4))
     @MainActor private weak var mtkView: MTKView?
     @MainActor private var displayedSoftwareZoom: CGFloat = 1.0
+    @MainActor private var stagingHistogramTexture: MTLTexture?
 
     public init(renderPipeline: FilmRenderPipeline) {
         self.renderPipeline = renderPipeline
         super.init()
+    }
+
+    public func setHistogramEnabled(_ enabled: Bool) {
+        lock.withLock { $0.histogramEnabled = enabled }
+    }
+
+    public func setHistogramHandler(_ handler: (@Sendable (ImageHistogram) -> Void)?) {
+        lock.withLock { $0.onHistogramUpdate = handler }
     }
 
     @MainActor
@@ -197,6 +217,77 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
 
         do {
             _ = try renderPipeline.ciContext.startTask(toRender: transformed, to: destination)
+
+            // 按 12Hz 节流在同一次 GPU 提交内顺带渲染 96×72 直方图采样，绝不阻塞主线程或取景帧率
+            let now = CFAbsoluteTimeGetCurrent()
+            let (shouldSampleHist, histHandler): (Bool, (@Sendable (ImageHistogram) -> Void)?) = lock.withLock { slot in
+                guard slot.histogramEnabled,
+                      !slot.histogramInFlight,
+                      now - slot.lastHistogramSampleTime >= 0.08,
+                      let handler = slot.onHistogramUpdate else {
+                    return (false, nil)
+                }
+                slot.histogramInFlight = true
+                slot.lastHistogramSampleTime = now
+                return (true, handler)
+            }
+
+            if shouldSampleHist, let histHandler {
+                if let histTex = ensureHistogramTexture(on: commandQueue.device) {
+                    let w = histogramSampleSize.width
+                    let h = histogramSampleSize.height
+                    let normalizedForHist = imgExtent.origin == .zero
+                        ? ciImage
+                        : ciImage.transformed(by: CGAffineTransform(translationX: -imgExtent.origin.x, y: -imgExtent.origin.y))
+                    let histBounds = CGRect(x: 0, y: 0, width: w, height: h)
+                    let histScaled = normalizedForHist
+                        .transformed(by: CGAffineTransform(
+                            scaleX: CGFloat(w) / imgExtent.width,
+                            y: CGFloat(h) / imgExtent.height
+                        ))
+                        .cropped(to: histBounds)
+                    let histDest = CIRenderDestination(mtlTexture: histTex, commandBuffer: commandBuffer)
+                    histDest.colorSpace = renderPipeline.outputColorSpace
+                    histDest.isFlipped = false
+                    do {
+                        _ = try renderPipeline.ciContext.startTask(toRender: histScaled, to: histDest)
+                        let texBox = UncheckedTextureBox(texture: histTex)
+                        let rowBytes = w * 4
+                        commandBuffer.addCompletedHandler { [weak self] _ in
+                            guard let self else { return }
+                            self.histogramQueue.async { [weak self] in
+                                guard let self else { return }
+                                defer { self.lock.withLock { $0.histogramInFlight = false } }
+                                let histogram = self.histogramReadbackLock.withLock { buf -> ImageHistogram in
+                                    texBox.texture.getBytes(
+                                        &buf,
+                                        bytesPerRow: rowBytes,
+                                        from: MTLRegionMake2D(0, 0, w, h),
+                                        mipmapLevel: 0
+                                    )
+                                    return buf.withUnsafeBufferPointer { ptr in
+                                        guard let base = ptr.baseAddress else { return .empty }
+                                        return HistogramCalculator.compute(
+                                            fromRGBA8: base,
+                                            width: w,
+                                            height: h,
+                                            bytesPerRow: rowBytes,
+                                            binCount: ImageHistogram.defaultBinCount,
+                                            isBGRA: false
+                                        )
+                                    }
+                                }
+                                histHandler(histogram)
+                            }
+                        }
+                    } catch {
+                        lock.withLock { $0.histogramInFlight = false }
+                    }
+                } else {
+                    lock.withLock { $0.histogramInFlight = false }
+                }
+            }
+
             commandBuffer.present(drawable)
             commandBuffer.commit()
         } catch {
@@ -209,6 +300,26 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
             lock.withLock { $0.lastRenderedCIImage = captured }
         }
         #endif
+    }
+
+    @MainActor
+    private func ensureHistogramTexture(on device: MTLDevice) -> MTLTexture? {
+        if let existing = stagingHistogramTexture,
+           existing.width == histogramSampleSize.width,
+           existing.height == histogramSampleSize.height {
+            return existing
+        }
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba8Unorm,
+            width: histogramSampleSize.width,
+            height: histogramSampleSize.height,
+            mipmapped: false
+        )
+        desc.storageMode = .shared
+        desc.usage = [.shaderWrite, .renderTarget, .shaderRead]
+        let created = device.makeTexture(descriptor: desc)
+        stagingHistogramTexture = created
+        return created
     }
 }
 
