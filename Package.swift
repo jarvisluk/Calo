@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "GRFilmCamera",
+    name: "Calo",
     defaultLocalization: "en",
     platforms: [
         .iOS(.v17),
@@ -10,31 +10,31 @@ let package = Package(
     ],
     products: [
         .library(
-            name: "GRFilmCore",
-            targets: ["GRFilmCore"]
+            name: "CaloCore",
+            targets: ["CaloCore"]
         ),
         .executable(
-            name: "grfilm-cli",
-            targets: ["GRFilmCLI"]
+            name: "calo-cli",
+            targets: ["CaloCLI"]
         )
     ],
     targets: [
         .target(
-            name: "GRFilmCore",
-            path: "Sources/GRFilmCore",
+            name: "CaloCore",
+            path: "Sources/CaloCore",
             resources: [
                 .process("Resources")
             ]
         ),
         .executableTarget(
-            name: "GRFilmCLI",
-            dependencies: ["GRFilmCore"],
-            path: "Sources/GRFilmCLI"
+            name: "CaloCLI",
+            dependencies: ["CaloCore"],
+            path: "Sources/CaloCLI"
         ),
         .testTarget(
-            name: "GRFilmCoreTests",
-            dependencies: ["GRFilmCore"],
-            path: "Tests/GRFilmCoreTests"
+            name: "CaloCoreTests",
+            dependencies: ["CaloCore"],
+            path: "Tests/CaloCoreTests"
         )
     ]
 )

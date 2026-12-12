@@ -1,7 +1,7 @@
 #if os(iOS)
 import Foundation
 import AVFoundation
-import GRFilmCore
+import CaloCore
 
 public enum StabilizationController {
     public struct DeviceCapabilities: Sendable {

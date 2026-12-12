@@ -1,7 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import UIKit
-import GRFilmCore
+import CaloCore
 
 internal struct ShareSheetPayload: Identifiable {
     let id = UUID()

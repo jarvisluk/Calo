@@ -3,7 +3,7 @@ import Foundation
 import UIKit
 import ImageIO
 import Observation
-import GRFilmCore
+import CaloCore
 
 public struct CapturedPhotoItem: Identifiable, Codable, Equatable, Sendable {
     public let id: UUID
@@ -67,7 +67,7 @@ public final class CapturedPhotoStore {
     public let directoryURL: URL
 
     private let imageCache = NSCache<NSString, UIImage>()
-    private let diskQueue = DispatchQueue(label: "com.jarvislu.grfilmcamera.captureStoreDisk", qos: .utility)
+    private let diskQueue = DispatchQueue(label: "com.jarvislu.calo.captureStoreDisk", qos: .utility)
 
     private var manifestURL: URL {
         directoryURL.appendingPathComponent("captures_manifest.json")
@@ -83,7 +83,7 @@ public final class CapturedPhotoStore {
         } else {
             let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
                 ?? URL(fileURLWithPath: NSTemporaryDirectory())
-            self.directoryURL = docs.appendingPathComponent("GRFilmCaptures", isDirectory: true)
+            self.directoryURL = docs.appendingPathComponent("CaloCaptures", isDirectory: true)
         }
 
         imageCache.countLimit = 180
@@ -297,7 +297,7 @@ public final class CapturedPhotoStore {
         uniqueSuffix: String
     ) -> URL {
         let exportDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("GRFilmJPEGExports", isDirectory: true)
+            .appendingPathComponent("CaloJPEGExports", isDirectory: true)
         try? FileManager.default.createDirectory(at: exportDir, withIntermediateDirectories: true)
 
         let df = DateFormatter()
@@ -312,7 +312,7 @@ public final class CapturedPhotoStore {
             .filter { !$0.isEmpty }
             .joined(separator: "_")
         let safePreset = cleanPreset.isEmpty ? "Film" : cleanPreset
-        let filename = "GRFilm_\(safePreset)_\(stamp)_\(uniqueSuffix).jpg"
+        let filename = "Calo_\(safePreset)_\(stamp)_\(uniqueSuffix).jpg"
         return exportDir.appendingPathComponent(filename)
     }
 

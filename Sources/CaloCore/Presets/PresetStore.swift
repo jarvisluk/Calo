@@ -36,7 +36,7 @@ public final class PresetStore: @unchecked Sendable {
     }
 
     private let stateLock: OSAllocatedUnfairLock<LockedState>
-    private let liveBakeQueue = DispatchQueue(label: "com.jarvislu.grfilmcamera.liveLutBake", qos: .userInteractive)
+    private let liveBakeQueue = DispatchQueue(label: "com.jarvislu.calo.liveLutBake", qos: .userInteractive)
 
     private var userPresetsFileURL: URL {
         storageDirectory.appendingPathComponent("user_presets.json")
@@ -90,7 +90,7 @@ public final class PresetStore: @unchecked Sendable {
             }
             let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
                 ?? URL(fileURLWithPath: NSTemporaryDirectory())
-            return docs.appendingPathComponent("GRFilmCameraPresets", isDirectory: true)
+            return docs.appendingPathComponent("CaloPresets", isDirectory: true)
         }()
         self.storageDirectory = defaultDir
 

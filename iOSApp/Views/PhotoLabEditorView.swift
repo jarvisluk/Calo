@@ -3,7 +3,7 @@ import SwiftUI
 import PhotosUI
 import UIKit
 import simd
-import GRFilmCore
+import CaloCore
 
 public struct PhotoLabEditorView: View {
     @Environment(\.dismiss) private var dismiss
@@ -1485,7 +1485,7 @@ public struct PhotoLabEditorView: View {
         )
         let pipeline = renderPipeline
         let store = presetStore
-        let exportTitle = draftPresetName.isEmpty ? "GRFilm_Custom" : draftPresetName
+        let exportTitle = draftPresetName.isEmpty ? "Calo_Custom" : draftPresetName
 
         renderTask = Task {
             if !fullQualityImmediately {
@@ -1629,7 +1629,7 @@ public struct PhotoLabEditorView: View {
             capturedAt: item.capturedAt,
             timeZone: .current,
             location: nil,
-            softwareName: "GR Film Cam",
+            softwareName: "Calo",
             softwareVersion: appVersion,
             presetName: title,
             recipe: recipe,
@@ -1691,7 +1691,7 @@ public struct PhotoLabEditorView: View {
             capturedAt: capturedAt,
             timeZone: .current,
             location: nil,
-            softwareName: "GR Film Cam",
+            softwareName: "Calo",
             softwareVersion: appVersion,
             presetName: title,
             recipe: recipe,

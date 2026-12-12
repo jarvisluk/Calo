@@ -4,7 +4,7 @@ import AVFoundation
 import AVKit
 import UIKit
 import simd
-import GRFilmCore
+import CaloCore
 
 private enum PrimaryCameraControl: String, CaseIterable, Identifiable {
     case brightness

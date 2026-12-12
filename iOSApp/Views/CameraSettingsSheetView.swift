@@ -1,6 +1,6 @@
 #if os(iOS)
 import SwiftUI
-import GRFilmCore
+import CaloCore
 
 public struct CameraSettingsSheetView: View {
     @Environment(\.dismiss) private var dismiss

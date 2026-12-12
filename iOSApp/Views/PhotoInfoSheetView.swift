@@ -4,7 +4,7 @@ import UIKit
 import MapKit
 import CoreLocation
 import simd
-import GRFilmCore
+import CaloCore
 
 public struct PhotoInfoSheetView: View {
     @Environment(\.dismiss) private var dismiss
@@ -196,7 +196,7 @@ public struct PhotoInfoSheetView: View {
         return VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .center, spacing: 8) {
-                    Text(info.cameraDisplayName ?? "GR Film Cam")
+                    Text(info.cameraDisplayName ?? "Calo")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1)

@@ -9,7 +9,7 @@ import Observation
 import UniformTypeIdentifiers
 import os
 import simd
-import GRFilmCore
+import CaloCore
 
 public enum SpotWhiteBalanceResult: Sendable {
     case applied(temperature: Float, tint: Float, sampledPreviewRGB: SIMD3<Float>)
@@ -90,9 +90,9 @@ public final class CameraSessionManager: NSObject {
     private nonisolated(unsafe) let captureSession = AVCaptureSession()
     private nonisolated(unsafe) let photoOutput = AVCapturePhotoOutput()
     private nonisolated(unsafe) let videoDataOutput = AVCaptureVideoDataOutput()
-    private nonisolated let sessionQueue = DispatchQueue(label: "com.jarvislu.grfilmcamera.session", qos: .userInitiated)
-    private nonisolated let videoSampleQueue = DispatchQueue(label: "com.jarvislu.grfilmcamera.videoSample", qos: .userInteractive)
-    private nonisolated let photoProcessingQueue = DispatchQueue(label: "com.jarvislu.grfilmcamera.photoProcessing", qos: .userInitiated)
+    private nonisolated let sessionQueue = DispatchQueue(label: "com.jarvislu.calo.session", qos: .userInitiated)
+    private nonisolated let videoSampleQueue = DispatchQueue(label: "com.jarvislu.calo.videoSample", qos: .userInteractive)
+    private nonisolated let photoProcessingQueue = DispatchQueue(label: "com.jarvislu.calo.photoProcessing", qos: .userInitiated)
 
     private nonisolated let sessionBox = SessionMutableState()
 
@@ -957,7 +957,7 @@ public final class CameraSessionManager: NSObject {
                 capturedAt: capturedAt,
                 timeZone: .current,
                 location: locationSnapshot,
-                softwareName: "GR Film Cam",
+                softwareName: "Calo",
                 softwareVersion: appVersion,
                 deviceMake: "Apple",
                 deviceModel: deviceModel,
@@ -1783,7 +1783,7 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
         Task { @MainActor in
             let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
                 ?? URL(fileURLWithPath: NSTemporaryDirectory())
-            let auditDir = docs.appendingPathComponent("GRFilmAudit", isDirectory: true)
+            let auditDir = docs.appendingPathComponent("CaloAudit", isDirectory: true)
             try? FileManager.default.removeItem(at: auditDir)
             try? FileManager.default.createDirectory(at: auditDir, withIntermediateDirectories: true)
 

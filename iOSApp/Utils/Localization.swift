@@ -1,6 +1,6 @@
 #if os(iOS)
 import Foundation
-import GRFilmCore
+import CaloCore
 
 public enum L10n {
     public nonisolated static func tr(_ key: String) -> String {

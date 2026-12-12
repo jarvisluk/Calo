@@ -2,7 +2,7 @@
 import Foundation
 import CoreLocation
 import os
-import GRFilmCore
+import CaloCore
 
 @MainActor
 public final class CameraLocationManager: NSObject {

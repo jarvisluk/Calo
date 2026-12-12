@@ -3,12 +3,12 @@ import CoreGraphics
 import CoreImage
 import ImageIO
 import simd
-import GRFilmCore
+import CaloCore
 
 @main
-struct GRFilmCLI {
+struct CaloCLI {
     static func main() throws {
-        print("=== GRFilmCamera Linear Display P3 + OKLab Engine Verification ===")
+        print("=== Calo Linear Display P3 + OKLab Engine Verification ===")
 
         for preset in BuiltinPresets.all {
             let gray = SIMD3<Float>(0.5, 0.5, 0.5)
@@ -66,7 +66,7 @@ struct GRFilmCLI {
         print("[PASS] 3/6 全部 8 条独立色彩管线 33³ & 17³ LUT 烘焙基准校验通过")
 
         let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("GRFilmCLI_Verify_\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("CaloCLI_Verify_\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let store = PresetStore(storageDirectory: tempDir, lutDimension: 33)
@@ -97,7 +97,7 @@ struct GRFilmCLI {
         let pipeline = FilmRenderPipeline()
         let sampleCG = makeSampleCGImage(width: 320, height: 240)
         guard let inputEncoded = FilmRenderPipeline.encodeCGImage(sampleCG, utType: .jpeg, quality: 0.95) else {
-            throw NSError(domain: "GRFilmCLI", code: 1, userInfo: [NSLocalizedDescriptionKey: "测试输入图像编码失败"])
+            throw NSError(domain: "CaloCLI", code: 1, userInfo: [NSLocalizedDescriptionKey: "测试输入图像编码失败"])
         }
 
         let tRender0 = CFAbsoluteTimeGetCurrent()
@@ -107,14 +107,14 @@ struct GRFilmCLI {
             preset: reloadedStore.activePreset,
             store: reloadedStore
         ) else {
-            throw NSError(domain: "GRFilmCLI", code: 2, userInfo: [NSLocalizedDescriptionKey: "直出管线渲染返回为空"])
+            throw NSError(domain: "CaloCLI", code: 2, userInfo: [NSLocalizedDescriptionKey: "直出管线渲染返回为空"])
         }
         let renderMs = (CFAbsoluteTimeGetCurrent() - tRender0) * 1000.0
 
         guard let outSrc = CGImageSourceCreateWithData(bundle.bakedData as CFData, nil),
               let outProps = CGImageSourceCopyPropertiesAtIndex(outSrc, 0, nil) as? [String: Any],
               let outCG = CGImageSourceCreateImageAtIndex(outSrc, 0, nil) else {
-            throw NSError(domain: "GRFilmCLI", code: 3, userInfo: [NSLocalizedDescriptionKey: "直出成片无法解码"])
+            throw NSError(domain: "CaloCLI", code: 3, userInfo: [NSLocalizedDescriptionKey: "直出成片无法解码"])
         }
         precondition(outCG.width == 320 && outCG.height == 240, "直出成片尺寸异常")
         precondition(outProps[kCGImagePropertyHasAlpha as String] == nil, "直出成片不应包含冗余 Alpha 通道")

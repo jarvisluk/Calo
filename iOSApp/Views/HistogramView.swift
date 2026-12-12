@@ -1,7 +1,7 @@
 #if os(iOS)
 import SwiftUI
 import Observation
-import GRFilmCore
+import CaloCore
 
 @MainActor
 @Observable

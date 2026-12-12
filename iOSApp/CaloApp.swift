@@ -1,9 +1,9 @@
 #if os(iOS)
 import SwiftUI
-import GRFilmCore
+import CaloCore
 
 @main
-struct GRFilmCameraApp: App {
+struct CaloApp: App {
     @State private var presetStore: PresetStore
     @State private var camera: CameraSessionManager
 

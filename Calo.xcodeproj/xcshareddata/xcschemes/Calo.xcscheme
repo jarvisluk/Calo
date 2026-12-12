@@ -16,9 +16,9 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "T00000010000000000000001"
-               BuildableName = "GRFilmCamera.app"
-               BlueprintName = "GRFilmCamera"
-               ReferencedContainer = "container:GRFilmCamera.xcodeproj">
+               BuildableName = "Calo.app"
+               BlueprintName = "Calo"
+               ReferencedContainer = "container:Calo.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
       </BuildActionEntries>
@@ -38,9 +38,9 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "T00000010000000000000001"
-            BuildableName = "GRFilmCamera.app"
-            BlueprintName = "GRFilmCamera"
-            ReferencedContainer = "container:GRFilmCamera.xcodeproj">
+            BuildableName = "Calo.app"
+            BlueprintName = "Calo"
+            ReferencedContainer = "container:Calo.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
    </LaunchAction>

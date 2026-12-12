@@ -1,6 +1,6 @@
 # 理光 GR、富士、柯达色彩处理管线与开源逆向调研
 
-本文档汇总了 `GRFilmCamera` MVP 色彩引擎所依据的固件逆向结论、开源物理胶片项目与 iOS 原生实现映射。
+本文档汇总了 `Calo` MVP 色彩引擎所依据的固件逆向结论、开源物理胶片项目与 iOS 原生实现映射。
 
 ## 1. 理光 GR（Ricoh GR II / GR III）色彩管线逆向结论
 
@@ -47,11 +47,11 @@
 3. **物理红光光晕（Halation）**：强高光穿透三层感光乳剂到达片基后反射散射，处于最底层的**红光感光层**受影响最显著（典型比例约 `Red 3% : Green 0.3% : Blue 0.1%` 的高斯散射叠加）。
 4. **多层染料云颗粒（Dye-Cloud Grain）**：颗粒强度并非全图均匀白噪声，而是随亮度/密度呈钟形分布（中间调与暗部过渡区最明显，极亮高光与纯黑处收敛）。
 
-## 4. `GRFilmCamera` 多流派独立管线落地（色彩科学 + 空间光学双层解耦）
+## 4. `Calo` 多流派独立管线落地（色彩科学 + 空间光学双层解耦）
 
-为了在 iPhone 上兼顾 **60fps 零延迟实时取景**、**不同品牌真正的管线级差异** 与 **单张调色一键保存直出预设**，`GRFilmCore` 通过 `FilmColorPipeline` 为每个流派实现了各自独立的数学色彩管线与 GPU 空间光学管线（不再把所有预设塞进同一套均质参数公式）：
+为了在 iPhone 上兼顾 **60fps 零延迟实时取景**、**不同品牌真正的管线级差异** 与 **单张调色一键保存直出预设**，`CaloCore` 通过 `FilmColorPipeline` 为每个流派实现了各自独立的数学色彩管线与 GPU 空间光学管线（不再把所有预设塞进同一套均质参数公式）：
 
-1. **8 条独立色彩科学管线（`Sources/GRFilmCore/Rendering/Pipelines/`，全部采用 Fritsch-Carlson PCHIP 保单调三次样条插值实测数据表，SIMD 实时烘焙为 33³ Display P3 3D LUT 并导出 `.cube`）**：
+1. **8 条独立色彩科学管线（`Sources/CaloCore/Rendering/Pipelines/`，全部采用 Fritsch-Carlson PCHIP 保单调三次样条插值实测数据表，SIMD 实时烘焙为 33³ Display P3 3D LUT 并导出 `.cube`）**：
    - **`standard`（标准原色）**：未调节时零损耗跳过 LUT 直通原图；微调时走现代线性 Display P3 + OKLab 感知均匀管线。
    - **`ricohPositive`（理光 GR 正片 ISP）**：采用 `bonyback1/sony-pmca-ricoh-mod`（Apache-2.0，`GR3-P-V3 Plady.cube`）实测分解的 **17 节点中性亮度表** 与 **11 节点亮度耦合饱和度实测包络 `f(L)`**（暗部收敛 `0.74×`、中亮部饱满 `1.12~1.24×`），按理光 GR ISP 顺序执行 `亮度提取 → 实测 PCHIP 曲线 → 亮度归一化 RGB 重建 → 后置 3×3 矩阵`。
    - **`ricohNegative`（理光 GR 负片 ISP）**：采用 `GR3-N-V3 Plady.cube` 实测分解的 **17 节点宽容度亮度表** 与 **11 节点亮部递减饱和度包络**（`0.89× → 0.78× → 0.64×`），结合 `D_min` 哑光相纸黑位底座与模拟彩度软上限。
@@ -62,7 +62,7 @@
    - **`kodakKodachromeK14`（柯达 K-14 外耦反转片）**：采用 **Kodak Kodachrome 64（E-88，Status A）** 33 节点实测直正反转 H&D 剩余染料曲线（`Dmax = 2.909 / 2.802 / 2.258`）→ 实测 K-14 外耦 CMY 染料光学吸收矩阵 Beer-Lambert 透射率（`10^(-M_K64 · D)`）。
 
 > **实测数据来源与许可说明**：
-> - Kodak Portra 400 (E-4050)、Kodak Portra Endura (E-4021)、Kodak Kodachrome 64 (E-88)、Fujifilm Superia X-TRA 400 (AF3-070E) 与 Fujifilm Crystal Archive Type II 实测特性曲线与染料光谱吸收数据取自官方技术手册数字化剖面，经 Andrea Volpato [`spektrafilm`](https://github.com/andreavolpato/spektrafilm) 项目处理（Profile Data: CC BY-SA 4.0），本仓库将其重采样为 33 节点 PCHIP 表并积分提取 Display P3 / RA-4 相纸光学吸收矩阵，完整标注出处见 `Sources/GRFilmCore/Rendering/Pipelines/EmpiricalFilmData.swift`。
+> - Kodak Portra 400 (E-4050)、Kodak Portra Endura (E-4021)、Kodak Kodachrome 64 (E-88)、Fujifilm Superia X-TRA 400 (AF3-070E) 与 Fujifilm Crystal Archive Type II 实测特性曲线与染料光谱吸收数据取自官方技术手册数字化剖面，经 Andrea Volpato [`spektrafilm`](https://github.com/andreavolpato/spektrafilm) 项目处理（Profile Data: CC BY-SA 4.0），本仓库将其重采样为 33 节点 PCHIP 表并积分提取 Display P3 / RA-4 相纸光学吸收矩阵，完整标注出处见 `Sources/CaloCore/Rendering/Pipelines/EmpiricalFilmData.swift`。
 > - Ricoh GR III 正/负/高反差黑白实测曲线取自 [`bonyback1/sony-pmca-ricoh-mod`](https://github.com/bonyback1/sony-pmca-ricoh-mod)（Apache-2.0）。
 > - Fujifilm X-E2 Classic Chrome 固件表取自 [`rjcalow/Fujifilm-xpro1-CC-patch`](https://github.com/rjcalow/Fujifilm-xpro1-CC-patch)（`cc_port_data.json`）。
 2. **流派专属 GPU 空间光学管线（`SpatialOpticalPipeline.swift`，零拷贝 Core Image / Metal 图）**：

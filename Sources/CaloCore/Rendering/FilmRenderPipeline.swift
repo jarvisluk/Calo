@@ -103,7 +103,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
             .workingFormat: CIFormat.RGBAh,
             .outputColorSpace: outSpace,
             .cacheIntermediates: false,
-            .name: "GRFilmCamera.LinearP3CIContext"
+            .name: "Calo.LinearP3CIContext"
         ]
         if let queue = self.commandQueue {
             self.ciContext = CIContext(mtlCommandQueue: queue, options: options)

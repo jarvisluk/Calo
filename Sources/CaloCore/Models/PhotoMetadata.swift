@@ -119,7 +119,7 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
         capturedAt: Date = Date(),
         timeZone: TimeZone = .current,
         location: PhotoLocationMetadata? = nil,
-        softwareName: String = "GR Film Cam",
+        softwareName: String = "Calo",
         softwareVersion: String = "0.1.0",
         deviceMake: String? = "Apple",
         deviceModel: String? = nil,

@@ -2,7 +2,7 @@
 import SwiftUI
 import UIKit
 import simd
-import GRFilmCore
+import CaloCore
 
 public extension Color {
     static let appleCameraYellow = Color(uiColor: .systemYellow)

@@ -6,10 +6,10 @@ import CoreImage
 import ImageIO
 import UniformTypeIdentifiers
 import simd
-@testable import GRFilmCore
+@testable import CaloCore
 
-@Suite("GRFilmCore 广色域 OKLab 色彩科学与直出渲染管线测试")
-struct GRFilmCoreTests {
+@Suite("CaloCore 广色域 OKLab 色彩科学与直出渲染管线测试")
+struct CaloCoreTests {
     @Test("行和归一化 3x3 色彩矩阵严格保持中性灰不偏色")
     func rowNormalizedMatrixPreservesNeutralGray() {
         for preset in BuiltinPresets.all {
@@ -129,7 +129,7 @@ struct GRFilmCoreTests {
         let inputData = try #require(FilmRenderPipeline.encodeCGImage(cg, utType: .jpeg, quality: 0.95, metadata: meta))
 
         let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("GRFilmPipeTest_\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("CaloPipeTest_\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let store = PresetStore(storageDirectory: tempDir, lutDimension: 17)
@@ -153,7 +153,7 @@ struct GRFilmCoreTests {
     @Test("基于单张照片调色保存为自定义预设、重启持久化与线程安全渲染快照同步")
     func saveCustomPresetFromSinglePhotoAndReload() throws {
         let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("GRFilmTest_\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("CaloTest_\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let store = PresetStore(storageDirectory: tempDir, lutDimension: 17)
@@ -179,7 +179,7 @@ struct GRFilmCoreTests {
     @Test("默认无预设起步，现场微调绝不弹回任何胶片预设且不会命中旧 LUT 缓存")
     func liveRecipeUpdateStaysOnNeutralAndInvalidatesCache() throws {
         let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("GRFilmLiveTest_\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("CaloLiveTest_\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let store = PresetStore(storageDirectory: tempDir, lutDimension: 17)
@@ -424,7 +424,7 @@ struct GRFilmCoreTests {
             capturedAt: fixedDate,
             timeZone: tokyoTZ,
             location: location,
-            softwareName: "GR Film Cam",
+            softwareName: "Calo",
             softwareVersion: "0.1.0",
             deviceMake: "Apple",
             deviceModel: "iPhone",
@@ -445,7 +445,7 @@ struct GRFilmCoreTests {
         )
 
         let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("GRFilmMetaTest_\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("CaloMetaTest_\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let store = PresetStore(storageDirectory: tempDir, lutDimension: 17)
@@ -484,20 +484,20 @@ struct GRFilmCoreTests {
         #expect((exif[kCGImagePropertyExifOffsetTimeOriginal as String] as? String) == "+09:00")
         let originalDateStr = try #require(exif[kCGImagePropertyExifDateTimeOriginal as String] as? String)
         let comment = try #require(exif[kCGImagePropertyExifUserComment as String] as? String)
-        #expect(comment.contains("GR Film Cam 0.1.0"))
+        #expect(comment.contains("Calo 0.1.0"))
         #expect(comment.contains(BuiltinPresets.ricohPositive.name))
         #expect(comment.contains("5600K"))
 
         let tiff = try #require(outProps[kCGImagePropertyTIFFDictionary as String] as? [String: Any])
         #expect((tiff[kCGImagePropertyTIFFMake as String] as? String) == "Apple")
         #expect((tiff[kCGImagePropertyTIFFModel as String] as? String) == "iPhone 16 Pro")
-        #expect((tiff[kCGImagePropertyTIFFSoftware as String] as? String) == "GR Film Cam 0.1.0")
+        #expect((tiff[kCGImagePropertyTIFFSoftware as String] as? String) == "Calo 0.1.0")
         #expect((tiff[kCGImagePropertyTIFFImageDescription as String] as? String)?.contains("GR Positive") == true)
 
         let iptc = try #require(outProps[kCGImagePropertyIPTCDictionary as String] as? [String: Any])
         #expect((iptc[kCGImagePropertyIPTCCaptionAbstract as String] as? String)?.contains("GR Positive") == true)
         let keywords = (iptc[kCGImagePropertyIPTCKeywords as String] as? [String]) ?? []
-        #expect(keywords.contains("GR Film Cam"))
+        #expect(keywords.contains("Calo"))
         #expect(keywords.contains("SuperSampling"))
 
         let redevelopMeta = PhotoCaptureMetadata(
@@ -545,7 +545,7 @@ struct GRFilmCoreTests {
         let inputData = try #require(FilmRenderPipeline.encodeCGImage(cg, utType: .jpeg, quality: 0.96, metadata: meta))
 
         let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("GRFilmSuperTest_\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("CaloSuperTest_\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let store = PresetStore(storageDirectory: tempDir, lutDimension: 17)
@@ -597,7 +597,7 @@ struct GRFilmCoreTests {
         let inputData = try #require(FilmRenderPipeline.encodeCGImage(cg, utType: .jpeg, quality: 0.96))
 
         let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("GRFilmFXTest_\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("CaloFXTest_\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let store = PresetStore(storageDirectory: tempDir, lutDimension: 17)
@@ -684,7 +684,7 @@ struct GRFilmCoreTests {
             capturedAt: fixedDate,
             timeZone: tokyoTZ,
             location: location,
-            softwareName: "GR Film Cam",
+            softwareName: "Calo",
             softwareVersion: "0.1.0",
             deviceMake: "Apple",
             deviceModel: "iPhone 16 Pro",
@@ -705,7 +705,7 @@ struct GRFilmCoreTests {
         )
 
         let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("GRFilmInspectorTest_\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("CaloInspectorTest_\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
@@ -735,7 +735,7 @@ struct GRFilmCoreTests {
         #expect(info.shortColorProfileName == "Display P3")
         #expect(info.cameraDisplayName == "Apple iPhone 16 Pro")
         #expect(info.lensModel == "iPhone 16 Pro back camera 6.765mm f/1.78")
-        #expect(info.software == "GR Film Cam 0.1.0")
+        #expect(info.software == "Calo 0.1.0")
         #expect(info.formattedISO == "ISO 64")
         #expect(info.formattedAperture == "ƒ/1.78")
         #expect(info.formattedShutterSpeed == "1/125 s")
@@ -921,7 +921,7 @@ struct GRFilmCoreTests {
         #expect(decodedConfig.histogramMode == .rgbOverlay)
 
         let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("GRFilmHDRTest_\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("CaloHDRTest_\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
@@ -1401,7 +1401,7 @@ struct GRFilmCoreTests {
         let inputData = try #require(FilmRenderPipeline.encodeCGImage(cg, utType: .jpeg, quality: 0.95, metadata: sourceMeta))
 
         let tempDir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("GRFilmJPGTest_\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("CaloJPGTest_\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
 
         let store = PresetStore(storageDirectory: tempDir, lutDimension: 17)

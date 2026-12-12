@@ -7,7 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		A20000010000000000000001 /* GRFilmCameraApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000010000000000000001 /* GRFilmCameraApp.swift */; };
+		A20000010000000000000001 /* CaloApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000010000000000000001 /* CaloApp.swift */; };
 		A20000020000000000000001 /* StabilizationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000020000000000000001 /* StabilizationController.swift */; };
 		A20000030000000000000001 /* CameraSessionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000030000000000000001 /* CameraSessionManager.swift */; };
 		A20000040000000000000001 /* LiveFilteredPreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000040000000000000001 /* LiveFilteredPreviewView.swift */; };
@@ -26,12 +26,12 @@
 		A20000190000000000000001 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F20000200000000000000001 /* InfoPlist.xcstrings */; };
 		A20000200000000000000001 /* HistogramView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000210000000000000001 /* HistogramView.swift */; };
 		A20000100000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F20000110000000000000001 /* Assets.xcassets */; };
-		A30000010000000000000001 /* GRFilmCore in Frameworks */ = {isa = PBXBuildFile; productRef = P30000010000000000000001 /* GRFilmCore */; };
+		A30000010000000000000001 /* CaloCore in Frameworks */ = {isa = PBXBuildFile; productRef = P30000010000000000000001 /* CaloCore */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		F00000010000000000000001 /* GRFilmCamera.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GRFilmCamera.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		F20000010000000000000001 /* GRFilmCameraApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/GRFilmCameraApp.swift; sourceTree = "<group>"; };
+		F00000010000000000000001 /* Calo.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Calo.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F20000010000000000000001 /* CaloApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/CaloApp.swift; sourceTree = "<group>"; };
 		F20000020000000000000001 /* StabilizationController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Camera/StabilizationController.swift; sourceTree = "<group>"; };
 		F20000030000000000000001 /* CameraSessionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Camera/CameraSessionManager.swift; sourceTree = "<group>"; };
 		F20000040000000000000001 /* LiveFilteredPreviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Views/LiveFilteredPreviewView.swift; sourceTree = "<group>"; };
@@ -58,7 +58,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				A30000010000000000000001 /* GRFilmCore in Frameworks */,
+				A30000010000000000000001 /* CaloCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -76,7 +76,7 @@
 		G00000020000000000000001 /* iOSApp */ = {
 			isa = PBXGroup;
 			children = (
-				F20000010000000000000001 /* GRFilmCameraApp.swift */,
+				F20000010000000000000001 /* CaloApp.swift */,
 				F20000020000000000000001 /* StabilizationController.swift */,
 				F20000030000000000000001 /* CameraSessionManager.swift */,
 				F20000130000000000000001 /* CameraLocationManager.swift */,
@@ -103,7 +103,7 @@
 		G00000040000000000000001 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				F00000010000000000000001 /* GRFilmCamera.app */,
+				F00000010000000000000001 /* Calo.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -111,9 +111,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		T00000010000000000000001 /* GRFilmCamera */ = {
+		T00000010000000000000001 /* Calo */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = C00000020000000000000001 /* Build configuration list for PBXNativeTarget "GRFilmCamera" */;
+			buildConfigurationList = C00000020000000000000001 /* Build configuration list for PBXNativeTarget "Calo" */;
 			buildPhases = (
 				B00000010000000000000001 /* Sources */,
 				B00000020000000000000001 /* Frameworks */,
@@ -123,12 +123,12 @@
 			);
 			dependencies = (
 			);
-			name = GRFilmCamera;
+			name = Calo;
 			packageProductDependencies = (
-				P30000010000000000000001 /* GRFilmCore */,
+				P30000010000000000000001 /* CaloCore */,
 			);
-			productName = GRFilmCamera;
-			productReference = F00000010000000000000001 /* GRFilmCamera.app */;
+			productName = Calo;
+			productReference = F00000010000000000000001 /* Calo.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -148,7 +148,7 @@
 					};
 				};
 			};
-			buildConfigurationList = C00000010000000000000001 /* Build configuration list for PBXProject "GRFilmCamera" */;
+			buildConfigurationList = C00000010000000000000001 /* Build configuration list for PBXProject "Calo" */;
 			compatibilityVersion = "Xcode 15.0";
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
@@ -167,7 +167,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				T00000010000000000000001 /* GRFilmCamera */,
+				T00000010000000000000001 /* Calo */,
 			);
 		};
 /* End PBXProject section */
@@ -190,7 +190,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				A20000010000000000000001 /* GRFilmCameraApp.swift in Sources */,
+				A20000010000000000000001 /* CaloApp.swift in Sources */,
 				A20000020000000000000001 /* StabilizationController.swift in Sources */,
 				A20000030000000000000001 /* CameraSessionManager.swift in Sources */,
 				A20000120000000000000001 /* CameraLocationManager.swift in Sources */,
@@ -268,7 +268,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.jarvislu.grfilmcamera;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jarvislu.calo;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = NO;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -295,7 +295,7 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 0.1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.jarvislu.grfilmcamera;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jarvislu.calo;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = NO;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -309,7 +309,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		C00000010000000000000001 /* Build configuration list for PBXProject "GRFilmCamera" */ = {
+		C00000010000000000000001 /* Build configuration list for PBXProject "Calo" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				C10000010000000000000001 /* Debug */,
@@ -318,7 +318,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		C00000020000000000000001 /* Build configuration list for PBXNativeTarget "GRFilmCamera" */ = {
+		C00000020000000000000001 /* Build configuration list for PBXNativeTarget "Calo" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				C20000010000000000000001 /* Debug */,
@@ -337,10 +337,10 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		P30000010000000000000001 /* GRFilmCore */ = {
+		P30000010000000000000001 /* CaloCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = X30000010000000000000001 /* XCLocalSwiftPackageReference "." */;
-			productName = GRFilmCore;
+			productName = CaloCore;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

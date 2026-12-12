@@ -1,10 +1,10 @@
-# GRFilmCamera (iOS 原生胶片/理光 GR 风格直出相机)
+# Calo (iOS 原生广色域胶片直出相机)
 
 纯原生 **Swift 6 + SwiftUI + AVFoundation + Metal + Core Image** 架构的 Display P3 广色域胶片直出相机。
 
 ## 核心架构与特性
 
-1. **统一线性 Display P3 + OKLab 色彩科学管线 (`Sources/GRFilmCore/`)**
+1. **统一线性 Display P3 + OKLab 色彩科学管线 (`Sources/CaloCore/`)**
    - `CIContext` 采用 `extendedLinearDisplayP3` + `.RGBAh` 16-bit 线性浮点工作空间，输出完整 **Display P3** 广色域无 Alpha HEIC 并保留全部 EXIF / TIFF / GPS 元数据。
    - **OKLab 感知均匀色彩解算**：亮度守恒指数白平衡、行和归一化 3×3 基底矩阵、C² 光滑余弦瓣三原色色相校准、软上限 DIR 耦合纯度、富士 Color Chrome 明度密度、严格单调幂次 S 影调曲线、C¹ 连续高光肩部压缩与恒定明度/色相的 OKLab 色域边界回缩（杜绝通道硬截断色块与色相漂移）。
    - 内置 **7 款基准预设**：`GR Positive`、`GR Negative`、`GR Hi-BW`、`Classic Chrome`、`Classic Neg.`、`Portra 400`、`Kodachrome 64`，支持单张实拍调色后一键保存为直出预设并导出标准 33³ `.cube`。
@@ -23,7 +23,7 @@
 
 ```bash
 swift test
-swift run grfilm-cli
+swift run calo-cli
 ```
 
-使用 Xcode 打开 `GRFilmCamera.xcodeproj` 连接真机签名即可运行。
+使用 Xcode 打开 `Calo.xcodeproj` 连接真机签名即可运行。

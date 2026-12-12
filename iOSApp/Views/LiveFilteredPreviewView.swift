@@ -4,7 +4,7 @@ import MetalKit
 import CoreImage
 import ImageIO
 import os
-import GRFilmCore
+import CaloCore
 
 public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked Sendable {
     public let renderPipeline: FilmRenderPipeline
@@ -33,7 +33,7 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
     }
 
     private let lock = OSAllocatedUnfairLock(initialState: FrameSlot())
-    private let histogramQueue = DispatchQueue(label: "com.jarvislu.grfilmcamera.histogram", qos: .utility)
+    private let histogramQueue = DispatchQueue(label: "com.jarvislu.calo.histogram", qos: .utility)
     private let histogramSampleSize = (width: 96, height: 72)
     private let histogramReadbackLock = OSAllocatedUnfairLock(initialState: [UInt8](repeating: 0, count: 96 * 72 * 4))
     @MainActor private weak var mtkView: MTKView?
