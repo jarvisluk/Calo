@@ -1,0 +1,309 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 60;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A20000010000000000000001 /* GRFilmCameraApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000010000000000000001 /* GRFilmCameraApp.swift */; };
+		A20000020000000000000001 /* StabilizationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000020000000000000001 /* StabilizationController.swift */; };
+		A20000030000000000000001 /* CameraSessionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000030000000000000001 /* CameraSessionManager.swift */; };
+		A20000040000000000000001 /* LiveFilteredPreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000040000000000000001 /* LiveFilteredPreviewView.swift */; };
+		A20000050000000000000001 /* CameraMainView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000050000000000000001 /* CameraMainView.swift */; };
+		A20000060000000000000001 /* PhotoLabEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000060000000000000001 /* PhotoLabEditorView.swift */; };
+		A20000080000000000000001 /* CapturedPhotoStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000090000000000000001 /* CapturedPhotoStore.swift */; };
+		A20000090000000000000001 /* PhotoGalleryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000100000000000000001 /* PhotoGalleryView.swift */; };
+		A20000110000000000000001 /* PresetPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000120000000000000001 /* PresetPickerSheet.swift */; };
+		A20000100000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F20000110000000000000001 /* Assets.xcassets */; };
+		A30000010000000000000001 /* GRFilmCore in Frameworks */ = {isa = PBXBuildFile; productRef = P30000010000000000000001 /* GRFilmCore */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		F00000010000000000000001 /* GRFilmCamera.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GRFilmCamera.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		F20000010000000000000001 /* GRFilmCameraApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/GRFilmCameraApp.swift; sourceTree = "<group>"; };
+		F20000020000000000000001 /* StabilizationController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Camera/StabilizationController.swift; sourceTree = "<group>"; };
+		F20000030000000000000001 /* CameraSessionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Camera/CameraSessionManager.swift; sourceTree = "<group>"; };
+		F20000040000000000000001 /* LiveFilteredPreviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Views/LiveFilteredPreviewView.swift; sourceTree = "<group>"; };
+		F20000050000000000000001 /* CameraMainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Views/CameraMainView.swift; sourceTree = "<group>"; };
+		F20000060000000000000001 /* PhotoLabEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Views/PhotoLabEditorView.swift; sourceTree = "<group>"; };
+		F20000080000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = iOSApp/Info.plist; sourceTree = "<group>"; };
+		F20000090000000000000001 /* CapturedPhotoStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Camera/CapturedPhotoStore.swift; sourceTree = "<group>"; };
+		F20000100000000000000001 /* PhotoGalleryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Views/PhotoGalleryView.swift; sourceTree = "<group>"; };
+		F20000120000000000000001 /* PresetPickerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Views/PresetPickerSheet.swift; sourceTree = "<group>"; };
+		F20000110000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = iOSApp/Assets.xcassets; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		B00000020000000000000001 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A30000010000000000000001 /* GRFilmCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		G00000010000000000000001 = {
+			isa = PBXGroup;
+			children = (
+				G00000020000000000000001 /* iOSApp */,
+				G00000040000000000000001 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		G00000020000000000000001 /* iOSApp */ = {
+			isa = PBXGroup;
+			children = (
+				F20000010000000000000001 /* GRFilmCameraApp.swift */,
+				F20000020000000000000001 /* StabilizationController.swift */,
+				F20000030000000000000001 /* CameraSessionManager.swift */,
+				F20000090000000000000001 /* CapturedPhotoStore.swift */,
+				F20000040000000000000001 /* LiveFilteredPreviewView.swift */,
+				F20000050000000000000001 /* CameraMainView.swift */,
+				F20000060000000000000001 /* PhotoLabEditorView.swift */,
+				F20000100000000000000001 /* PhotoGalleryView.swift */,
+				F20000120000000000000001 /* PresetPickerSheet.swift */,
+				F20000110000000000000001 /* Assets.xcassets */,
+				F20000080000000000000001 /* Info.plist */,
+			);
+			name = iOSApp;
+			sourceTree = "<group>";
+		};
+		G00000040000000000000001 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				F00000010000000000000001 /* GRFilmCamera.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		T00000010000000000000001 /* GRFilmCamera */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C00000020000000000000001 /* Build configuration list for PBXNativeTarget "GRFilmCamera" */;
+			buildPhases = (
+				B00000010000000000000001 /* Sources */,
+				B00000020000000000000001 /* Frameworks */,
+				B00000030000000000000001 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = GRFilmCamera;
+			packageProductDependencies = (
+				P30000010000000000000001 /* GRFilmCore */,
+			);
+			productName = GRFilmCamera;
+			productReference = F00000010000000000000001 /* GRFilmCamera.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		P00000010000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					T00000010000000000000001 = {
+						CreatedOnToolsVersion = 16.0;
+						DevelopmentTeam = 9SK9K2BH23;
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = C00000010000000000000001 /* Build configuration list for PBXProject "GRFilmCamera" */;
+			compatibilityVersion = "Xcode 15.0";
+			developmentRegion = zh_CN;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				zh_CN,
+			);
+			mainGroup = G00000010000000000000001;
+			packageReferences = (
+				X30000010000000000000001 /* XCLocalSwiftPackageReference "." */,
+			);
+			productRefGroup = G00000040000000000000001 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				T00000010000000000000001 /* GRFilmCamera */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		B00000030000000000000001 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A20000100000000000000001 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		B00000010000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A20000010000000000000001 /* GRFilmCameraApp.swift in Sources */,
+				A20000020000000000000001 /* StabilizationController.swift in Sources */,
+				A20000030000000000000001 /* CameraSessionManager.swift in Sources */,
+				A20000080000000000000001 /* CapturedPhotoStore.swift in Sources */,
+				A20000040000000000000001 /* LiveFilteredPreviewView.swift in Sources */,
+				A20000050000000000000001 /* CameraMainView.swift in Sources */,
+				A20000060000000000000001 /* PhotoLabEditorView.swift in Sources */,
+				A20000090000000000000001 /* PhotoGalleryView.swift in Sources */,
+				A20000110000000000000001 /* PresetPickerSheet.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		C10000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		C10000020000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_NO_COMMON_BLOCKS = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 6.0;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		C20000010000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 9SK9K2BH23;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = iOSApp/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jarvislu.grfilmcamera;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = NO;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		C20000020000000000000001 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 9SK9K2BH23;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = iOSApp/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jarvislu.grfilmcamera;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = NO;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		C00000010000000000000001 /* Build configuration list for PBXProject "GRFilmCamera" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C10000010000000000000001 /* Debug */,
+				C10000020000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C00000020000000000000001 /* Build configuration list for PBXNativeTarget "GRFilmCamera" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C20000010000000000000001 /* Debug */,
+				C20000020000000000000001 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		X30000010000000000000001 /* XCLocalSwiftPackageReference "." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = .;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		P30000010000000000000001 /* GRFilmCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = X30000010000000000000001 /* XCLocalSwiftPackageReference "." */;
+			productName = GRFilmCore;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = P00000010000000000000001 /* Project object */;
+}

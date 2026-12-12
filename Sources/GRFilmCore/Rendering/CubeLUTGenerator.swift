@@ -1,0 +1,567 @@
+import Foundation
+import simd
+
+/// 3D LUT 色彩空间定义（App 内默认 Display P3 广色域以匹配 iPhone 传感器与屏幕；导出通用 `.cube` 时可选 sRGB）
+public enum LUTColorSpace: String, Codable, Sendable {
+    case displayP3
+    case sRGB
+}
+
+/// 纯原生 Swift SIMD 色彩科学解算器与 33³ 3D LUT (.cube / CoreImage Float32 Cube) 烘焙器
+///
+/// 管线全部在物理线性光与 OKLab 感知均匀空间中完成：
+/// 1. EOTF 线性解码（Display P3 / sRGB）
+/// 2. 线性曝光补偿 + 亮度守恒指数白平衡
+/// 3. 行和归一化 3x3 基底矩阵 + 软色域底座保护
+/// 4. C¹ 光滑单调高光肩部压缩（附带胶片感高光自然去饱和）
+/// 5. OKLab 感知空间：C² 平滑三原色色相校准、软上限 DIR 耦合纯度、富士 Color Chrome 密度、
+///    严格单调幂次 S 影调曲线 + 暗部趾部 + 黑位锚点、理光 Luma 耦合饱和度、纯黑纯白收敛分离色调
+/// 6. 恒定明度与色相的 OKLab 色域边界回缩（杜绝通道硬截断色块与色相漂移）
+public enum CubeLUTGenerator {
+    public static let defaultDimension: Int = 33
+    public static let previewDimension: Int = 17
+
+    // MARK: - 精确色度与 OKLab 变换矩阵
+    private static let srgbLumaWeights = SIMD3<Float>(0.21263901, 0.71516868, 0.07219232)
+    private static let p3LumaWeights   = SIMD3<Float>(0.22897456, 0.69173852, 0.07928691)
+
+    // sRGB Linear -> LMS (Björn Ottosson exact OKLab M1)
+    private static let m1SRGB_R = SIMD3<Float>(0.4122214708, 0.5363325363, 0.0514459929)
+    private static let m1SRGB_G = SIMD3<Float>(0.2119034982, 0.6806995451, 0.1073969566)
+    private static let m1SRGB_B = SIMD3<Float>(0.0883024619, 0.2817188376, 0.6299787005)
+
+    // LMS -> sRGB Linear (M1_srgb⁻¹)
+    private static let m1SRGBInv_R = SIMD3<Float>( 4.0767416621, -3.3077115913,  0.2309699292)
+    private static let m1SRGBInv_G = SIMD3<Float>(-1.2684380046,  2.6097574011, -0.3413193965)
+    private static let m1SRGBInv_B = SIMD3<Float>(-0.0041960863, -0.7034186147,  1.7076147010)
+
+    // Display P3 Linear -> LMS (exact M1_srgb * M_P3_to_sRGB, row sums = 1.0)
+    private static let m1P3_R = SIMD3<Float>(0.4813798544, 0.4621183697, 0.0565017758)
+    private static let m1P3_G = SIMD3<Float>(0.2288319449, 0.6532168128, 0.1179512422)
+    private static let m1P3_B = SIMD3<Float>(0.0839457557, 0.2241652689, 0.6918889754)
+
+    // LMS -> Display P3 Linear (exact M1_p3⁻¹)
+    private static let m1P3Inv_R = SIMD3<Float>( 3.1277689867, -2.2571357955,  0.1293668086)
+    private static let m1P3Inv_G = SIMD3<Float>(-1.0910090474,  2.4133317583, -0.3223227107)
+    private static let m1P3Inv_B = SIMD3<Float>(-0.0260108132, -0.5080413257,  1.5340521389)
+
+    // cbrt(LMS) -> OKLab (M2)
+    private static let m2_L = SIMD3<Float>(0.2104542553,  0.7936177850, -0.0040720468)
+    private static let m2_a = SIMD3<Float>(1.9779984951, -2.4285922050,  0.4505937099)
+    private static let m2_b = SIMD3<Float>(0.0259040371,  0.7827717662, -0.8086757660)
+
+    // OKLab -> cbrt(LMS) (M2⁻¹)
+    private static let m2Inv_l = SIMD3<Float>(1.0,  0.3963377774,  0.2158037573)
+    private static let m2Inv_m = SIMD3<Float>(1.0, -0.1055613458, -0.0638541728)
+    private static let m2Inv_s = SIMD3<Float>(1.0, -0.0894841775, -1.2914855480)
+
+    // OKLab 三原色色相中心角（弧度）
+    private static let redHueCenter: Float   =  0.5054  // +29.0°
+    private static let greenHueCenter: Float =  2.5420  // +145.6°
+    private static let blueHueCenter: Float  = -1.6746  // -95.9°
+    private static let hueLobeHalfWidth: Float = 1.32   // ±75.6° 平滑余弦瓣
+
+    @inline(__always)
+    private static func decodeTransferScalar(_ v: Float) -> Float {
+        let x = max(0.0, v)
+        return x <= 0.04045 ? (x / 12.92) : powf((x + 0.055) / 1.055, 2.4)
+    }
+
+    @inline(__always)
+    private static func encodeTransferScalar(_ v: Float) -> Float {
+        let x = max(0.0, min(1.0, v))
+        return x <= 0.0031308 ? (12.92 * x) : (1.055 * powf(x, 1.0 / 2.4) - 0.055)
+    }
+
+    // MARK: - Transfer Curve (sRGB & Display P3 共用相同 EOTF/OETF)
+    @inline(__always)
+    public static func srgbToLinear(_ c: SIMD3<Float>) -> SIMD3<Float> {
+        SIMD3<Float>(decodeTransferScalar(c.x), decodeTransferScalar(c.y), decodeTransferScalar(c.z))
+    }
+
+    @inline(__always)
+    public static func linearToSRGB(_ c: SIMD3<Float>) -> SIMD3<Float> {
+        SIMD3<Float>(encodeTransferScalar(c.x), encodeTransferScalar(c.y), encodeTransferScalar(c.z))
+    }
+
+    // MARK: - Linear RGB <-> OKLab
+    @inline(__always)
+    private static func linearToOKLab(_ rgb: SIMD3<Float>, space: LUTColorSpace) -> SIMD3<Float> {
+        let l: Float
+        let m: Float
+        let s: Float
+        switch space {
+        case .displayP3:
+            l = max(0.0, simd_dot(m1P3_R, rgb))
+            m = max(0.0, simd_dot(m1P3_G, rgb))
+            s = max(0.0, simd_dot(m1P3_B, rgb))
+        case .sRGB:
+            l = max(0.0, simd_dot(m1SRGB_R, rgb))
+            m = max(0.0, simd_dot(m1SRGB_G, rgb))
+            s = max(0.0, simd_dot(m1SRGB_B, rgb))
+        }
+        let lmsCbrt = SIMD3<Float>(cbrtf(l), cbrtf(m), cbrtf(s))
+        return SIMD3<Float>(
+            simd_dot(m2_L, lmsCbrt),
+            simd_dot(m2_a, lmsCbrt),
+            simd_dot(m2_b, lmsCbrt)
+        )
+    }
+
+    @inline(__always)
+    private static func oklabToLinear(_ lab: SIMD3<Float>, space: LUTColorSpace) -> SIMD3<Float> {
+        let l_ = simd_dot(m2Inv_l, lab)
+        let m_ = simd_dot(m2Inv_m, lab)
+        let s_ = simd_dot(m2Inv_s, lab)
+        let lms = SIMD3<Float>(l_ * l_ * l_, m_ * m_ * m_, s_ * s_ * s_)
+        switch space {
+        case .displayP3:
+            return SIMD3<Float>(
+                simd_dot(m1P3Inv_R, lms),
+                simd_dot(m1P3Inv_G, lms),
+                simd_dot(m1P3Inv_B, lms)
+            )
+        case .sRGB:
+            return SIMD3<Float>(
+                simd_dot(m1SRGBInv_R, lms),
+                simd_dot(m1SRGBInv_G, lms),
+                simd_dot(m1SRGBInv_B, lms)
+            )
+        }
+    }
+
+    /// 恒定明度与色相的 OKLab 色域边界软回缩：若线性 RGB 越界 [0, 1]，沿 (L, h) 方向二分收缩彩度 C，彻底消除色相偏移与硬切色块
+    @inline(__always)
+    private static func oklabToGamutMappedLinear(_ lab: SIMD3<Float>, space: LUTColorSpace) -> SIMD3<Float> {
+        let clampedL = min(1.0, max(0.0, lab.x))
+        let candidate = SIMD3<Float>(clampedL, lab.y, lab.z)
+        let direct = oklabToLinear(candidate, space: space)
+        let minDirect = min(direct.x, min(direct.y, direct.z))
+        let maxDirect = max(direct.x, max(direct.y, direct.z))
+        if minDirect >= 0.0 && maxDirect <= 1.0 {
+            return direct
+        }
+
+        // 在恒定明度 L 下将彩度 (a, b) 按比例 s ∈ [0, 1] 收缩回色域内（10 步二分达 10-bit 丝滑精度）
+        var lo: Float = 0.0
+        var hi: Float = 1.0
+        var best = SIMD3<Float>(repeating: clampedL * clampedL * clampedL)
+        for _ in 0..<10 {
+            let mid = (lo + hi) * 0.5
+            let trial = oklabToLinear(SIMD3<Float>(clampedL, lab.y * mid, lab.z * mid), space: space)
+            let mn = min(trial.x, min(trial.y, trial.z))
+            let mx = max(trial.x, max(trial.y, trial.z))
+            if mn >= -1e-5 && mx <= 1.0 + 1e-5 {
+                lo = mid
+                best = trial
+            } else {
+                hi = mid
+            }
+        }
+        return simd_clamp(best, .zero, SIMD3<Float>(repeating: 1.0))
+    }
+
+    // MARK: - 预编译配方常量（移出 33³ 循环以加速烘焙）
+    private struct CompiledRecipe {
+        let space: LUTColorSpace
+        let lumaWeights: SIMD3<Float>
+        let exposureGain: Float
+        let wbGain: SIMD3<Float>
+        let hasWB: Bool
+        let matrix: ColorMatrix3x3
+        let hasMatrix: Bool
+        let redHueShift: Float
+        let greenHueShift: Float
+        let blueHueShift: Float
+        let hasHueShift: Bool
+        let dirCouplerPurity: Float
+        let colorChromeDensity: Float
+        let highlightRollOff: Float
+        let contrast: Float
+        let shadowToe: Float
+        let whitePoint: Float
+        let blackFloorLift: Float
+        let baseSaturation: Float
+        let midtoneSaturationBoost: Float
+        let shadowTintAB: SIMD2<Float>
+        let highlightTintAB: SIMD2<Float>
+        let splitBalance: Float
+        let hasSplitTone: Bool
+        let isMonochrome: Bool
+        let monoWeights: SIMD3<Float>
+
+        init(recipe: FilmRecipe, space: LUTColorSpace) {
+            self.space = space
+            let lw = (space == .displayP3) ? p3LumaWeights : srgbLumaWeights
+            self.lumaWeights = lw
+            self.exposureGain = exp2(min(2.0, max(-2.0, recipe.exposureEV)))
+
+            // 亮度守恒指数白平衡（正负对称，且调节 Tint/Temp 不会改变中性灰明度）
+            let hasWB = abs(recipe.wbTemperatureShift) > 1e-4 || abs(recipe.wbTintShift) > 1e-4
+            self.hasWB = hasWB
+            if hasWB {
+                let t = min(1.0, max(-1.0, recipe.wbTemperatureShift))
+                let g = min(1.0, max(-1.0, recipe.wbTintShift))
+                let raw = SIMD3<Float>(
+                    exp2(t * 0.26 + g * 0.08),
+                    exp2(-g * 0.14),
+                    exp2(-t * 0.26 + g * 0.08)
+                )
+                let norm = max(1e-4, simd_dot(raw, lw))
+                self.wbGain = raw / norm
+            } else {
+                self.wbGain = SIMD3<Float>(repeating: 1.0)
+            }
+
+            let normM = recipe.colorMatrix.rowNormalized
+            self.matrix = normM
+            self.hasMatrix = (normM != .identity)
+
+            self.redHueShift = min(1.0, max(-1.0, recipe.redHueShift))
+            self.greenHueShift = min(1.0, max(-1.0, recipe.greenHueShift))
+            self.blueHueShift = min(1.0, max(-1.0, recipe.blueHueShift))
+            self.hasHueShift = abs(redHueShift) > 1e-4 || abs(greenHueShift) > 1e-4 || abs(blueHueShift) > 1e-4
+
+            self.dirCouplerPurity = min(1.0, max(0.0, recipe.dirCouplerPurity))
+            self.colorChromeDensity = min(1.0, max(0.0, recipe.colorChromeDensity))
+            self.highlightRollOff = min(1.0, max(0.0, recipe.highlightRollOff))
+            self.contrast = min(0.95, max(-0.80, recipe.contrast))
+            self.shadowToe = min(0.60, max(-0.60, recipe.shadowToe))
+            self.whitePoint = min(0.25, max(-0.25, recipe.whitePoint))
+            self.blackFloorLift = min(0.12, max(-0.12, recipe.blackFloorLift))
+            self.baseSaturation = min(1.60, max(0.0, recipe.baseSaturation))
+            self.midtoneSaturationBoost = min(0.85, max(-0.50, recipe.midtoneSaturationBoost))
+
+            // 将 RGB 风格的暗部/高光色调偏移映射到纯色度 OKLab (a, b) 向量，彻底不污染明度 L
+            func rgbTintToOKLabAB(_ tint: SIMD3<Float>) -> SIMD2<Float> {
+                guard simd_length(tint) > 1e-5 else { return .zero }
+                let baseMid = SIMD3<Float>(repeating: 0.5)
+                let shifted = simd_clamp(baseMid + tint, .zero, SIMD3<Float>(repeating: 1.0))
+                let labBase = CubeLUTGenerator.linearToOKLab(CubeLUTGenerator.srgbToLinear(baseMid), space: space)
+                let labShift = CubeLUTGenerator.linearToOKLab(CubeLUTGenerator.srgbToLinear(shifted), space: space)
+                return SIMD2<Float>(labShift.y - labBase.y, labShift.z - labBase.z)
+            }
+
+            self.shadowTintAB = rgbTintToOKLabAB(recipe.shadowTint)
+            self.highlightTintAB = rgbTintToOKLabAB(recipe.highlightTint)
+            self.splitBalance = min(0.85, max(0.15, recipe.splitBalance))
+            self.hasSplitTone = simd_length(shadowTintAB) > 1e-5 || simd_length(highlightTintAB) > 1e-5
+
+            self.isMonochrome = recipe.isMonochrome
+            let wSum = max(1e-4, recipe.monoChannelWeights.x + recipe.monoChannelWeights.y + recipe.monoChannelWeights.z)
+            self.monoWeights = simd_max(.zero, recipe.monoChannelWeights) / wSum
+        }
+    }
+
+    // MARK: - 单点色彩管线评估
+    @inline(__always)
+    public static func evaluateColor(
+        srgb input: SIMD3<Float>,
+        recipe: FilmRecipe,
+        colorSpace: LUTColorSpace = .displayP3
+    ) -> SIMD3<Float> {
+        let compiled = CompiledRecipe(recipe: recipe, space: colorSpace)
+        return evaluateColor(encoded: input, compiled: compiled)
+    }
+
+    @inline(__always)
+    private static func evaluateColor(encoded input: SIMD3<Float>, compiled c: CompiledRecipe) -> SIMD3<Float> {
+        // 1. 解码到线性光空间
+        var linear = srgbToLinear(simd_clamp(input, .zero, SIMD3<Float>(repeating: 1.0)))
+
+        // 2. 线性曝光补偿与亮度守恒指数白平衡
+        if abs(c.exposureGain - 1.0) > 1e-4 {
+            linear *= c.exposureGain
+        }
+        if c.hasWB {
+            linear *= c.wbGain
+        }
+
+        // 3. 行和归一化 3x3 基底矩阵 + 软色域底座保护（向亮度收敛，避免硬 max(0) 色块）
+        if c.hasMatrix {
+            let mapped = c.matrix.applyNormalized(to: linear)
+            let minCh = min(mapped.x, min(mapped.y, mapped.z))
+            if minCh < 0.0 {
+                let y = max(0.0, simd_dot(mapped, c.lumaWeights))
+                if y > 1e-6 {
+                    let blend = y / (y - minCh)
+                    linear = SIMD3<Float>(repeating: y) + (mapped - SIMD3<Float>(repeating: y)) * blend
+                } else {
+                    linear = .zero
+                }
+            } else {
+                linear = mapped
+            }
+        }
+
+        // 4. C¹ 连续严格单调高光肩部保护（按峰值通道缩放 + 胶片感高光自然去饱和，绝不偏黄/偏青）
+        let maxLin = max(linear.x, max(linear.y, linear.z))
+        if c.highlightRollOff > 1e-4 && maxLin > 0.55 {
+            let t0: Float = 0.55
+            let u = maxLin - t0
+            let k = c.highlightRollOff * 1.45
+            // g(u) = u / (1 + k*u): g(0)=0, g'(0)=1 精确 C¹ 连续，且严格单调压缩 <= maxLin
+            let compressedMax = t0 + u / (1.0 + k * u)
+            linear *= (compressedMax / maxLin)
+
+            // 模拟真实胶片肩部高光温和去饱和，防止过曝亮部出现生硬色边
+            let desat = smoothstep(0.75, 1.35, maxLin) * c.highlightRollOff * 0.28
+            let lumaHi = simd_dot(linear, c.lumaWeights)
+            linear = linear + (SIMD3<Float>(repeating: lumaHi) - linear) * desat
+        }
+
+        // 若因正曝光仍超过 1.0，做温和软肩压缩而不是硬裁切，保住亮部层次
+        let postMax = max(linear.x, max(linear.y, linear.z))
+        if postMax > 1.0 {
+            let over = postMax - 0.85
+            let softMax = 0.85 + over / (1.0 + over * 2.2)
+            let target = min(1.0, softMax)
+            linear *= (target / postMax)
+        }
+
+        // 5. 黑白模式：在线性光空间模拟彩色光学滤镜（如红镜压暗蓝天），再走严格单调影调曲线
+        if c.isMonochrome {
+            let linMono = min(1.0, max(0.0, simd_dot(linear, c.monoWeights)))
+            let percL = linearToSRGB(SIMD3<Float>(repeating: linMono)).x
+            let mapped = applyMonotonicToneCurve(
+                percL,
+                contrast: c.contrast,
+                shadowToe: c.shadowToe,
+                whitePoint: c.whitePoint,
+                blackFloorLift: c.blackFloorLift
+            )
+            return SIMD3<Float>(repeating: mapped)
+        }
+
+        // 6. 转入 OKLab 感知均匀空间进行色相、密度、影调与饱和度精细塑形
+        var lab = linearToOKLab(simd_max(.zero, linear), space: c.space)
+        var L = min(1.0, max(0.0, lab.x))
+        var a = lab.y
+        var b = lab.z
+        var chroma = hypotf(a, b)
+
+        // 6a. C² 光滑余弦瓣三原色色相校准（保持 L 与 C 严格不变，对中性灰 C=0 零影响，零折痕）
+        if c.hasHueShift && chroma > 1e-5 {
+            let h = atan2f(b, a)
+            let wR = raisedCosineHueWeight(h, center: redHueCenter)
+            let wG = raisedCosineHueWeight(h, center: greenHueCenter)
+            let wB = raisedCosineHueWeight(h, center: blueHueCenter)
+            // 符号约定：+红偏暖橙(+Δh)，+绿偏暖黄绿(-Δh)，+蓝偏理光青蓝(-Δh)
+            let deltaH = (c.redHueShift * wR - c.greenHueShift * wG - c.blueHueShift * wB) * 0.34
+            if abs(deltaH) > 1e-5 {
+                let cosD = cosf(deltaH)
+                let sinD = sinf(deltaH)
+                let na = a * cosD - b * sinD
+                let nb = a * sinD + b * cosD
+                a = na
+                b = nb
+            }
+        }
+
+        // 6b. 柯达 DIR 层间耦合纯度（软饱和度上限，只提纯中低饱和色而不把高饱和色拉爆）
+        if c.dirCouplerPurity > 1e-4 && chroma > 1e-5 {
+            let boost = 1.0 + c.dirCouplerPurity * 0.38 * expf(-chroma * 5.0)
+            a *= boost
+            b *= boost
+            chroma *= boost
+        }
+
+        // 6c. 富士 Color Chrome 色彩密度（高饱和红/橙/蓝区域自然压实明度，呈现油润胶片密度）
+        if c.colorChromeDensity > 1e-4 && chroma > 0.03 {
+            let h = atan2f(b, a)
+            let rbEmphasis = max(raisedCosineHueWeight(h, center: redHueCenter),
+                                 raisedCosineHueWeight(h, center: blueHueCenter))
+            let chromaWeight = smoothstep(0.04, 0.24, chroma)
+            let darken = 1.0 - c.colorChromeDensity * 0.18 * chromaWeight * (0.60 + 0.40 * rbEmphasis)
+            L *= max(0.74, darken)
+        }
+
+        // 6d. 严格单调影调曲线：在感知 Display P3/sRGB 亮度域 P = oetf(L³) 上映射，
+        // 保证 0.50 锚点精准对齐感知中灰，且 blackFloorLift=0.025 精确对应 2.5% D_min 柔黑底座
+        let linL = L * L * L
+        let percL = encodeTransferScalar(linL)
+        let mappedPercL = applyMonotonicToneCurve(
+            percL,
+            contrast: c.contrast,
+            shadowToe: c.shadowToe,
+            whitePoint: c.whitePoint,
+            blackFloorLift: c.blackFloorLift
+        )
+        let mappedL = cbrtf(max(0.0, decodeTransferScalar(mappedPercL)))
+
+        // 影调变化时的温和色度联动（高光自然减饱和，暗部受保护不放大色噪）
+        let shadowChromaGuard = smoothstep(0.03, 0.18, percL)
+        let lumaRatio = min(1.16, max(0.86, (mappedL + 0.08) / (L + 0.08)))
+        let toneChromaFactor = 1.0 + (lumaRatio - 1.0) * shadowChromaGuard
+        let highlightDesat = 1.0 - 0.24 * smoothstep(0.84, 1.0, mappedPercL)
+
+        // 6e. 理光 POSI 亮度驱动饱和度：S(P) = baseSat * (1 + midtoneBoost * 4 * P * (1 - P))
+        let midtoneBell = 4.0 * mappedPercL * (1.0 - mappedPercL)
+        let effectiveSat = max(0.0, c.baseSaturation * (1.0 + c.midtoneSaturationBoost * midtoneBell))
+        let totalChromaScale = effectiveSat * toneChromaFactor * highlightDesat
+
+        a *= totalChromaScale
+        b *= totalChromaScale
+
+        // 6f. 冷暖分离色调（在纯黑 P≈0 和纯白 P≈1 处完全归零，绝不染脏黑白两极）
+        if c.hasSplitTone {
+            let shadowWeight = (1.0 - smoothstep(0.0, c.splitBalance, mappedPercL)) * smoothstep(0.04, 0.22, mappedPercL)
+            let highlightWeight = smoothstep(c.splitBalance, 1.0, mappedPercL) * (1.0 - smoothstep(0.86, 1.0, mappedPercL))
+            a += c.shadowTintAB.x * shadowWeight + c.highlightTintAB.x * highlightWeight
+            b += c.shadowTintAB.y * shadowWeight + c.highlightTintAB.y * highlightWeight
+        }
+
+        lab = SIMD3<Float>(mappedL, a, b)
+
+        // 7. 恒定明度与色相的 OKLab 色域边界回缩 -> 线性 RGB -> OETF 编码
+        let mappedLinear = oklabToGamutMappedLinear(lab, space: c.space)
+        return linearToSRGB(mappedLinear)
+    }
+
+    // MARK: - 严格单调 C¹ 光滑影调曲线（数学保证任意合法滑块组合绝不反转、黑白点独立且平滑）
+    @inline(__always)
+    public static func applyMonotonicToneCurve(
+        _ xInput: Float,
+        contrast: Float,
+        shadowToe: Float,
+        whitePoint: Float = 0.0,
+        blackFloorLift: Float
+    ) -> Float {
+        let x = min(1.0, max(0.0, xInput))
+
+        // 1. 幂次对称 S 曲线（在 pivot=0.5 处 C¹ 连续，任意 p > 0 严格单调递增）
+        let c = min(0.95, max(-0.80, contrast))
+        let p = exp2(c * 0.78)
+        let sCurve: Float
+        if x <= 0.5 {
+            sCurve = 0.5 * powf(2.0 * x, p)
+        } else {
+            sCurve = 1.0 - 0.5 * powf(2.0 * (1.0 - x), p)
+        }
+        // 混入 8% 线性底保底斜率，防止极高对比度时暗部死黑平切
+        var y = 0.08 * x + 0.92 * sCurve
+
+        // 2. 暗部趾部局部指数调整：y^(1 + k*(1-y)^2) 在 k ∈ [-0.22, +0.22] 内全区间严格单调递增
+        if abs(shadowToe) > 1e-4 && y > 1e-6 && y < 1.0 - 1e-6 {
+            let k = min(0.60, max(-0.60, shadowToe)) * 0.34
+            let oneMinusY = 1.0 - y
+            let exponent = 1.0 + k * oneMinusY * oneMinusY
+            y = powf(y, exponent)
+        }
+
+        // 3. 白点锚点（仅影响亮部与白场上限，纯黑 y=0 严格不动且全区间导数恒 > 0）
+        let wp = min(0.25, max(-0.25, whitePoint))
+        if wp > 1e-5 {
+            // 正白点：线性抬升亮部并用 C¹ 双曲正切软肩平滑收敛至 1.0（清亮通透不生硬截断）
+            let boosted = y * (1.0 + wp * 0.85)
+            if boosted > 0.78 {
+                let over = boosted - 0.78
+                y = 0.78 + 0.22 * tanhf(over / 0.22)
+            } else {
+                y = boosted
+            }
+        } else if wp < -1e-5 {
+            // 负白点：柔和压低纸白上限，y - c*y^2.5 导数 1 - 2.5*c*y^1.5 >= 0.70 > 0
+            let drop = min(0.12, (-wp) * 0.48)
+            y = y - drop * powf(y, 2.5)
+        }
+
+        // 4. 黑点锚点：正值轻抬胶片柔黑 D_min，负值柔和压深黑场而保持 f(0)=0、严格单调
+        let floorVal = min(0.12, max(-0.12, blackFloorLift))
+        if floorVal > 1e-5 {
+            y = floorVal + y * (1.0 - floorVal)
+        } else if floorVal < -1e-5 {
+            let depth = -floorVal
+            let oneMinusY = 1.0 - y
+            // y * (1 - d * (1-y)^2.4)，d <= 0.60 时全区间导数恒 >= 0.40 > 0
+            let d = min(0.60, depth * 5.0)
+            y = y * (1.0 - d * powf(oneMinusY, 2.4))
+        }
+
+        return min(1.0, max(0.0, y))
+    }
+
+    @inline(__always)
+    private static func raisedCosineHueWeight(_ angle: Float, center: Float) -> Float {
+        var diff = angle - center
+        let twoPi: Float = 2.0 * .pi
+        while diff > .pi { diff -= twoPi }
+        while diff < -.pi { diff += twoPi }
+        let absDiff = abs(diff)
+        guard absDiff < hueLobeHalfWidth else { return 0.0 }
+        let c = cosf((absDiff / hueLobeHalfWidth) * (.pi * 0.5))
+        return c * c
+    }
+
+    @inline(__always)
+    private static func smoothstep(_ edge0: Float, _ edge1: Float, _ x: Float) -> Float {
+        let denom = max(1e-5, edge1 - edge0)
+        let t = min(1.0, max(0.0, (x - edge0) / denom))
+        return t * t * (3.0 - 2.0 * t)
+    }
+
+    // MARK: - 3D LUT 烘焙与导出
+    public static func bakeCoreImageCubeData(
+        recipe: FilmRecipe,
+        dimension: Int = defaultDimension,
+        colorSpace: LUTColorSpace = .displayP3
+    ) -> Data {
+        let n = max(8, dimension)
+        let totalFloats = n * n * n * 4
+        var buffer = [Float](repeating: 1.0, count: totalFloats)
+        let scale = 1.0 / Float(n - 1)
+        let compiled = CompiledRecipe(recipe: recipe, space: colorSpace)
+
+        var offset = 0
+        for bIndex in 0..<n {
+            let b = Float(bIndex) * scale
+            for gIndex in 0..<n {
+                let g = Float(gIndex) * scale
+                for rIndex in 0..<n {
+                    let r = Float(rIndex) * scale
+                    let mapped = evaluateColor(encoded: SIMD3<Float>(r, g, b), compiled: compiled)
+                    buffer[offset]     = mapped.x
+                    buffer[offset + 1] = mapped.y
+                    buffer[offset + 2] = mapped.z
+                    buffer[offset + 3] = 1.0
+                    offset += 4
+                }
+            }
+        }
+
+        return buffer.withUnsafeBufferPointer { Data(buffer: $0) }
+    }
+
+    public static func exportAdobeCubeString(
+        title: String,
+        recipe: FilmRecipe,
+        dimension: Int = defaultDimension,
+        colorSpace: LUTColorSpace = .sRGB
+    ) -> String {
+        let n = max(8, dimension)
+        let scale = 1.0 / Float(n - 1)
+        let sanitizedTitle = title.replacingOccurrences(of: "\"", with: "'")
+        let compiled = CompiledRecipe(recipe: recipe, space: colorSpace)
+
+        var lines: [String] = []
+        lines.reserveCapacity(n * n * n + 8)
+        lines.append("# Generated by GRFilmCamera Native Swift Color Engine (\(colorSpace.rawValue))")
+        lines.append("TITLE \"\(sanitizedTitle)\"")
+        lines.append("LUT_3D_SIZE \(n)")
+        lines.append("DOMAIN_MIN 0.0 0.0 0.0")
+        lines.append("DOMAIN_MAX 1.0 1.0 1.0")
+
+        for bIndex in 0..<n {
+            let b = Float(bIndex) * scale
+            for gIndex in 0..<n {
+                let g = Float(gIndex) * scale
+                for rIndex in 0..<n {
+                    let r = Float(rIndex) * scale
+                    let mapped = evaluateColor(encoded: SIMD3<Float>(r, g, b), compiled: compiled)
+                    lines.append(String(format: "%.6f %.6f %.6f", mapped.x, mapped.y, mapped.z))
+                }
+            }
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+}
