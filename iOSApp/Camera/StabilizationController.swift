@@ -169,7 +169,7 @@ public enum StabilizationController {
                 expectsProRAW = false
             }
 
-        case .heif:
+        case .heif, .jpeg:
             settings = AVCapturePhotoSettings(format: processedFormat)
             expectsRAW = false
             expectsProRAW = false

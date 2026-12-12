@@ -190,7 +190,7 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
             "Engine: \(recipe.pipeline.asciiIdentifier)",
             "Format: \(captureFormat.shortBadge) (\(qualityMode.shortBadge))"
         ]
-        if captureFormat != .heif, let rawMode = rawDevelopMode {
+        if captureFormat.isRAW, let rawMode = rawDevelopMode {
             segments.append("RAW: \(rawMode.asciiIdentifier)")
         }
 

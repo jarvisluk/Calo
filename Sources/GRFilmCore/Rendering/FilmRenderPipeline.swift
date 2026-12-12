@@ -757,7 +757,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         var resolvedMeta = captureMetadata ?? PhotoCaptureMetadata(
             presetName: preset.name,
             recipe: preset.recipe,
-            captureFormat: isProRAW ? .proRAW : (isRAW ? .bayerRAW : .heif),
+            captureFormat: isProRAW ? .proRAW : (isRAW ? .bayerRAW : (exportFormat == .jpeg ? .jpeg : .heif)),
             softwareCropFactor: zoomPostProcess.cropFactor,
             colorSpaceName: lutColorSpace == .displayP3 ? "Display P3" : "sRGB",
             hdrMode: finalIsHDR ? hdrMode : .off,

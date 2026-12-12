@@ -30,17 +30,17 @@ public struct CameraSettingsSheetView: View {
                         }
                     }
 
-                    if camera.captureConfig.formatMode != .heif {
+                    if camera.captureConfig.formatMode.isRAW {
                         Picker(L10n.tr("settings.raw_develop"), selection: rawDevelopModeBinding) {
                             ForEach(RAWDevelopMode.allCases, id: \.self) { mode in
                                 Text(mode.displayTitle).tag(mode)
                             }
                         }
-                    }
 
-                    Picker(L10n.tr("settings.export_format"), selection: exportFormatBinding) {
-                        ForEach(PhotoExportFormat.allCases, id: \.self) { format in
-                            Text(format.displayTitle).tag(format)
+                        Picker(L10n.tr("settings.raw_output_format"), selection: exportFormatBinding) {
+                            ForEach(PhotoExportFormat.allCases, id: \.self) { format in
+                                Text(format.displayTitle).tag(format)
+                            }
                         }
                     }
 
@@ -334,7 +334,7 @@ public struct CameraSettingsSheetView: View {
 
     private func isFormatSupported(_ mode: CaptureFormatMode) -> Bool {
         switch mode {
-        case .heif: return true
+        case .heif, .jpeg: return true
         case .proRAW: return camera.telemetry.supportsProRAW
         case .bayerRAW: return camera.telemetry.supportsBayerRAW
         }

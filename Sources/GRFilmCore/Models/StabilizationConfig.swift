@@ -3,12 +3,18 @@ import CoreGraphics
 
 public enum CaptureFormatMode: String, Codable, CaseIterable, Sendable {
     case heif = "HEIF"
+    case jpeg = "JPG"
     case proRAW = "ProRAW"
     case bayerRAW = "RAW"
+
+    public var isRAW: Bool {
+        self == .proRAW || self == .bayerRAW
+    }
 
     public var shortBadge: String {
         switch self {
         case .heif: return "HEIF"
+        case .jpeg: return "JPG"
         case .proRAW: return "ProRAW"
         case .bayerRAW: return "RAW"
         }
@@ -17,6 +23,7 @@ public enum CaptureFormatMode: String, Codable, CaseIterable, Sendable {
     public var displayTitle: String {
         switch self {
         case .heif: return CoreL10n.tr("format.heif")
+        case .jpeg: return CoreL10n.tr("format.jpeg")
         case .proRAW: return CoreL10n.tr("format.proraw")
         case .bayerRAW: return CoreL10n.tr("format.bayer_raw")
         }
@@ -467,6 +474,14 @@ public struct CapturePipelineConfig: Codable, Equatable, Sendable {
         self.showHistogram = showHistogram
         self.histogramMode = histogramMode
         self.rawDevelopMode = rawDevelopMode
+    }
+
+    public var effectiveExportFormat: PhotoExportFormat {
+        switch formatMode {
+        case .heif: return .heic
+        case .jpeg: return .jpeg
+        case .proRAW, .bayerRAW: return exportFormat
+        }
     }
 
     private enum CodingKeys: String, CodingKey {

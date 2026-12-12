@@ -503,7 +503,7 @@ public struct CameraMainView: View {
     }
 
     private var nativeTopBar: some View {
-        let isRaw = camera.captureConfig.formatMode != .heif
+        let isRaw = camera.captureConfig.formatMode.isRAW
         let isEVModified = abs(camera.exposureBias) >= 0.05
         let isEVSelected = (selectedControl == .brightness && !isTwoDPanelExpanded)
         let superSamplingEnabled = camera.captureConfig.superSamplingZoomEnabled
@@ -2261,7 +2261,7 @@ public struct CameraMainView: View {
 
     private func isFormatSupported(_ mode: CaptureFormatMode) -> Bool {
         switch mode {
-        case .heif: return true
+        case .heif, .jpeg: return true
         case .proRAW: return camera.telemetry.supportsProRAW
         case .bayerRAW: return camera.telemetry.supportsBayerRAW
         }

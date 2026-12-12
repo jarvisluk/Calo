@@ -1,4 +1,5 @@
 "format.heif" = "HEIF";
+"format.jpeg" = "JPG";
 "format.proraw" = "Apple ProRAW";
 "format.bayer_raw" = "Bayer RAW";
 "raw_develop.clean_filmic" = "Clean Filmic";

@@ -2408,6 +2408,35 @@
         }
       }
     },
+    "settings.raw_output_format": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RAW Output"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RAW 成片格式"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RAW 成片格式"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RAW 書き出し形式"
+          }
+        }
+      }
+    },
     "settings.quality": {
       "extractionState": "manual",
       "localizations": {

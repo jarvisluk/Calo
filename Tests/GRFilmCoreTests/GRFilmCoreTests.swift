@@ -1351,12 +1351,22 @@ struct GRFilmCoreTests {
         #expect(decodedLegacy.exportFormat == .heic)
 
         var jpegConfig = CapturePipelineConfig()
-        jpegConfig.exportFormat = .jpeg
+        jpegConfig.formatMode = .jpeg
+        jpegConfig.exportFormat = .heic
         let encoded = try JSONEncoder().encode(jpegConfig)
         let roundTripped = try JSONDecoder().decode(CapturePipelineConfig.self, from: encoded)
-        #expect(roundTripped.exportFormat == .jpeg)
-        #expect(roundTripped.exportFormat.fileExtension == "jpg")
-        #expect(roundTripped.exportFormat.shortBadge == "JPG")
+        #expect(roundTripped.formatMode == .jpeg)
+        #expect(roundTripped.formatMode.shortBadge == "JPG")
+        #expect(!roundTripped.formatMode.isRAW)
+        #expect(roundTripped.effectiveExportFormat == .jpeg)
+
+        var heifConfig = CapturePipelineConfig(formatMode: .heif, exportFormat: .jpeg)
+        #expect(heifConfig.effectiveExportFormat == .heic)
+        heifConfig.formatMode = .proRAW
+        #expect(heifConfig.formatMode.isRAW)
+        #expect(heifConfig.effectiveExportFormat == .jpeg)
+        #expect(PhotoExportFormat.jpeg.fileExtension == "jpg")
+        #expect(PhotoExportFormat.jpeg.shortBadge == "JPG")
     }
 
     @Test("端到端 JPG 直出（SDR 与 HDR Gain Map）与按需 HEIC→JPG 导出完整保留 Display P3、EXIF/GPS 与直通特性")
