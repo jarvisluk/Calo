@@ -183,15 +183,25 @@ public final class CameraSessionManager: NSObject {
             self.videoThreadState.withLock { $0.locationStatus = desc }
         }
 
-        if let latest = resolvedStore.latestItem {
-            self.lastCaptureFilename = latest.masterFilename
-            Task { [weak self] in
-                guard let self else { return }
-                let thumb = await resolvedStore.loadBakedImageAsync(for: latest, maxPixelSize: 160)
-                let master = await resolvedStore.loadMasterCGImageAsync(for: latest, maxPixelSize: 2048)
-                self.lastGradedThumbnail = thumb
-                self.lastMasterCGImage = master
-            }
+        refreshLatestCapturePreviewFromStore()
+    }
+
+    /// 当用户在内置相册中重冲或删除照片后同步刷新主界面快门区缩略图与默认参考底片
+    public func refreshLatestCapturePreviewFromStore() {
+        guard let latest = captureStore.latestItem else {
+            lastCaptureFilename = nil
+            lastGradedThumbnail = nil
+            lastMasterCGImage = nil
+            return
+        }
+        lastCaptureFilename = latest.masterFilename
+        let store = captureStore
+        Task { [weak self] in
+            guard let self else { return }
+            let thumb = await store.loadBakedImageAsync(for: latest, maxPixelSize: 160)
+            let master = await store.loadMasterCGImageAsync(for: latest, maxPixelSize: 2048)
+            self.lastGradedThumbnail = thumb
+            self.lastMasterCGImage = master
         }
     }
 

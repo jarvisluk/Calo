@@ -14,6 +14,8 @@ public struct CapturedPhotoItem: Identifiable, Codable, Equatable, Sendable {
     public let oisStatusAtCapture: String
     public let bakedFilename: String
     public let masterFilename: String
+    public var revision: Int
+    public var lastEditedAt: Date?
 
     public init(
         id: UUID = UUID(),
@@ -22,7 +24,9 @@ public struct CapturedPhotoItem: Identifiable, Codable, Equatable, Sendable {
         recipeAtCapture: FilmRecipe,
         oisStatusAtCapture: String,
         bakedFilename: String,
-        masterFilename: String
+        masterFilename: String,
+        revision: Int = 0,
+        lastEditedAt: Date? = nil
     ) {
         self.id = id
         self.capturedAt = capturedAt
@@ -31,6 +35,21 @@ public struct CapturedPhotoItem: Identifiable, Codable, Equatable, Sendable {
         self.oisStatusAtCapture = oisStatusAtCapture
         self.bakedFilename = bakedFilename
         self.masterFilename = masterFilename
+        self.revision = revision
+        self.lastEditedAt = lastEditedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        capturedAt = try c.decode(Date.self, forKey: .capturedAt)
+        presetNameAtCapture = try c.decode(String.self, forKey: .presetNameAtCapture)
+        recipeAtCapture = try c.decode(FilmRecipe.self, forKey: .recipeAtCapture)
+        oisStatusAtCapture = try c.decode(String.self, forKey: .oisStatusAtCapture)
+        bakedFilename = try c.decode(String.self, forKey: .bakedFilename)
+        masterFilename = try c.decode(String.self, forKey: .masterFilename)
+        revision = try c.decodeIfPresent(Int.self, forKey: .revision) ?? 0
+        lastEditedAt = try c.decodeIfPresent(Date.self, forKey: .lastEditedAt)
     }
 }
 
@@ -123,6 +142,20 @@ public final class CapturedPhotoStore {
         return decodeDownsampledCGImage(from: src, maxPixelSize: maxPixelSize)
     }
 
+    /// 异步读取单张照片的 EXIF / TIFF / GPS / IPTC 与磁盘信息（仅读图像头，不解码像素）
+    public func inspectPhotoDetails(for item: CapturedPhotoItem) async -> PhotoDetailedInfo {
+        let bakedURL = bakedImageURL(for: item)
+        let masterURL = masterImageURL(for: item)
+        let capturedAt = item.capturedAt
+        return await Task.detached(priority: .userInitiated) {
+            PhotoFileInspector.inspect(
+                url: bakedURL,
+                masterURL: masterURL,
+                fallbackDate: capturedAt
+            )
+        }.value
+    }
+
     /// 写入固化直出成片 + 副底片（磁盘写入在后台完成后回到主线程原子更新列表）
     public nonisolated static func writeCaptureFiles(
         in directoryURL: URL,
@@ -178,6 +211,8 @@ public final class CapturedPhotoStore {
         try? newBakedData.write(to: url, options: .atomic)
         items[idx].presetNameAtCapture = newPresetName
         items[idx].recipeAtCapture = newRecipe
+        items[idx].revision &+= 1
+        items[idx].lastEditedAt = Date()
         imageCache.removeAllObjects()
         persistManifestAsync()
     }
@@ -196,7 +231,7 @@ public final class CapturedPhotoStore {
     }
 
     private func cacheKey(for item: CapturedPhotoItem, maxPixelSize: Int) -> NSString {
-        "\(item.id.uuidString)_\(item.presetNameAtCapture)_\(maxPixelSize)" as NSString
+        "\(item.id.uuidString)_r\(item.revision)_\(item.presetNameAtCapture)_\(maxPixelSize)" as NSString
     }
 
     private func persistManifestAsync() {

@@ -6,7 +6,8 @@ import GRFilmCore
 /// 原生 iOS 系统照片风格全屏看图器：
 /// - 异步降采样加载 + 有界缓存，杜绝主线程解码卡顿与 OOM 闪退
 /// - 缩放状态与 SwiftUI `body` 重绘完全解耦，彻底修复捏合放大瞬间回弹 1.0x 的 Bug
-/// - 支持双指无级缩放 (1x ~ 6x)、贴合图片实际宽高比的居中平移、双击定点放大、单击隐藏全部上下工具栏
+/// - 支持双指无级缩放 (1x ~ 6x)、双击定点放大、单击隐藏工具栏、上滑或点 `i` 查看完整 EXIF/GPS/配方详情
+/// - 点击「调色」无缝进入原生系统相册风格全屏编辑页（`.fullScreenCover`），告别二级表单弹窗
 public struct PhotoGalleryView: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -16,6 +17,7 @@ public struct PhotoGalleryView: View {
 
     @State private var selectedID: UUID?
     @State private var isChromeHidden: Bool = false
+    @State private var isShowingPhotoInfo: Bool = false
     @State private var developingTargetItem: CapturedPhotoItem?
 
     public init(
@@ -58,6 +60,10 @@ public struct PhotoGalleryView: View {
                                 withAnimation(.easeInOut(duration: 0.18)) {
                                     isChromeHidden.toggle()
                                 }
+                            },
+                            onSwipeUpForInfo: {
+                                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                isShowingPhotoInfo = true
                             }
                         )
                         .tag(Optional(item.id))
@@ -81,16 +87,30 @@ public struct PhotoGalleryView: View {
         }
         .preferredColorScheme(.dark)
         .statusBarHidden(isChromeHidden)
-        .sheet(item: $developingTargetItem) { targetItem in
+        .sheet(isPresented: $isShowingPhotoInfo) {
+            if let item = currentItem {
+                PhotoInfoSheetView(
+                    item: item,
+                    captureStore: captureStore,
+                    onRequestEdit: {
+                        developingTargetItem = item
+                    }
+                )
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
+        }
+        .fullScreenCover(item: $developingTargetItem) { targetItem in
             PhotoLabEditorView(
                 presetStore: presetStore,
                 renderPipeline: renderPipeline,
-                initialMasterImage: captureStore.loadMasterCGImage(for: targetItem),
+                initialMasterImage: nil,
                 initialReferenceFilename: targetItem.masterFilename,
                 initialRecipeOverride: targetItem.recipeAtCapture,
                 initialPresetTitleOverride: targetItem.presetNameAtCapture,
                 targetCaptureItem: targetItem,
-                captureStore: captureStore
+                captureStore: captureStore,
+                initialPreviewPlaceholder: captureStore.cachedImage(for: targetItem, maxPixelSize: 2400)
             )
         }
     }
@@ -106,18 +126,37 @@ public struct PhotoGalleryView: View {
                     .frame(width: 36, height: 36)
                     .background(.ultraThinMaterial, in: Circle())
             }
+            .accessibilityLabel("关闭相册")
 
             Spacer()
 
             if let item = currentItem {
-                VStack(spacing: 1) {
-                    Text(item.presetNameAtCapture)
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.white)
-                    Text(item.capturedAt.formatted(date: .abbreviated, time: .shortened))
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.68))
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    isShowingPhotoInfo = true
+                } label: {
+                    VStack(spacing: 1) {
+                        HStack(spacing: 4) {
+                            Text(item.presetNameAtCapture)
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                            if item.lastEditedAt != nil {
+                                Circle()
+                                    .fill(Color.yellow)
+                                    .frame(width: 4.5, height: 4.5)
+                            }
+                        }
+                        Text(item.capturedAt.formatted(date: .abbreviated, time: .shortened))
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.68))
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("查看照片详情")
             }
 
             Spacer()
@@ -125,9 +164,15 @@ public struct PhotoGalleryView: View {
             if let item = currentItem {
                 Menu {
                     Button {
+                        isShowingPhotoInfo = true
+                    } label: {
+                        Label("照片详情（EXIF / 位置 / 配方）", systemImage: "info.circle")
+                    }
+
+                    Button {
                         developingTargetItem = item
                     } label: {
-                        Label("以此照片底片调色 / 重冲", systemImage: "slider.horizontal.3")
+                        Label("进入全屏调色 / 重冲", systemImage: "slider.horizontal.3")
                     }
 
                     ShareLink(item: captureStore.bakedImageURL(for: item)) {
@@ -148,6 +193,7 @@ public struct PhotoGalleryView: View {
                         .frame(width: 36, height: 36)
                         .background(.ultraThinMaterial, in: Circle())
                 }
+                .accessibilityLabel("更多照片操作")
             } else {
                 Color.clear.frame(width: 36, height: 36)
             }
@@ -168,62 +214,94 @@ public struct PhotoGalleryView: View {
     private func bottomFilmstripBar(activeItem: CapturedPhotoItem) -> some View {
         VStack(spacing: 10) {
             if captureStore.items.count > 1 {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 6) {
-                        ForEach(captureStore.items) { item in
-                            let isCurrent = (item.id == activeItem.id)
-                            Button {
-                                withAnimation(.snappy(duration: 0.2)) {
-                                    selectedID = item.id
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        LazyHStack(spacing: 6) {
+                            ForEach(captureStore.items) { item in
+                                let isCurrent = (item.id == activeItem.id)
+                                Button {
+                                    withAnimation(.snappy(duration: 0.2)) {
+                                        selectedID = item.id
+                                    }
+                                } label: {
+                                    AsyncFilmstripThumb(
+                                        item: item,
+                                        captureStore: captureStore,
+                                        isCurrent: isCurrent
+                                    )
                                 }
-                            } label: {
-                                AsyncFilmstripThumb(
-                                    item: item,
-                                    captureStore: captureStore,
-                                    isCurrent: isCurrent
-                                )
+                                .buttonStyle(.plain)
+                                .id(item.id)
                             }
-                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 16)
+                    }
+                    .onChange(of: activeItem.id) { _, newID in
+                        withAnimation(.snappy(duration: 0.2)) {
+                            proxy.scrollTo(newID, anchor: .center)
                         }
                     }
-                    .padding(.horizontal, 16)
                 }
                 .frame(height: 44)
             }
 
-            HStack {
+            HStack(spacing: 0) {
+                // 1. 分享
                 ShareLink(item: captureStore.bakedImageURL(for: activeItem)) {
                     Image(systemName: "square.and.arrow.up")
                         .font(.system(size: 16, weight: .medium))
                         .foregroundStyle(.white)
-                        .frame(width: 38, height: 38)
+                        .frame(width: 40, height: 40)
                         .background(.ultraThinMaterial, in: Circle())
                 }
+                .accessibilityLabel("分享照片")
 
                 Spacer()
 
+                // 2. 照片详情（原生相册 i 图标）
                 Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    isShowingPhotoInfo = true
+                } label: {
+                    Image(systemName: isShowingPhotoInfo ? "info.circle.fill" : "info.circle")
+                        .font(.system(size: 17, weight: .medium))
+                        .foregroundStyle(isShowingPhotoInfo ? Color.yellow : .white)
+                        .frame(width: 40, height: 40)
+                        .background(.ultraThinMaterial, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("查看照片详情信息")
+
+                Spacer()
+
+                // 3. 进入全屏调色编辑页
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     developingTargetItem = activeItem
                 } label: {
-                    Label("以此图调预设", systemImage: "slider.horizontal.3")
+                    Label("调色", systemImage: "slider.horizontal.3")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
                         .background(.ultraThinMaterial, in: Capsule())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("进入全屏调色编辑页")
 
                 Spacer()
 
+                // 4. 删除
                 Button(role: .destructive) {
                     deleteCurrentItem(activeItem)
                 } label: {
                     Image(systemName: "trash")
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(.white)
-                        .frame(width: 38, height: 38)
+                        .frame(width: 40, height: 40)
                         .background(.ultraThinMaterial, in: Circle())
                 }
+                .accessibilityLabel("删除照片")
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 10)
@@ -257,13 +335,17 @@ public struct PhotoGalleryView: View {
     }
 }
 
-/// 异步降采样缩略图单元格（160px 缓存，杜绝相册 OOM）
+/// 异步降采样缩略图单元格（160px 缓存，杜绝相册 OOM，跟随 revision 实时刷新）
 private struct AsyncFilmstripThumb: View {
     let item: CapturedPhotoItem
     let captureStore: CapturedPhotoStore
     let isCurrent: Bool
 
     @State private var thumbImage: UIImage?
+
+    private var thumbToken: String {
+        "\(item.id.uuidString)_r\(item.revision)_\(item.presetNameAtCapture)"
+    }
 
     var body: some View {
         let side: CGFloat = isCurrent ? 42 : 34
@@ -282,22 +364,23 @@ private struct AsyncFilmstripThumb: View {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .strokeBorder(isCurrent ? Color.yellow : .clear, lineWidth: 1.5)
         )
-        .task(id: "\(item.id.uuidString)_\(item.presetNameAtCapture)") {
+        .task(id: thumbToken) {
             thumbImage = await captureStore.loadBakedImageAsync(for: item, maxPixelSize: 160)
         }
     }
 }
 
-/// 异步加载单页全屏图（按 item.id + 预设版本稳定持有 UIImage，缩放或隐藏工具栏绝不重置 zoomScale）
+/// 异步加载单页全屏图（按 item.id + revision 稳定持有 UIImage，重冲后立即可见，缩放或隐藏工具栏绝不重置 zoomScale）
 private struct AsyncZoomablePhotoPage: View {
     let item: CapturedPhotoItem
     let captureStore: CapturedPhotoStore
     let onSingleTap: () -> Void
+    let onSwipeUpForInfo: () -> Void
 
     @State private var loadedImage: UIImage?
 
     private var imageToken: String {
-        "\(item.id.uuidString)_\(item.presetNameAtCapture)_\(item.recipeAtCapture.exposureEV)"
+        "\(item.id.uuidString)_r\(item.revision)_\(item.presetNameAtCapture)"
     }
 
     var body: some View {
@@ -306,7 +389,8 @@ private struct AsyncZoomablePhotoPage: View {
                 ZoomablePhotoPage(
                     image: img,
                     token: imageToken,
-                    onSingleTap: onSingleTap
+                    onSingleTap: onSingleTap,
+                    onSwipeUpForInfo: onSwipeUpForInfo
                 )
             } else {
                 ProgressView().tint(.white)
@@ -324,11 +408,13 @@ private struct AsyncZoomablePhotoPage: View {
 
 /// 原生 UIKit `UIScrollView` 驱动的无级缩放看图页：
 /// - `imageView` 精确按图片真实宽高比布局并自动居中 `contentInset`，放大平移无多余黑边
-/// - 仅在 `token` 真正切换图片时才复位 `zoomScale`，绝不因父视图刷新打断缩放手势
+/// - 仅在 `token` 真正切换图片或重冲版本变化时才更新图片，绝不因父视图刷新打断缩放手势
+/// - 未放大状态（`zoomScale <= 1.02`）支持向上轻扫拉起照片详情面板，复刻 iOS 系统相册手感
 private struct ZoomablePhotoPage: UIViewRepresentable {
     let image: UIImage
     let token: String
     let onSingleTap: () -> Void
+    let onSwipeUpForInfo: () -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(parent: self)
@@ -363,6 +449,11 @@ private struct ZoomablePhotoPage: UIViewRepresentable {
         singleTap.numberOfTapsRequired = 1
         singleTap.require(toFail: doubleTap)
         scrollView.addGestureRecognizer(singleTap)
+
+        let swipeUp = UISwipeGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleSwipeUp(_:)))
+        swipeUp.direction = .up
+        swipeUp.delegate = context.coordinator
+        scrollView.addGestureRecognizer(swipeUp)
 
         return scrollView
     }
@@ -414,7 +505,7 @@ private struct ZoomablePhotoPage: UIViewRepresentable {
         }
     }
 
-    final class Coordinator: NSObject, UIScrollViewDelegate {
+    final class Coordinator: NSObject, UIScrollViewDelegate, UIGestureRecognizerDelegate {
         var parent: ZoomablePhotoPage
         weak var imageView: UIImageView?
         weak var scrollView: ZoomContainerScrollView?
@@ -430,6 +521,16 @@ private struct ZoomablePhotoPage: UIViewRepresentable {
 
         func scrollViewDidZoom(_ scrollView: UIScrollView) {
             (scrollView as? ZoomContainerScrollView)?.centerImageContent()
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            if gestureRecognizer is UISwipeGestureRecognizer {
+                return (scrollView?.zoomScale ?? 1.0) <= 1.02
+            }
+            return false
         }
 
         @objc func handleSingleTap(_ recognizer: UITapGestureRecognizer) {
@@ -448,6 +549,11 @@ private struct ZoomablePhotoPage: UIViewRepresentable {
                 let zoomRect = CGRect(x: point.x - w * 0.5, y: point.y - h * 0.5, width: w, height: h)
                 scrollView.zoom(to: zoomRect, animated: true)
             }
+        }
+
+        @objc func handleSwipeUp(_ recognizer: UISwipeGestureRecognizer) {
+            guard let scrollView, scrollView.zoomScale <= 1.02 else { return }
+            parent.onSwipeUpForInfo()
         }
     }
 }

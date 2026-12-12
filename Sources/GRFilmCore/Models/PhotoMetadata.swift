@@ -183,11 +183,17 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
             "Format: \(captureFormat.shortBadge) (\(qualityMode.shortBadge))"
         ]
 
-        let zoomLabel = ZoomSuperSamplingPlan.formatZoomLabel(requestedZoomFactor)
+        let asciiZoom = ZoomSuperSamplingPlan.formatZoomLabel(requestedZoomFactor)
+            .replacingOccurrences(of: "×", with: "x")
         if let strategy = zoomStrategyDescription, !strategy.isEmpty {
-            segments.append("Zoom: \(zoomLabel) [\(strategy)]")
+            let asciiStrategy = Self.asciiSafeCommentFragment(strategy)
+            if !asciiStrategy.isEmpty {
+                segments.append("Zoom: \(asciiZoom) [\(asciiStrategy)]")
+            } else {
+                segments.append("Zoom: \(asciiZoom)")
+            }
         } else {
-            segments.append("Zoom: \(zoomLabel)")
+            segments.append("Zoom: \(asciiZoom)")
         }
 
         if isAutoWhiteBalance {
@@ -208,7 +214,10 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
         }
 
         if let ois = oisStatus, !ois.isEmpty {
-            segments.append("OIS: \(ois)")
+            let asciiOIS = Self.asciiSafeOISLabel(ois)
+            if !asciiOIS.isEmpty {
+                segments.append("OIS: \(asciiOIS)")
+            }
         }
 
         if recipe != .neutral {
@@ -380,5 +389,34 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
         let hours = absSeconds / 3600
         let minutes = (absSeconds % 3600) / 60
         return String(format: "%@%02d:%02d", sign, hours, minutes)
+    }
+
+    /// Apple ImageIO 将 EXIF UserComment 按 ASCII 编码写入，非 ASCII 字符会被替换为 `?`；
+    /// 因此将常见中文策略描述规范为纯 ASCII，同时完整中文说明保存在支持 UTF-8 的 IPTC/TIFF Caption 中。
+    private static func asciiSafeCommentFragment(_ text: String) -> String {
+        let normalized = text
+            .replacingOccurrences(of: "×", with: "x")
+            .replacingOccurrences(of: "→", with: "->")
+        if normalized.unicodeScalars.allSatisfy(\.isASCII) {
+            return normalized
+        }
+        if normalized.contains("真超采样") { return "48MP->12MP SuperSample" }
+        if normalized.contains("高像素裁切") { return "48MP HighRes Crop" }
+        if normalized.contains("无损裁切") { return "48MP Center Crop 12MP" }
+        if normalized.contains("传感器原生") { return "Native 12MP 1:1" }
+        if normalized.contains("MetalFX") { return "MetalFX Spatial Upscale" }
+        if normalized.contains("超分") { return "Lanczos Upscale" }
+        if normalized.contains("原生广角") { return "Native Wide" }
+        return ""
+    }
+
+    private static func asciiSafeOISLabel(_ text: String) -> String {
+        if text.unicodeScalars.allSatisfy(\.isASCII) {
+            return text
+        }
+        if text.contains("已生效") || text.contains("开启") || text.contains("工作") { return "Active" }
+        if text.contains("关闭") { return "Off" }
+        if text.contains("托管") || text.contains("自动") { return "Auto" }
+        return "Hardware"
     }
 }

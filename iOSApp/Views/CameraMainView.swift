@@ -265,6 +265,9 @@ public struct CameraMainView: View {
         }
         .onChange(of: isShowingGallery) { _, showing in
             camera.setSessionPaused(showing || isShowingPhotoLab || scenePhase != .active)
+            if !showing {
+                camera.refreshLatestCapturePreviewFromStore()
+            }
         }
         .onChange(of: isShowingPhotoLab) { _, showing in
             camera.setSessionPaused(showing || isShowingGallery || scenePhase != .active)
@@ -291,7 +294,7 @@ public struct CameraMainView: View {
                 renderPipeline: camera.renderPipeline
             )
         }
-        .sheet(isPresented: $isShowingPhotoLab) {
+        .fullScreenCover(isPresented: $isShowingPhotoLab) {
             PhotoLabEditorView(
                 presetStore: camera.presetStore,
                 renderPipeline: camera.renderPipeline,
@@ -300,8 +303,6 @@ public struct CameraMainView: View {
                 initialRecipeOverride: camera.presetStore.hasLiveRecipeModifications ? camera.presetStore.liveRecipe : nil,
                 initialPresetTitleOverride: camera.presetStore.hasLiveRecipeModifications ? camera.presetStore.activePreset.name : nil
             )
-            .presentationDetents([.large])
-            .presentationDragIndicator(.visible)
         }
         .alert("保存当前现场参数为直出预设", isPresented: $isShowingQuickSaveAlert) {
             TextField("预设名称（如：晴天暖调直出）", text: $quickSavePresetName)
