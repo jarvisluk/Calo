@@ -34,6 +34,12 @@ public struct CameraSettingsSheetView: View {
                         }
                     }
 
+                    Picker(L10n.tr("settings.export_format"), selection: exportFormatBinding) {
+                        ForEach(PhotoExportFormat.allCases, id: \.self) { format in
+                            Text(format.displayTitle).tag(format)
+                        }
+                    }
+
                     Picker(L10n.tr("settings.quality"), selection: qualityBinding) {
                         ForEach(PhotoQualityMode.allCases, id: \.self) { mode in
                             Text(mode.displayTitle).tag(mode)
@@ -243,6 +249,16 @@ public struct CameraSettingsSheetView: View {
                 guard isFormatSupported(mode) else { return }
                 Haptics.tap()
                 camera.setCaptureFormat(mode)
+            }
+        )
+    }
+
+    private var exportFormatBinding: Binding<PhotoExportFormat> {
+        Binding(
+            get: { camera.captureConfig.exportFormat },
+            set: { format in
+                Haptics.tap()
+                camera.setExportFormat(format)
             }
         )
     }

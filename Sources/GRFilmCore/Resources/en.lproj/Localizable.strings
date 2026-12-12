@@ -105,3 +105,5 @@
 "histogram.rgb" = "RGB Overlay";
 "histogram.luma" = "Luminance";
 "dynamic_range.sdr" = "Standard Dynamic Range (SDR)";
+"export_format.heic" = "HEIC (High Efficiency)";
+"export_format.jpeg" = "JPG (Most Compatible)";

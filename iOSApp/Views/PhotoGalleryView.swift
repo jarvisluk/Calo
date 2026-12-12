@@ -3,6 +3,42 @@ import SwiftUI
 import UIKit
 import GRFilmCore
 
+/// 系统分享表单通用包装（用于异步导出 JPG 后调起原生 UIActivityViewController）
+internal struct ShareSheetPayload: Identifiable {
+    let id = UUID()
+    let items: [Any]
+}
+
+internal struct ActivityShareSheet: UIViewControllerRepresentable {
+    let activityItems: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: activityItems, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
+private struct JPEGExportLoadingOverlay: View {
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.42).ignoresSafeArea()
+            VStack(spacing: 12) {
+                ProgressView()
+                    .tint(.appleCameraYellow)
+                    .scaleEffect(1.1)
+                Text(L10n.tr("lab.exporting_jpg"))
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.white)
+            }
+            .padding(.horizontal, 22)
+            .padding(.vertical, 18)
+            .viewfinderScrimSurface(in: RoundedRectangle(cornerRadius: 16, style: .continuous), opacity: 0.84)
+        }
+        .transition(.opacity)
+    }
+}
+
 /// 相册排布模式：原比例瀑布流（默认，完整呈现横竖构图）或 Apple Photos 紧凑三列方格网格
 private enum GalleryLayoutMode: String {
     case waterfall
@@ -27,6 +63,8 @@ public struct PhotoGalleryView: View {
     @State private var isConfirmingBatchDelete: Bool = false
     @State private var contextInfoItem: CapturedPhotoItem?
     @State private var developingTargetItem: CapturedPhotoItem?
+    @State private var sharePayload: ShareSheetPayload?
+    @State private var isExportingJPEG: Bool = false
 
     private let initialSelectedID: UUID?
 
@@ -169,18 +207,25 @@ public struct PhotoGalleryView: View {
 
                 if isSelecting {
                     ToolbarItemGroup(placement: .bottomBar) {
-                        if !selectedPhotoURLs.isEmpty {
-                            ShareLink(items: selectedPhotoURLs) {
-                                Image(systemName: "square.and.arrow.up")
+                        Menu {
+                            Button {
+                                Haptics.tap()
+                                sharePayload = ShareSheetPayload(items: selectedPhotoURLs)
+                            } label: {
+                                Label(L10n.tr("gallery.share_original"), systemImage: "square.and.arrow.up")
                             }
-                            .accessibilityLabel(L10n.tr("gallery.share_selected_a11y"))
-                        } else {
-                            Button {} label: {
-                                Image(systemName: "square.and.arrow.up")
+
+                            Button {
+                                Haptics.tap()
+                                exportSelectedAsJPEG()
+                            } label: {
+                                Label(L10n.tr("gallery.export_jpg_batch"), systemImage: "photo.badge.arrow.down")
                             }
-                            .disabled(true)
-                            .accessibilityLabel(L10n.tr("gallery.share_selected_a11y"))
+                        } label: {
+                            Image(systemName: "square.and.arrow.up")
                         }
+                        .disabled(selectedItemIDs.isEmpty || isExportingJPEG)
+                        .accessibilityLabel(L10n.tr("gallery.share_selected_a11y"))
 
                         Spacer()
 
@@ -260,6 +305,17 @@ public struct PhotoGalleryView: View {
             )
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
+        }
+        .background {
+            Color.clear
+                .sheet(item: $sharePayload) { payload in
+                    ActivityShareSheet(activityItems: payload.items)
+                }
+        }
+        .overlay {
+            if isExportingJPEG {
+                JPEGExportLoadingOverlay()
+            }
         }
         .fullScreenCover(item: $developingTargetItem) { targetItem in
             PhotoLabEditorView(
@@ -353,6 +409,13 @@ public struct PhotoGalleryView: View {
                     Label(L10n.tr("common.share"), systemImage: "square.and.arrow.up")
                 }
 
+                Button {
+                    Haptics.tap()
+                    exportSingleAsJPEG(item)
+                } label: {
+                    Label(L10n.tr("gallery.export_jpg"), systemImage: "photo.badge.arrow.down")
+                }
+
                 Divider()
 
                 Button(role: .destructive) {
@@ -380,6 +443,35 @@ public struct PhotoGalleryView: View {
     private func exitSelectionMode() {
         isSelecting = false
         selectedItemIDs.removeAll()
+    }
+
+    private func exportSingleAsJPEG(_ item: CapturedPhotoItem) {
+        guard !isExportingJPEG else { return }
+        isExportingJPEG = true
+        let store = captureStore
+        let pipeline = renderPipeline
+        Task {
+            let url = await store.exportJPEGFileAsync(for: item, using: pipeline)
+            isExportingJPEG = false
+            if let url {
+                sharePayload = ShareSheetPayload(items: [url])
+            }
+        }
+    }
+
+    private func exportSelectedAsJPEG() {
+        let selected = captureStore.items.filter { selectedItemIDs.contains($0.id) }
+        guard !selected.isEmpty, !isExportingJPEG else { return }
+        isExportingJPEG = true
+        let store = captureStore
+        let pipeline = renderPipeline
+        Task {
+            let urls = await store.exportJPEGFilesAsync(for: selected, using: pipeline)
+            isExportingJPEG = false
+            if !urls.isEmpty {
+                sharePayload = ShareSheetPayload(items: urls)
+            }
+        }
     }
 }
 
@@ -481,6 +573,8 @@ private struct PhotoDetailBrowserView: View {
     @State private var isChromeHidden: Bool = false
     @State private var isShowingPhotoInfo: Bool = false
     @State private var developingTargetItem: CapturedPhotoItem?
+    @State private var sharePayload: ShareSheetPayload?
+    @State private var isExportingJPEG: Bool = false
 
     init(
         captureStore: CapturedPhotoStore,
@@ -599,6 +693,14 @@ private struct PhotoDetailBrowserView: View {
                             Label(L10n.tr("common.share"), systemImage: "square.and.arrow.up")
                         }
 
+                        Button {
+                            Haptics.tap()
+                            exportDetailAsJPEG(item)
+                        } label: {
+                            Label(L10n.tr("gallery.export_jpg"), systemImage: "photo.badge.arrow.down")
+                        }
+                        .disabled(isExportingJPEG)
+
                         Divider()
 
                         Button(role: .destructive) {
@@ -669,6 +771,17 @@ private struct PhotoDetailBrowserView: View {
                 .presentationDragIndicator(.visible)
             }
         }
+        .background {
+            Color.clear
+                .sheet(item: $sharePayload) { payload in
+                    ActivityShareSheet(activityItems: payload.items)
+                }
+        }
+        .overlay {
+            if isExportingJPEG {
+                JPEGExportLoadingOverlay()
+            }
+        }
         .fullScreenCover(item: $developingTargetItem) { targetItem in
             PhotoLabEditorView(
                 presetStore: presetStore,
@@ -729,6 +842,20 @@ private struct PhotoDetailBrowserView: View {
             }
             .onAppear {
                 scrubberProxy.scrollTo(activeItem.id, anchor: .center)
+            }
+        }
+    }
+
+    private func exportDetailAsJPEG(_ item: CapturedPhotoItem) {
+        guard !isExportingJPEG else { return }
+        isExportingJPEG = true
+        let store = captureStore
+        let pipeline = renderPipeline
+        Task {
+            let url = await store.exportJPEGFileAsync(for: item, using: pipeline)
+            isExportingJPEG = false
+            if let url {
+                sharePayload = ShareSheetPayload(items: [url])
             }
         }
     }

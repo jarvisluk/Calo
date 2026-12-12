@@ -1399,5 +1399,182 @@ struct GRFilmCoreTests {
         )
         #expect(meta.makeUserComment().contains("Engine: Kodak-C41-DIR-RA4-Print"))
     }
+
+    @Test("点测白平衡解算器对单通道高光溢出（如暖灯下红通道截断）返回过曝保护")
+    func spotWhiteBalanceRejectsSingleChannelClip() {
+        let baseGains = SIMD3<Float>(2.0, 1.0, 1.6)
+        let warmClipped = WhiteBalanceSpotSolver.solveNeutralizingGains(
+            currentGains: baseGains,
+            sampledLinearRGB: SIMD3<Float>(0.992, 0.62, 0.28),
+            maxGain: 4.0
+        )
+        #expect(warmClipped == .clippedHighlights)
+    }
+
+    @Test("CapturePipelineConfig 向后兼容解码 exportFormat 并在 JPG 往返编解码中保持一致")
+    func capturePipelineConfigExportFormatSerializationAndLegacyDecode() throws {
+        let legacyJSON = #"{"formatMode":"HEIF","qualityMode":"BALANCED","viewfinderStabilization":"OFF"}"#.data(using: .utf8)!
+        let decodedLegacy = try JSONDecoder().decode(CapturePipelineConfig.self, from: legacyJSON)
+        #expect(decodedLegacy.exportFormat == .heic)
+
+        var jpegConfig = CapturePipelineConfig()
+        jpegConfig.exportFormat = .jpeg
+        let encoded = try JSONEncoder().encode(jpegConfig)
+        let roundTripped = try JSONDecoder().decode(CapturePipelineConfig.self, from: encoded)
+        #expect(roundTripped.exportFormat == .jpeg)
+        #expect(roundTripped.exportFormat.fileExtension == "jpg")
+        #expect(roundTripped.exportFormat.shortBadge == "JPG")
+    }
+
+    @Test("端到端 JPG 直出（SDR 与 HDR Gain Map）与按需 HEIC→JPG 导出完整保留 Display P3、EXIF/GPS 与直通特性")
+    func endToEndJPEGDevelopAndOnDemandExportPreserveP3ExifGPSAndGainMap() throws {
+        let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
+        let linP3 = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)!
+        let w = 160
+        let h = 120
+        let ctx = CGContext(
+            data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+            space: p3, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!
+        ctx.setFillColor(red: 0.24, green: 0.42, blue: 0.66, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h / 2))
+        ctx.setFillColor(red: 0.94, green: 0.90, blue: 0.84, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: h / 2, width: w, height: h / 2))
+        let cg = try #require(ctx.makeImage())
+
+        let sourceMeta: [String: Any] = [
+            kCGImagePropertyExifDictionary as String: [
+                kCGImagePropertyExifLensModel as String: "iPhone 16 Pro back camera 6.765mm f/1.78"
+            ],
+            kCGImagePropertyTIFFDictionary as String: [
+                kCGImagePropertyTIFFMake as String: "Apple",
+                kCGImagePropertyTIFFModel as String: "iPhone 16 Pro"
+            ],
+            kCGImagePropertyGPSDictionary as String: PhotoLocationMetadata(
+                latitude: 35.6595,
+                longitude: 139.7004
+            ).makeGPSDictionary()
+        ]
+        let inputData = try #require(FilmRenderPipeline.encodeCGImage(cg, utType: .jpeg, quality: 0.95, metadata: sourceMeta))
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("GRFilmJPGTest_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = PresetStore(storageDirectory: tempDir, lutDimension: 17)
+        let pipeline = FilmRenderPipeline()
+
+        // 1. SDR 直出 JPG
+        let sdrJPEGBundle = try #require(pipeline.developCapturedPhoto(
+            rawOrCompressedData: inputData,
+            isRAW: false,
+            preset: BuiltinPresets.ricohPositive,
+            store: store,
+            hdrMode: .off,
+            exportFormat: .jpeg
+        ))
+        #expect(sdrJPEGBundle.bakedFileExtension == "jpg")
+        #expect(!sdrJPEGBundle.isHDR)
+
+        let sdrJPEGSrc = try #require(CGImageSourceCreateWithData(sdrJPEGBundle.bakedData as CFData, nil))
+        let sdrJPEGType = try #require(CGImageSourceGetType(sdrJPEGSrc) as String?)
+        #expect(UTType(sdrJPEGType)?.conforms(to: .jpeg) == true)
+        let sdrJPEGProps = try #require(CGImageSourceCopyPropertiesAtIndex(sdrJPEGSrc, 0, nil) as? [String: Any])
+        #expect(sdrJPEGProps[kCGImagePropertyHasAlpha as String] == nil)
+        #expect((sdrJPEGProps[kCGImagePropertyProfileName as String] as? String)?.contains("P3") == true)
+        let sdrJPEGInfo = PhotoFileInspector.inspect(data: sdrJPEGBundle.bakedData, fileName: "sooc.jpg")
+        #expect(sdrJPEGInfo.lensModel == "iPhone 16 Pro back camera 6.765mm f/1.78")
+        #expect(abs((sdrJPEGInfo.latitude ?? 0) - 35.6595) < 1e-3)
+
+        // 2. 已有 JPG 传入 exportImageDataAsJPEG 时必须零重压缩原样直通
+        let passthrough = try #require(pipeline.exportImageDataAsJPEG(from: sdrJPEGBundle.bakedData))
+        #expect(passthrough == sdrJPEGBundle.bakedData)
+
+        // 3. SDR HEIC 按需导出为 JPG（保留 Display P3、EXIF 与 GPS）
+        let sdrHEICBundle = try #require(pipeline.developCapturedPhoto(
+            rawOrCompressedData: inputData,
+            isRAW: false,
+            preset: BuiltinPresets.ricohPositive,
+            store: store,
+            hdrMode: .off,
+            exportFormat: .heic
+        ))
+        #expect(sdrHEICBundle.bakedFileExtension == "heic")
+        let exportedFromSDRHEIC = try #require(pipeline.exportImageDataAsJPEG(
+            from: sdrHEICBundle.bakedData,
+            preserveHDRGainMap: false
+        ))
+        let exportedSDRSrc = try #require(CGImageSourceCreateWithData(exportedFromSDRHEIC as CFData, nil))
+        let exportedSDRType = try #require(CGImageSourceGetType(exportedSDRSrc) as String?)
+        #expect(UTType(exportedSDRType)?.conforms(to: .jpeg) == true)
+        let exportedSDRProps = try #require(CGImageSourceCopyPropertiesAtIndex(exportedSDRSrc, 0, nil) as? [String: Any])
+        #expect((exportedSDRProps[kCGImagePropertyProfileName as String] as? String)?.contains("P3") == true)
+        let exportedSDRInfo = PhotoFileInspector.inspect(data: exportedFromSDRHEIC, fileName: "exported_sdr.jpg")
+        #expect(exportedSDRInfo.lensModel == "iPhone 16 Pro back camera 6.765mm f/1.78")
+        #expect(abs((exportedSDRInfo.latitude ?? 0) - 35.6595) < 1e-3)
+
+        // 4. HDR Gain Map 直出 JPG + HDR HEIC→JPG 转换（macOS 15+）
+        if #available(macOS 15.0, *) {
+            let rect = CGRect(x: 0, y: 0, width: w, height: h)
+            let midBase = CIImage(color: CIColor(red: 0.22, green: 0.20, blue: 0.18, alpha: 1.0, colorSpace: linP3)!).cropped(to: rect)
+            let hiSDR = CIImage(color: CIColor(red: 0.92, green: 0.88, blue: 0.82, alpha: 1.0, colorSpace: linP3)!)
+                .cropped(to: CGRect(x: 0, y: h / 2, width: w, height: h / 2))
+            let sdrBaseCI = hiSDR.composited(over: midBase).settingProperties(sourceMeta)
+
+            let hiHDR = CIImage(color: CIColor(red: 2.5, green: 2.3, blue: 2.0, alpha: 1.0, colorSpace: linP3)!)
+                .cropped(to: CGRect(x: 0, y: h / 2, width: w, height: h / 2))
+            let hdrSourceCI = hiHDR.composited(over: midBase)
+
+            let qualityKey = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
+            let hdrInputHEIC = try #require(pipeline.ciContext.heifRepresentation(
+                of: sdrBaseCI,
+                format: .RGBA8,
+                colorSpace: p3,
+                options: [qualityKey: 0.95, .hdrImage: hdrSourceCI]
+            ))
+
+            let hdrJPEGBundle = try #require(pipeline.developCapturedPhoto(
+                rawOrCompressedData: hdrInputHEIC,
+                isRAW: false,
+                preset: BuiltinPresets.ricohPositive,
+                store: store,
+                hdrMode: .standard,
+                exportFormat: .jpeg
+            ))
+            #expect(hdrJPEGBundle.bakedFileExtension == "jpg")
+            #expect(hdrJPEGBundle.isHDR)
+
+            let hdrJPEGSrc = try #require(CGImageSourceCreateWithData(hdrJPEGBundle.bakedData as CFData, nil))
+            let hdrJPEGType = try #require(CGImageSourceGetType(hdrJPEGSrc) as String?)
+            #expect(UTType(hdrJPEGType)?.conforms(to: .jpeg) == true)
+            let hdrJPEGInfo = PhotoFileInspector.inspect(data: hdrJPEGBundle.bakedData, fileName: "hdr_sooc.jpg")
+            #expect(hdrJPEGInfo.isHDR)
+            #expect(hdrJPEGInfo.hasHDRGainMap)
+            #expect(hdrJPEGInfo.lensModel == "iPhone 16 Pro back camera 6.765mm f/1.78")
+            #expect(abs((hdrJPEGInfo.latitude ?? 0) - 35.6595) < 1e-3)
+
+            // HDR HEIC -> 按需导出 JPG 同样保留 ISO Gain Map、P3 与 EXIF/GPS
+            let hdrHEICBundle = try #require(pipeline.developCapturedPhoto(
+                rawOrCompressedData: hdrInputHEIC,
+                isRAW: false,
+                preset: BuiltinPresets.ricohPositive,
+                store: store,
+                hdrMode: .standard,
+                exportFormat: .heic
+            ))
+            let exportedHDRJPG = try #require(pipeline.exportImageDataAsJPEG(
+                from: hdrHEICBundle.bakedData,
+                preserveHDRGainMap: true
+            ))
+            let exportedHDRSrc = try #require(CGImageSourceCreateWithData(exportedHDRJPG as CFData, nil))
+            let exportedHDRType = try #require(CGImageSourceGetType(exportedHDRSrc) as String?)
+            #expect(UTType(exportedHDRType)?.conforms(to: .jpeg) == true)
+            let exportedHDRInfo = PhotoFileInspector.inspect(data: exportedHDRJPG, fileName: "exported_hdr.jpg")
+            #expect(exportedHDRInfo.isHDR)
+            #expect(exportedHDRInfo.hasHDRGainMap)
+            #expect(exportedHDRInfo.lensModel == "iPhone 16 Pro back camera 6.765mm f/1.78")
+            #expect(abs((exportedHDRInfo.latitude ?? 0) - 35.6595) < 1e-3)
+        }
+    }
 }
 #endif

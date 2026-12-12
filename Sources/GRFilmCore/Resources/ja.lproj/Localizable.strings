@@ -105,3 +105,5 @@
 "histogram.rgb" = "RGB オーバーレイ";
 "histogram.luma" = "輝度ヒストグラム";
 "dynamic_range.sdr" = "標準ダイナミックレンジ (SDR)";
+"export_format.heic" = "HEIC（高効率）";
+"export_format.jpeg" = "JPG（互換性優先）";

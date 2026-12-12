@@ -413,9 +413,37 @@ public struct ZoomSuperSamplingPlan: Equatable, Sendable {
     }
 }
 
+/// 成片导出封装格式（HEIC 高效省空间；JPG 通用兼容全平台；两种格式均完整支持 Display P3、EXIF/GPS 与自适应 HDR 增益图）
+public enum PhotoExportFormat: String, Codable, CaseIterable, Sendable {
+    case heic = "HEIC"
+    case jpeg = "JPEG"
+
+    public var fileExtension: String {
+        switch self {
+        case .heic: return "heic"
+        case .jpeg: return "jpg"
+        }
+    }
+
+    public var shortBadge: String {
+        switch self {
+        case .heic: return "HEIC"
+        case .jpeg: return "JPG"
+        }
+    }
+
+    public var displayTitle: String {
+        switch self {
+        case .heic: return CoreL10n.tr("export_format.heic")
+        case .jpeg: return CoreL10n.tr("export_format.jpeg")
+        }
+    }
+}
+
 /// 相机采集与防抖配置（遵循 Apple AVFoundation 标准行为，绝不滥用 Bracket 破坏正常画质）
 public struct CapturePipelineConfig: Codable, Equatable, Sendable {
     public var formatMode: CaptureFormatMode
+    public var exportFormat: PhotoExportFormat
     public var qualityMode: PhotoQualityMode
     public var viewfinderStabilization: ViewfinderStabilizationMode
     public var superSamplingZoomEnabled: Bool
@@ -427,6 +455,7 @@ public struct CapturePipelineConfig: Codable, Equatable, Sendable {
 
     public init(
         formatMode: CaptureFormatMode = .heif,
+        exportFormat: PhotoExportFormat = .heic,
         qualityMode: PhotoQualityMode = .balanced,
         viewfinderStabilization: ViewfinderStabilizationMode = .off,
         superSamplingZoomEnabled: Bool = true,
@@ -437,6 +466,7 @@ public struct CapturePipelineConfig: Codable, Equatable, Sendable {
         histogramMode: HistogramDisplayMode = .rgbOverlay
     ) {
         self.formatMode = formatMode
+        self.exportFormat = exportFormat
         self.qualityMode = qualityMode
         self.viewfinderStabilization = viewfinderStabilization
         self.superSamplingZoomEnabled = superSamplingZoomEnabled
@@ -449,6 +479,7 @@ public struct CapturePipelineConfig: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case formatMode
+        case exportFormat
         case qualityMode
         case viewfinderStabilization
         case superSamplingZoomEnabled
@@ -462,6 +493,7 @@ public struct CapturePipelineConfig: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         formatMode = try c.decodeIfPresent(CaptureFormatMode.self, forKey: .formatMode) ?? .heif
+        exportFormat = try c.decodeIfPresent(PhotoExportFormat.self, forKey: .exportFormat) ?? .heic
         qualityMode = try c.decodeIfPresent(PhotoQualityMode.self, forKey: .qualityMode) ?? .balanced
         viewfinderStabilization = try c.decodeIfPresent(ViewfinderStabilizationMode.self, forKey: .viewfinderStabilization) ?? .off
         superSamplingZoomEnabled = try c.decodeIfPresent(Bool.self, forKey: .superSamplingZoomEnabled) ?? true

@@ -59,6 +59,9 @@ public struct PhotoLabEditorView: View {
 
     @State private var pickedPhotoItem: PhotosPickerItem?
     @State private var exportedCubeURL: URL?
+    @State private var masterRawData: Data?
+    @State private var sharePayload: ShareSheetPayload?
+    @State private var isExportingJPEG: Bool = false
 
     @State private var isSavingPhoto: Bool = false
     @State private var isShowingDiscardConfirm: Bool = false
@@ -172,14 +175,14 @@ public struct PhotoLabEditorView: View {
                 bottomEditorDock
             }
 
-            if isSavingPhoto {
+            if isSavingPhoto || isExportingJPEG {
                 ZStack {
                     Color.black.opacity(0.45).ignoresSafeArea()
                     VStack(spacing: 12) {
                         ProgressView()
                             .tint(.appleCameraYellow)
                             .scaleEffect(1.15)
-                        Text(L10n.tr("lab.saving"))
+                        Text(L10n.tr(isExportingJPEG ? "lab.exporting_jpg" : "lab.saving"))
                             .font(.footnote.weight(.medium))
                             .foregroundStyle(.white)
                     }
@@ -189,6 +192,9 @@ public struct PhotoLabEditorView: View {
                 }
                 .transition(.opacity)
             }
+        }
+        .sheet(item: $sharePayload) { payload in
+            ActivityShareSheet(activityItems: payload.items)
         }
         .preferredColorScheme(.dark)
         .tint(.appleCameraYellow)
@@ -405,8 +411,16 @@ public struct PhotoLabEditorView: View {
                 }
             }
 
-            if let cubeURL = exportedCubeURL {
-                Section(L10n.tr("lab.section.lut")) {
+            Section(L10n.tr("lab.section.export")) {
+                Button {
+                    Haptics.tap()
+                    exportCurrentGradeAsJPEG()
+                } label: {
+                    Label(L10n.tr("lab.export_jpg"), systemImage: "photo.badge.arrow.down")
+                }
+                .disabled(isExportingJPEG || isSavingPhoto)
+
+                if let cubeURL = exportedCubeURL {
                     ShareLink(item: cubeURL) {
                         Label(L10n.tr("lab.export_cube"), systemImage: "square.and.arrow.up")
                     }
@@ -1415,6 +1429,7 @@ public struct PhotoLabEditorView: View {
         }.value
 
         if let payload {
+            masterRawData = data
             masterCGImage = payload.masterSDRCG
             masterSDRCIImage = payload.sdrCI
             masterHDRCIImage = payload.hdrCI
@@ -1425,6 +1440,7 @@ public struct PhotoLabEditorView: View {
             scheduleAsyncPreviewRender(fullQualityImmediately: true)
             schedulePresetThumbnailGeneration(for: payload.masterSDRCG)
         } else if let fallbackCG = CapturedPhotoStore.decodeOrientedCGImage(from: data, maxPixelSize: 1600) {
+            masterRawData = data
             await applyFallbackMasterCGImage(fallbackCG)
         }
     }
@@ -1636,6 +1652,9 @@ public struct PhotoLabEditorView: View {
             extraKeywords: ["ReDeveloped"]
         )
 
+        let bakedExt = (item.bakedFilename as NSString).pathExtension.lowercased()
+        let targetExportFormat: PhotoExportFormat = (bakedExt == "jpg" || bakedExt == "jpeg") ? .jpeg : .heic
+
         Task {
             let newBakedData: Data? = await Task.detached(priority: .userInitiated) {
                 guard let data = try? Data(contentsOf: masterURL) else { return nil }
@@ -1646,7 +1665,8 @@ public struct PhotoLabEditorView: View {
                     preset: tempPreset,
                     store: pStore,
                     captureMetadata: redevelopMeta,
-                    hdrMode: hdrMode
+                    hdrMode: hdrMode,
+                    exportFormat: targetExportFormat
                 )
             }.value
 
@@ -1661,6 +1681,73 @@ public struct PhotoLabEditorView: View {
                 )
                 Haptics.success()
                 dismiss()
+            } else {
+                Haptics.error()
+                showTransientBanner(L10n.tr("lab.save_failed"))
+            }
+        }
+    }
+
+    private func exportCurrentGradeAsJPEG() {
+        guard !isExportingJPEG, !isSavingPhoto else { return }
+        isExportingJPEG = true
+        let rawDataSnapshot = masterRawData
+        let fallbackCG = masterCGImage
+        let recipe = workingRecipe
+        let hdrMode = workingHDRMode
+        let title = resolvedTitleForReDevelop()
+        let pipeline = renderPipeline
+        let pStore = presetStore
+        let capturedAt = targetCaptureItem?.capturedAt ?? Date()
+        let oisStatus = targetCaptureItem?.oisStatusAtCapture
+        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+        let exportMeta = PhotoCaptureMetadata(
+            capturedAt: capturedAt,
+            timeZone: .current,
+            location: nil,
+            softwareName: "GR Film Cam",
+            softwareVersion: appVersion,
+            presetName: title,
+            recipe: recipe,
+            oisStatus: oisStatus,
+            hdrMode: hdrMode,
+            extraKeywords: ["ExportedJPG"]
+        )
+
+        Task {
+            let url: URL? = await Task.detached(priority: .userInitiated) {
+                let sourceData: Data?
+                if let rawDataSnapshot {
+                    sourceData = rawDataSnapshot
+                } else if let fallbackCG {
+                    sourceData = FilmRenderPipeline.encodeCGImage(fallbackCG, utType: .png, quality: 1.0)
+                } else {
+                    sourceData = nil
+                }
+                guard let sourceData else { return nil }
+                let tempPreset = FilmPreset(name: title, recipe: recipe)
+                guard let jpgData = pipeline.renderStraightOutOfCameraPhoto(
+                    rawOrCompressedData: sourceData,
+                    isRAW: false,
+                    preset: tempPreset,
+                    store: pStore,
+                    captureMetadata: exportMeta,
+                    hdrMode: hdrMode,
+                    exportQuality: 0.92,
+                    exportFormat: .jpeg
+                ) else {
+                    return nil
+                }
+                return CapturedPhotoStore.writeTemporaryJPEGExportData(
+                    jpgData,
+                    presetName: title,
+                    capturedAt: capturedAt
+                )
+            }.value
+
+            isExportingJPEG = false
+            if let url {
+                sharePayload = ShareSheetPayload(items: [url])
             } else {
                 Haptics.error()
                 showTransientBanner(L10n.tr("lab.save_failed"))

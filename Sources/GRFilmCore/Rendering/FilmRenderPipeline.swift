@@ -668,6 +668,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         captureMetadata: PhotoCaptureMetadata? = nil,
         hdrMode: PhotoHDRMode = .off,
         exportQuality: Float = 0.90,
+        exportFormat: PhotoExportFormat = .heic,
         masterMaxDimension: CGFloat = 2048,
         thumbnailMaxDimension: CGFloat = 320
     ) -> DevelopedPhotoBundle? {
@@ -727,7 +728,8 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         }
         let finalMetadata = resolvedMeta.merge(into: rawMetadata, outputPixelSize: extent.size)
 
-        // 5. 编码无 Alpha 的 Display P3 HEIC（HDR 模式下内嵌 ISO 21496-1 / Apple 自适应 Gain Map）
+        // 5. 编码无 Alpha 的 Display P3 HEIC 或 JPEG（HDR 模式下内嵌 ISO 21496-1 / Apple 自适应 Gain Map）
+        let preferHEIC = (exportFormat == .heic)
         let encoded: (data: Data, fileExtension: String)?
         if finalIsHDR {
             encoded = encodeAdaptiveHDRImage(
@@ -738,7 +740,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
                 extent: extent,
                 metadata: finalMetadata,
                 quality: exportQuality,
-                preferHEIC: true
+                preferHEIC: preferHEIC
             )
         } else {
             encoded = encodeOpaqueImage(
@@ -746,7 +748,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
                 extent: extent,
                 metadata: finalMetadata,
                 quality: exportQuality,
-                preferHEIC: true
+                preferHEIC: preferHEIC
             )
         }
         guard let encoded else { return nil }
@@ -824,7 +826,8 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         zoomPostProcess: ZoomPostProcessMode = .none,
         captureMetadata: PhotoCaptureMetadata? = nil,
         hdrMode: PhotoHDRMode = .off,
-        exportQuality: Float = 0.90
+        exportQuality: Float = 0.90,
+        exportFormat: PhotoExportFormat = .heic
     ) -> Data? {
         developCapturedPhoto(
             rawOrCompressedData: rawOrCompressedData,
@@ -835,12 +838,13 @@ public final class FilmRenderPipeline: @unchecked Sendable {
             zoomPostProcess: zoomPostProcess,
             captureMetadata: captureMetadata,
             hdrMode: hdrMode,
-            exportQuality: exportQuality
+            exportQuality: exportQuality,
+            exportFormat: exportFormat
         )?.bakedData
     }
 
     // MARK: - 无 Alpha 广色域 HEIC/JPEG 编码（含 ISO 21496-1 自适应 HDR 增益图）+ 元数据保留
-    private func encodeAdaptiveHDRImage(
+    internal func encodeAdaptiveHDRImage(
         sdr: CIImage,
         hdr: CIImage,
         achievedHeadroom: Float,
@@ -925,7 +929,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         )
     }
 
-    private func sanitizeOrientationMetadata(_ metadata: [String: Any]) -> [String: Any] {
+    internal func sanitizeOrientationMetadata(_ metadata: [String: Any]) -> [String: Any] {
         var sanitizedMeta = metadata
         // 像素已在解码时旋转正向，必须将 Orientation 重置为 1 防止相册二次旋转
         sanitizedMeta[kCGImagePropertyOrientation as String] = 1
@@ -936,7 +940,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         return sanitizedMeta
     }
 
-    private func encodeOpaqueImage(
+    internal func encodeOpaqueImage(
         _ ciImage: CIImage,
         extent: CGRect,
         metadata: [String: Any],
@@ -1012,7 +1016,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
             .cropped(to: CGRect(origin: .zero, size: targetSize))
     }
 
-    private func normalizeOrigin(_ image: CIImage) -> CIImage {
+    internal func normalizeOrigin(_ image: CIImage) -> CIImage {
         let extent = image.extent
         guard !extent.isEmpty, !extent.isInfinite, extent.origin != .zero else { return image }
         return image.transformed(by: CGAffineTransform(translationX: -extent.origin.x, y: -extent.origin.y))
@@ -1025,7 +1029,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         return materializeCGImage(from: target, extent: target.extent)
     }
 
-    private func extractMetadataProperties(from data: Data, fallbackCIImage: CIImage) -> [String: Any] {
+    internal func extractMetadataProperties(from data: Data, fallbackCIImage: CIImage) -> [String: Any] {
         var result: [String: Any] = [:]
         if let src = CGImageSourceCreateWithData(data as CFData, nil),
            let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [String: Any] {

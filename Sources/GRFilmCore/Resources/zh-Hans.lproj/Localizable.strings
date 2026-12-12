@@ -105,3 +105,5 @@
 "histogram.rgb" = "RGB 叠加直方图";
 "histogram.luma" = "亮度直方图";
 "dynamic_range.sdr" = "标准动态范围 (SDR)";
+"export_format.heic" = "HEIC（高效体积小）";
+"export_format.jpeg" = "JPG（通用兼容）";

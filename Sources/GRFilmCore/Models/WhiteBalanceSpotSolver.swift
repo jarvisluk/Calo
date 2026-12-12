@@ -19,6 +19,7 @@ public enum WhiteBalanceSpotSolver {
     /// 合法采样区线性亮度下限与高光截断上限
     public static let minLinearChannelMax: Float = 0.018
     public static let maxLinearChannelMin: Float = 0.965
+    public static let maxLinearChannelPeak: Float = 0.985
 
     /// 将 SwiftUI 顶左归一化取景点击坐标 `(vx, vy) ∈ [0, 1]²` 映射为 Core Image 底左坐标系内的局部采样矩形
     public static func sampleRectInCIImage(
@@ -83,7 +84,7 @@ public enum WhiteBalanceSpotSolver {
         if peak < minLinearChannelMax {
             return .tooDark
         }
-        if floor > maxLinearChannelMin {
+        if floor > maxLinearChannelMin || peak > maxLinearChannelPeak {
             return .clippedHighlights
         }
 

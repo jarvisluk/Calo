@@ -6,6 +6,7 @@ import ImageIO
 import Photos
 import UIKit
 import Observation
+import UniformTypeIdentifiers
 import os
 import simd
 import GRFilmCore
@@ -189,6 +190,7 @@ public final class CameraSessionManager: NSObject {
         let presetSnapshot: FilmPreset
         let expectsRAW: Bool
         let expectsProRAW: Bool
+        let exportFormat: PhotoExportFormat
         let hdrMode: PhotoHDRMode
         let zoomPostProcess: ZoomPostProcessMode
         let zoomStrategyDescription: String
@@ -725,6 +727,10 @@ public final class CameraSessionManager: NSObject {
         captureConfig.formatMode = mode
     }
 
+    public func setExportFormat(_ format: PhotoExportFormat) {
+        captureConfig.exportFormat = format
+    }
+
     public func setPhotoQuality(_ mode: PhotoQualityMode) {
         captureConfig.qualityMode = mode
     }
@@ -1006,6 +1012,7 @@ public final class CameraSessionManager: NSObject {
                     presetSnapshot: lockedPreset,
                     expectsRAW: resolved.expectsRAW,
                     expectsProRAW: resolved.expectsProRAW,
+                    exportFormat: config.exportFormat,
                     hdrMode: config.hdrMode,
                     zoomPostProcess: zoomPlan.postProcess,
                     zoomStrategyDescription: zoomPlan.strategyDescription,
@@ -1066,9 +1073,6 @@ public final class CameraSessionManager: NSObject {
                     }
                     if camera.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
                         camera.whiteBalanceMode = .continuousAutoWhiteBalance
-                    }
-                    if camera.activeFormat.isVideoHDRSupported {
-                        camera.automaticallyAdjustsVideoHDREnabled = true
                     }
                     camera.unlockForConfiguration()
                 } catch {}
@@ -1132,6 +1136,8 @@ public final class CameraSessionManager: NSObject {
                 self.registerSessionObservers(for: camera)
                 self.captureSession.commitConfiguration()
             }
+
+            self.syncViewfinderVideoHDR(for: initialConfig.formatMode, device: self.activeVideoDevice)
 
             let initialZoom: CGFloat = 1.0
             self.applyZoomPlanOnSessionQueue(
@@ -1254,6 +1260,7 @@ public final class CameraSessionManager: NSObject {
         )
         sessionQueue.async { [weak self] in
             guard let self else { return }
+            self.syncViewfinderVideoHDR(for: currentConfig.formatMode, device: self.activeVideoDevice)
             self.applyZoomPlanOnSessionQueue(
                 requestedZoom: requestedZoom,
                 config: currentConfig,
@@ -1289,6 +1296,26 @@ public final class CameraSessionManager: NSObject {
                 self?.saveFeedbackMessage = nil
             }
         }
+    }
+
+    /// 按采集格式同步取景器 Video HDR：
+    /// 纯 Bayer RAW 为单帧 12MP 线性输出（无多帧 HDR 合成），关闭取景流 Video HDR 以保持动态范围所见即所得
+    private nonisolated func syncViewfinderVideoHDR(for formatMode: CaptureFormatMode, device: AVCaptureDevice?) {
+        guard let device, device.activeFormat.isVideoHDRSupported else { return }
+        let shouldEnableVideoHDR = (formatMode != .bayerRAW)
+        let needsChange = (device.automaticallyAdjustsVideoHDREnabled != shouldEnableVideoHDR)
+            || (!shouldEnableVideoHDR && device.isVideoHDREnabled)
+        guard needsChange else { return }
+        do {
+            try device.lockForConfiguration()
+            if shouldEnableVideoHDR {
+                device.automaticallyAdjustsVideoHDREnabled = true
+            } else {
+                device.automaticallyAdjustsVideoHDREnabled = false
+                device.isVideoHDREnabled = false
+            }
+            device.unlockForConfiguration()
+        } catch {}
     }
 }
 
@@ -1402,8 +1429,7 @@ extension CameraSessionManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         guard let avgFilter = CIFilter(name: "CIAreaAverage") else { return nil }
         avgFilter.setValue(ci, forKey: kCIInputImageKey)
         avgFilter.setValue(CIVector(cgRect: sampleRect), forKey: kCIInputExtentKey)
-        guard let avgOut = avgFilter.outputImage,
-              let linearSpace = CGColorSpace(name: CGColorSpace.linearSRGB) else {
+        guard let avgOut = avgFilter.outputImage else {
             return nil
         }
 
@@ -1414,7 +1440,7 @@ extension CameraSessionManager: AVCaptureVideoDataOutputSampleBufferDelegate {
             rowBytes: MemoryLayout<Float>.size * 4,
             bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
             format: .RGBAf,
-            colorSpace: linearSpace
+            colorSpace: renderPipeline.workingColorSpace
         )
         return SIMD3<Float>(rgba[0], rgba[1], rgba[2])
     }
@@ -1630,7 +1656,8 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
                 store: store,
                 zoomPostProcess: zoomPostProcess,
                 captureMetadata: finalCaptureMetadata,
-                hdrMode: finished.hdrMode
+                hdrMode: finished.hdrMode,
+                exportFormat: finished.exportFormat
             ) else {
                 let renderErr = L10n.tr("session.render_failed")
                 auditCompletion?(nil, sourceData, useRAW, renderErr)
@@ -1707,6 +1734,7 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
             // 同步写入 iOS 系统相册（完整保留 Display P3、EXIF/IPTC 与 GPS 地理位置索引）
             self.writePhotoToSystemLibrary(
                 bundle.bakedData,
+                fileExtension: bundle.bakedFileExtension,
                 capturedAt: finalCaptureMetadata.capturedAt,
                 location: finalCaptureMetadata.location
             ) { savedOK, errText in
@@ -1727,14 +1755,29 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
 
     private nonisolated func writePhotoToSystemLibrary(
         _ data: Data,
+        fileExtension: String? = nil,
         capturedAt: Date,
         location: PhotoLocationMetadata?,
         completion: @escaping @Sendable (Bool, String?) -> Void
     ) {
+        let targetUTI: String? = {
+            guard let ext = fileExtension?.lowercased() else { return nil }
+            if ext == "jpg" || ext == "jpeg" {
+                return UTType.jpeg.identifier
+            } else if ext == "heic" || ext == "heif" {
+                return UTType.heic.identifier
+            }
+            return nil
+        }()
         let saveBlock: @Sendable () -> Void = {
             PHPhotoLibrary.shared().performChanges({
                 let creationRequest = PHAssetCreationRequest.forAsset()
-                creationRequest.addResource(with: .photo, data: data, options: nil)
+                let resourceOptions: PHAssetResourceCreationOptions? = targetUTI.map { uti in
+                    let opts = PHAssetResourceCreationOptions()
+                    opts.uniformTypeIdentifier = uti
+                    return opts
+                }
+                creationRequest.addResource(with: .photo, data: data, options: resourceOptions)
                 creationRequest.creationDate = capturedAt
                 if let location, location.isValidCoordinate {
                     creationRequest.location = CameraLocationManager.makeCLLocation(from: location)

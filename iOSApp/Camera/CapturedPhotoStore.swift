@@ -221,6 +221,149 @@ public final class CapturedPhotoStore {
         }.value
     }
 
+    /// 按需将已拍摄的成片导出为标准 Display P3 JPEG 临时文件（若原片已为 JPG 则直接零损耗复制，HEIC 则完整保留 EXIF/GPS 与 HDR Gain Map 转码）
+    public func exportJPEGFileAsync(
+        for item: CapturedPhotoItem,
+        using pipeline: FilmRenderPipeline,
+        quality: Float = 0.92
+    ) async -> URL? {
+        let bakedURL = bakedImageURL(for: item)
+        let exportURL = Self.makeTemporaryJPEGExportURL(
+            presetName: item.presetNameAtCapture,
+            capturedAt: item.capturedAt,
+            uniqueSuffix: String(item.id.uuidString.prefix(6))
+        )
+        let preserveHDR = item.hdrModeAtCapture.isEnabled
+
+        return await Task.detached(priority: .userInitiated) {
+            Self.writeJPEGExportFile(
+                from: bakedURL,
+                to: exportURL,
+                using: pipeline,
+                quality: quality,
+                preserveHDRGainMap: preserveHDR
+            ) ? exportURL : nil
+        }.value
+    }
+
+    /// 批量将多张已拍摄照片导出为标准 Display P3 JPEG 文件
+    public func exportJPEGFilesAsync(
+        for items: [CapturedPhotoItem],
+        using pipeline: FilmRenderPipeline,
+        quality: Float = 0.92
+    ) async -> [URL] {
+        guard !items.isEmpty else { return [] }
+        let jobs: [(bakedURL: URL, exportURL: URL, preserveHDR: Bool)] = items.map { item in
+            (
+                bakedImageURL(for: item),
+                Self.makeTemporaryJPEGExportURL(
+                    presetName: item.presetNameAtCapture,
+                    capturedAt: item.capturedAt,
+                    uniqueSuffix: String(item.id.uuidString.prefix(6))
+                ),
+                item.hdrModeAtCapture.isEnabled
+            )
+        }
+        return await Task.detached(priority: .userInitiated) {
+            var urls: [URL] = []
+            urls.reserveCapacity(jobs.count)
+            for job in jobs {
+                if Self.writeJPEGExportFile(
+                    from: job.bakedURL,
+                    to: job.exportURL,
+                    using: pipeline,
+                    quality: quality,
+                    preserveHDRGainMap: job.preserveHDR
+                ) {
+                    urls.append(job.exportURL)
+                }
+            }
+            return urls
+        }.value
+    }
+
+    public nonisolated static func writeTemporaryJPEGExportData(
+        _ data: Data,
+        presetName: String,
+        capturedAt: Date,
+        uniqueSuffix: String = String(UUID().uuidString.prefix(6))
+    ) -> URL? {
+        let exportURL = makeTemporaryJPEGExportURL(
+            presetName: presetName,
+            capturedAt: capturedAt,
+            uniqueSuffix: uniqueSuffix
+        )
+        do {
+            try FileManager.default.createDirectory(
+                at: exportURL.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            try data.write(to: exportURL, options: .atomic)
+            return exportURL
+        } catch {
+            return nil
+        }
+    }
+
+    private nonisolated static func makeTemporaryJPEGExportURL(
+        presetName: String,
+        capturedAt: Date,
+        uniqueSuffix: String
+    ) -> URL {
+        let exportDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("GRFilmJPEGExports", isDirectory: true)
+        try? FileManager.default.createDirectory(at: exportDir, withIntermediateDirectories: true)
+
+        let df = DateFormatter()
+        df.calendar = Calendar(identifier: .gregorian)
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.dateFormat = "yyyyMMdd_HHmmss"
+        let stamp = df.string(from: capturedAt)
+
+        let invalidChars = CharacterSet(charactersIn: "/\\:?%*|\"<> .")
+        let cleanPreset = presetName
+            .components(separatedBy: invalidChars)
+            .filter { !$0.isEmpty }
+            .joined(separator: "_")
+        let safePreset = cleanPreset.isEmpty ? "Film" : cleanPreset
+        let filename = "GRFilm_\(safePreset)_\(stamp)_\(uniqueSuffix).jpg"
+        return exportDir.appendingPathComponent(filename)
+    }
+
+    private nonisolated static func writeJPEGExportFile(
+        from bakedURL: URL,
+        to exportURL: URL,
+        using pipeline: FilmRenderPipeline,
+        quality: Float,
+        preserveHDRGainMap: Bool
+    ) -> Bool {
+        let ext = bakedURL.pathExtension.lowercased()
+        if ext == "jpg" || ext == "jpeg" {
+            do {
+                if FileManager.default.fileExists(atPath: exportURL.path) {
+                    try FileManager.default.removeItem(at: exportURL)
+                }
+                try FileManager.default.copyItem(at: bakedURL, to: exportURL)
+                return true
+            } catch {
+                // 回退至通用转码写入
+            }
+        }
+        guard let jpgData = pipeline.exportImageFileAsJPEG(
+            from: bakedURL,
+            quality: quality,
+            preserveHDRGainMap: preserveHDRGainMap
+        ) else {
+            return false
+        }
+        do {
+            try jpgData.write(to: exportURL, options: .atomic)
+            return true
+        } catch {
+            return false
+        }
+    }
+
     /// 写入固化直出成片 + 副底片（磁盘写入在后台完成后回到主线程原子更新列表）
     public nonisolated static func writeCaptureFiles(
         in directoryURL: URL,
