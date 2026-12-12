@@ -162,9 +162,11 @@ public struct CameraMainView: View {
 
                             Spacer()
 
-                            // 常见焦段切换 + 现场微调一键复位
+                            // 焦段倍率切换（1× / 1.5× / 2×）+ 变焦超分采样一键开关 + 现场微调复位
                             HStack(spacing: 8) {
                                 focalZoomBar
+
+                                superSamplingToggleButton
 
                                 if hasAnyLiveAdjustment {
                                     Button {
@@ -248,6 +250,7 @@ public struct CameraMainView: View {
         .sensoryFeedback(.selection, trigger: selectedControl)
         .sensoryFeedback(.selection, trigger: camera.presetStore.activePresetID)
         .sensoryFeedback(.selection, trigger: camera.captureConfig.formatMode)
+        .sensoryFeedback(.selection, trigger: camera.captureConfig.superSamplingZoomEnabled)
         .sensoryFeedback(.selection, trigger: camera.currentZoomFactor)
         .onAppear {
             camera.requestPermissionsAndStart()
@@ -407,6 +410,33 @@ public struct CameraMainView: View {
 
             // 更多常见设置（画质优先级、取景防抖、硬件遥测）
             Menu {
+                Section("变焦超分采样（1.5× / 2×）") {
+                    Button {
+                        camera.toggleSuperSamplingZoom()
+                    } label: {
+                        HStack {
+                            Text("开启变焦超分采样")
+                            if camera.captureConfig.superSamplingZoomEnabled {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+
+                    ForEach(SuperSamplingOutputMode.allCases, id: \.self) { mode in
+                        Button {
+                            camera.setSuperSamplingOutputMode(mode)
+                        } label: {
+                            HStack {
+                                Text(mode.displayTitle)
+                                if camera.captureConfig.superSamplingOutputMode == mode {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                        .disabled(!camera.captureConfig.superSamplingZoomEnabled)
+                    }
+                }
+
                 Section("拍摄画质优先级") {
                     ForEach(PhotoQualityMode.allCases, id: \.self) { mode in
                         Button {
@@ -437,6 +467,19 @@ public struct CameraMainView: View {
                     }
                 }
 
+                Section("元数据与位置信息") {
+                    Button {
+                        camera.toggleEmbedLocationMetadata()
+                    } label: {
+                        HStack {
+                            Text("写入拍摄位置（EXIF GPS）")
+                            if camera.captureConfig.embedLocationMetadata {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+
                 Section("预设与调色") {
                     Button {
                         isShowingPresetSheet = true
@@ -454,8 +497,19 @@ public struct CameraMainView: View {
                 Section("管线与硬件遥测") {
                     Text("色域: \(camera.telemetry.activeColorSpaceDescription)")
                     Text("传感器分辨率: \(camera.telemetry.activePhotoResolutionDescription)")
+                    Text("48MP / 原生 2×: \(camera.telemetry.supports48MPSensor ? "48MP✓" : "12MP") · \(camera.telemetry.supportsHardware2xNative ? "2×原生✓" : (camera.telemetry.supportsMetalFXSuperRes ? "MetalFX✓" : "软件"))")
+                    Text("变焦管线: \(camera.telemetry.activeZoomStrategyDescription)")
+                    Text("最近采样: \(camera.telemetry.lastCapturedDimensionsDescription)")
+                    Text("地理位置: \(camera.telemetry.locationStatusDescription)")
                     Text("硬件 OIS: \(camera.telemetry.lastPhotoOISStatusDescription)")
                     Text("相册权限: \(camera.photoLibraryAuthorized ? "已授权" : "未授权")")
+                    if camera.captureConfig.embedLocationMetadata && !camera.locationAuthorized {
+                        Button {
+                            openAppSystemSettings()
+                        } label: {
+                            Label("前往设置开启定位权限", systemImage: "location")
+                        }
+                    }
                     if !camera.photoLibraryAuthorized {
                         Button {
                             openAppSystemSettings()
@@ -478,7 +532,7 @@ public struct CameraMainView: View {
         camera.presetStore.activePreset.name
     }
 
-    // MARK: - 2. 焦段切换胶囊
+    // MARK: - 2. 焦段倍率切换胶囊与超分采样一键开关
     private var focalZoomBar: some View {
         HStack(spacing: 4) {
             ForEach(camera.availableZoomOptions) { opt in
@@ -489,7 +543,7 @@ public struct CameraMainView: View {
                     Text(opt.label)
                         .font(.system(size: 11, weight: isSelected ? .bold : .medium, design: .rounded))
                         .foregroundStyle(isSelected ? Color.yellow : Color.white.opacity(0.88))
-                        .padding(.horizontal, 9)
+                        .padding(.horizontal, 10)
                         .padding(.vertical, 5)
                         .background(
                             isSelected ? Color.white.opacity(0.18) : Color.clear,
@@ -501,6 +555,41 @@ public struct CameraMainView: View {
         }
         .padding(3)
         .background(.black.opacity(0.50), in: Capsule())
+    }
+
+    private var superSamplingToggleButton: some View {
+        let enabled = camera.captureConfig.superSamplingZoomEnabled
+        let activelyEngaged = enabled && camera.currentZoomFactor > 1.02
+        let foregroundColor: Color = activelyEngaged
+            ? Color.yellow
+            : (enabled ? Color.white.opacity(0.92) : Color.white.opacity(0.48))
+        let backgroundColor: Color = activelyEngaged
+            ? Color.yellow.opacity(0.20)
+            : Color.black.opacity(0.52)
+        let borderColor: Color = activelyEngaged
+            ? Color.yellow.opacity(0.65)
+            : (enabled ? Color.white.opacity(0.26) : Color.white.opacity(0.12))
+
+        return Button {
+            camera.toggleSuperSamplingZoom()
+        } label: {
+            HStack(spacing: 3.5) {
+                Image(systemName: enabled ? "sparkles" : "circle.slash")
+                    .font(.system(size: 10, weight: .semibold))
+                Text("超采")
+                    .font(.system(size: 11, weight: enabled ? .bold : .medium, design: .rounded))
+            }
+            .foregroundStyle(foregroundColor)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(backgroundColor, in: Capsule())
+            .overlay(
+                Capsule()
+                    .strokeBorder(borderColor, lineWidth: 0.75)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(enabled ? "变焦超分采样已开启，轻点关闭" : "变焦超分采样已关闭，轻点开启")
     }
 
     // MARK: - 3. 第一级主操控区：画面亮度、色彩与常见影调实时直调

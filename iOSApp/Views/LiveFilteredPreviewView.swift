@@ -17,6 +17,7 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
         let pixelBuffer: CVPixelBuffer
         let orientation: CGImagePropertyOrientation
         let bypassFilter: Bool
+        let softwareZoomFactor: CGFloat
         let snapshot: ActivePresetRenderSnapshot
     }
 
@@ -24,10 +25,12 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
         var latestFrame: FramePayload?
         var drawScheduled: Bool = false
         var lastRenderedCIImage: CIImage?
+        var pendingSnapZoom: CGFloat?
     }
 
     private let lock = OSAllocatedUnfairLock(initialState: FrameSlot())
     @MainActor private weak var mtkView: MTKView?
+    @MainActor private var displayedSoftwareZoom: CGFloat = 1.0
 
     public init(renderPipeline: FilmRenderPipeline) {
         self.renderPipeline = renderPipeline
@@ -51,17 +54,25 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
         view.delegate = self
     }
 
+    /// 在硬件 `videoZoomFactor` 同步切换时调用，直接对齐虚拟裁切倍率，杜绝 1.5× ↔ 2× 切换出现跳变过冲
+    public func snapSoftwareZoom(_ factor: CGFloat) {
+        let clamped = max(1.0, factor)
+        lock.withLock { $0.pendingSnapZoom = clamped }
+    }
+
     /// 由 `AVCaptureVideoDataOutputSampleBufferDelegate` 在视频队列直接调用，绝不触碰 SwiftUI `@Observable`
     public func enqueueFrame(
         pixelBuffer: CVPixelBuffer,
         orientation: CGImagePropertyOrientation,
         bypassFilter: Bool,
+        softwareZoomFactor: CGFloat = 1.0,
         snapshot: ActivePresetRenderSnapshot
     ) {
         let payload = FramePayload(
             pixelBuffer: pixelBuffer,
             orientation: orientation,
             bypassFilter: bypassFilter,
+            softwareZoomFactor: max(1.0, softwareZoomFactor),
             snapshot: snapshot
         )
 
@@ -107,11 +118,17 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
 
     @MainActor
     public func draw(in view: MTKView) {
-        let payload: FramePayload? = lock.withLock { slot in
+        let (payload, snapZoom): (FramePayload?, CGFloat?) = lock.withLock { slot in
             slot.drawScheduled = false
             let frame = slot.latestFrame
             slot.latestFrame = nil
-            return frame
+            let snap = slot.pendingSnapZoom
+            slot.pendingSnapZoom = nil
+            return (frame, snap)
+        }
+
+        if let snapZoom {
+            displayedSoftwareZoom = snapZoom
         }
 
         guard let frame = payload,
@@ -123,8 +140,20 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
         let drawableSize = view.drawableSize
         guard drawableSize.width > 0, drawableSize.height > 0 else { return }
 
-        // 1. GPU 端直接对原生 YUV PixelBuffer 做方向校正与色彩渲染（零 CPU 拷贝）
+        // 仅在硬件未变焦（如 1× ↔ 1.5× 超采样虚拟取景）时做 60fps 丝滑缓动
+        let targetZoom = frame.softwareZoomFactor
+        let zoomDelta = targetZoom - displayedSoftwareZoom
+        if abs(zoomDelta) < 0.008 {
+            displayedSoftwareZoom = targetZoom
+        } else {
+            displayedSoftwareZoom += zoomDelta * 0.34
+        }
+
+        // 1. GPU 端直接对原生 YUV PixelBuffer 做方向校正与中心虚拟裁切（在 LUT/暗角前裁切，确保与成片 1:1 所见即所得）
         var ciImage = CIImage(cvPixelBuffer: frame.pixelBuffer).oriented(frame.orientation)
+        if displayedSoftwareZoom > 1.001 {
+            ciImage = renderPipeline.centerCrop(ciImage, factor: displayedSoftwareZoom)
+        }
         if !frame.bypassFilter {
             ciImage = renderPipeline.applyFilmRecipe(
                 to: ciImage,

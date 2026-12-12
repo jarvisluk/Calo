@@ -4,6 +4,9 @@ import CoreImage.CIFilterBuiltins
 import CoreGraphics
 import ImageIO
 import Metal
+#if canImport(MetalFX)
+import MetalFX
+#endif
 import UniformTypeIdentifiers
 import simd
 
@@ -15,6 +18,25 @@ public struct DevelopedPhotoBundle: Sendable {
     public let masterPreviewCGImage: CGImage?
     public let thumbnailCGImage: CGImage?
     public let pixelSize: CGSize
+    public let sourcePixelSize: CGSize
+
+    public init(
+        bakedData: Data,
+        bakedFileExtension: String,
+        masterJPEGData: Data,
+        masterPreviewCGImage: CGImage?,
+        thumbnailCGImage: CGImage?,
+        pixelSize: CGSize,
+        sourcePixelSize: CGSize? = nil
+    ) {
+        self.bakedData = bakedData
+        self.bakedFileExtension = bakedFileExtension
+        self.masterJPEGData = masterJPEGData
+        self.masterPreviewCGImage = masterPreviewCGImage
+        self.thumbnailCGImage = thumbnailCGImage
+        self.pixelSize = pixelSize
+        self.sourcePixelSize = sourcePixelSize ?? pixelSize
+    }
 }
 
 /// 统一 Metal + Core Image 广色域线性渲染管线（实时取景、静态直出、调色台、单测全部共用单一事实来源）
@@ -80,6 +102,221 @@ public final class FilmRenderPipeline: @unchecked Sendable {
             .outputColorSpace: outSpace,
             .useSoftwareRenderer: true
         ])
+    }
+
+    /// 当前 GPU 是否支持 Apple MetalFX 空间超分（用于 12MP 老机型或暗光回退的轻量边缘增强）
+    public var supportsMetalFXSpatialScaling: Bool {
+        #if canImport(MetalFX)
+        if let device = metalDevice {
+            return MTLFXSpatialScalerDescriptor.supportsDevice(device)
+        }
+        #endif
+        return false
+    }
+
+    // MARK: - 0. 变焦中心裁切与线性光超分采样（48MP→12MP Lanczos 真超采样 / MetalFX 空间超分）
+    public func applyZoomPostProcess(
+        _ mode: ZoomPostProcessMode,
+        to inputImage: CIImage
+    ) -> CIImage {
+        switch mode {
+        case .none:
+            return inputImage
+
+        case .cropOnly(let factor):
+            return centerCrop(inputImage, factor: factor)
+
+        case .cropAndSupersample(let factor, let targetLongEdge, let allowMetalFXFallback):
+            let originalSize = inputImage.extent.size
+            let cropped = centerCrop(inputImage, factor: factor)
+            let croppedSize = cropped.extent.size
+            let croppedLongEdge = max(croppedSize.width, croppedSize.height)
+            guard croppedLongEdge > 0 else { return cropped }
+
+            // 1) 48MP 有效裁切像素高于目标长边（如 1.5× 裁出 5376×4032 > 4032）：在线性光下做 Lanczos 真超采样降采
+            if croppedLongEdge > targetLongEdge + 1.0 {
+                let scale = targetLongEdge / croppedLongEdge
+                let targetSize = CGSize(
+                    width: max(2.0, (croppedSize.width * scale).rounded()),
+                    height: max(2.0, (croppedSize.height * scale).rounded())
+                )
+                return lanczosScale(cropped, to: targetSize)
+            }
+
+            // 2) 恰好 1:1 传感器原生像素（如 48MP 2× 裁出 4032×3024）：零插值直通
+            if abs(croppedLongEdge - targetLongEdge) <= 1.0 {
+                return cropped
+            }
+
+            // 3) 若系统因暗光/热节流实际回退到 12MP 底片，则平滑超分回原图尺寸，保证成片不缩水
+            let originalLongEdge = max(originalSize.width, originalSize.height)
+            let fallbackLongEdge = min(originalLongEdge, targetLongEdge)
+            guard croppedLongEdge < fallbackLongEdge - 1.0 else {
+                return cropped
+            }
+            let upScale = fallbackLongEdge / croppedLongEdge
+            let targetSize = CGSize(
+                width: max(2.0, (croppedSize.width * upScale).rounded()),
+                height: max(2.0, (croppedSize.height * upScale).rounded())
+            )
+            if allowMetalFXFallback, let fxImage = metalFXUpscale(cropped, to: targetSize) {
+                return fxImage
+            }
+            return lanczosScale(cropped, to: targetSize)
+
+        case .cropAndUpscale(let factor, let useMetalFX):
+            let originalExtent = inputImage.extent
+            let targetSize = CGSize(
+                width: max(2.0, originalExtent.width.rounded()),
+                height: max(2.0, originalExtent.height.rounded())
+            )
+            let cropped = centerCrop(inputImage, factor: factor)
+            guard cropped.extent.width < targetSize.width - 1.0
+                    || cropped.extent.height < targetSize.height - 1.0 else {
+                return cropped
+            }
+            if useMetalFX, let fxImage = metalFXUpscale(cropped, to: targetSize) {
+                return fxImage
+            }
+            return lanczosScale(cropped, to: targetSize)
+        }
+    }
+
+    public func centerCrop(_ image: CIImage, factor: CGFloat) -> CIImage {
+        let extent = image.extent
+        guard factor > 1.001, extent.width > 4, extent.height > 4 else {
+            return image
+        }
+        let cropWidth = max(2.0, (extent.width / factor).rounded())
+        let cropHeight = max(2.0, (extent.height / factor).rounded())
+        let originX = extent.origin.x + ((extent.width - cropWidth) * 0.5).rounded()
+        let originY = extent.origin.y + ((extent.height - cropHeight) * 0.5).rounded()
+        let cropRect = CGRect(x: originX, y: originY, width: cropWidth, height: cropHeight)
+            .intersection(extent)
+        guard !cropRect.isEmpty else { return image }
+        return image
+            .cropped(to: cropRect)
+            .transformed(by: CGAffineTransform(translationX: -cropRect.origin.x, y: -cropRect.origin.y))
+    }
+
+    private func lanczosScale(_ image: CIImage, to targetSize: CGSize) -> CIImage {
+        let extent = image.extent
+        guard extent.width > 0, extent.height > 0, targetSize.width > 0, targetSize.height > 0 else {
+            return image
+        }
+        let normalized = extent.origin == .zero
+            ? image
+            : image.transformed(by: CGAffineTransform(translationX: -extent.origin.x, y: -extent.origin.y))
+        let scaleY = targetSize.height / extent.height
+        let scaleX = targetSize.width / extent.width
+        let aspectRatio = scaleX / max(1e-6, scaleY)
+
+        let filter = CIFilter.lanczosScaleTransform()
+        // 先 clamp 边缘避免 Lanczos 多瓣卷积将画外零值混入四边形成暗框
+        filter.inputImage = normalized.clampedToExtent()
+        filter.scale = Float(scaleY)
+        filter.aspectRatio = Float(aspectRatio)
+
+        let outRect = CGRect(origin: .zero, size: targetSize)
+        if let scaled = filter.outputImage {
+            return scaled.cropped(to: outRect)
+        }
+        return normalized
+            .transformed(by: CGAffineTransform(scaleX: scaleX, y: scaleY))
+            .cropped(to: outRect)
+    }
+
+    private func metalFXUpscale(_ image: CIImage, to targetSize: CGSize) -> CIImage? {
+        #if canImport(MetalFX)
+        guard let device = metalDevice,
+              let queue = commandQueue,
+              MTLFXSpatialScalerDescriptor.supportsDevice(device) else {
+            return nil
+        }
+
+        let extent = image.extent
+        let inWidth = Int(extent.width.rounded())
+        let inHeight = Int(extent.height.rounded())
+        let outWidth = Int(targetSize.width.rounded())
+        let outHeight = Int(targetSize.height.rounded())
+
+        guard inWidth >= 16, inHeight >= 16,
+              outWidth > inWidth, outHeight > inHeight,
+              outWidth <= 8192, outHeight <= 8192 else {
+            return nil
+        }
+
+        let pixelFormat: MTLPixelFormat = .rgba16Float
+        let descriptor = MTLFXSpatialScalerDescriptor()
+        descriptor.colorTextureFormat = pixelFormat
+        descriptor.outputTextureFormat = pixelFormat
+        descriptor.inputWidth = inWidth
+        descriptor.inputHeight = inHeight
+        descriptor.outputWidth = outWidth
+        descriptor.outputHeight = outHeight
+        descriptor.colorProcessingMode = .hdr
+
+        guard let scaler = descriptor.makeSpatialScaler(device: device) else {
+            return nil
+        }
+
+        let inTexDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: pixelFormat,
+            width: inWidth,
+            height: inHeight,
+            mipmapped: false
+        )
+        inTexDesc.storageMode = .private
+        inTexDesc.usage = scaler.colorTextureUsage.union([.shaderWrite, .renderTarget])
+
+        let outTexDesc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: pixelFormat,
+            width: outWidth,
+            height: outHeight,
+            mipmapped: false
+        )
+        outTexDesc.storageMode = .private
+        outTexDesc.usage = scaler.outputTextureUsage.union([.shaderRead])
+
+        guard let inTex = device.makeTexture(descriptor: inTexDesc),
+              let outTex = device.makeTexture(descriptor: outTexDesc),
+              let commandBuffer = queue.makeCommandBuffer() else {
+            return nil
+        }
+
+        let normalized = extent.origin == .zero
+            ? image
+            : image.transformed(by: CGAffineTransform(translationX: -extent.origin.x, y: -extent.origin.y))
+
+        // 在线性 Display P3 16-bit 浮点空间送入 MetalFX Spatial Scaler，避免伽马空间锐化偏色
+        ciContext.render(
+            normalized,
+            to: inTex,
+            commandBuffer: commandBuffer,
+            bounds: CGRect(x: 0, y: 0, width: inWidth, height: inHeight),
+            colorSpace: workingColorSpace
+        )
+
+        scaler.colorTexture = inTex
+        scaler.inputContentWidth = inWidth
+        scaler.inputContentHeight = inHeight
+        scaler.outputTexture = outTex
+        scaler.encode(commandBuffer: commandBuffer)
+
+        commandBuffer.commit()
+        commandBuffer.waitUntilCompleted()
+
+        guard commandBuffer.status == .completed else {
+            return nil
+        }
+
+        return CIImage(
+            mtlTexture: outTex,
+            options: [.colorSpace: workingColorSpace]
+        )?.cropped(to: CGRect(x: 0, y: 0, width: outWidth, height: outHeight))
+        #else
+        return nil
+        #endif
     }
 
     // MARK: - 1. 核心胶片渲染图（Display P3 33³ 3D LUT + 可选干净空间光学特效）
@@ -301,21 +538,41 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         isProRAW: Bool = false,
         preset: FilmPreset,
         store: PresetStore,
+        zoomPostProcess: ZoomPostProcessMode = .none,
+        captureMetadata: PhotoCaptureMetadata? = nil,
         exportQuality: Float = 0.90,
         masterMaxDimension: CGFloat = 2048,
         thumbnailMaxDimension: CGFloat = 320
     ) -> DevelopedPhotoBundle? {
-        guard let baseCIImage = decodeSourceImage(data: rawOrCompressedData, isRAW: isRAW, isProRAW: isProRAW) else {
+        guard let decodedImage = decodeSourceImage(data: rawOrCompressedData, isRAW: isRAW, isProRAW: isProRAW) else {
             return nil
         }
 
+        let sourceExtent = decodedImage.extent
+        guard sourceExtent.width > 0, sourceExtent.height > 0 else { return nil }
+
+        // 1. 提取传感器原生 EXIF / TIFF / GPS / IPTC / MakerApple 元数据
+        let rawMetadata = extractMetadataProperties(from: rawOrCompressedData, fallbackCIImage: decodedImage)
+
+        // 2. 先做精确中心裁切与线性光超分采样，再套胶片 LUT 与空间特效（保证暗角/颗粒与取景器 1:1 所见即所得，同时避免 48MP 整图跑特效爆内存）
+        let baseCIImage = applyZoomPostProcess(zoomPostProcess, to: decodedImage)
         let extent = baseCIImage.extent
         guard extent.width > 0, extent.height > 0 else { return nil }
 
-        // 1. 提取完整 EXIF / TIFF / GPS 元数据（若 RAW 解码未自动携带则从原始容器读取）
-        let sourceProperties = extractMetadataProperties(from: rawOrCompressedData, fallbackCIImage: baseCIImage)
+        // 3. 合并完整摄影元数据（GPS 坐标/海拔/方位、时间时区、最终像素尺寸、裁切焦距、白平衡、软件版本、胶片配方与 IPTC 说明/关键词）
+        var resolvedMeta = captureMetadata ?? PhotoCaptureMetadata(
+            presetName: preset.name,
+            recipe: preset.recipe,
+            captureFormat: isProRAW ? .proRAW : (isRAW ? .bayerRAW : .heif),
+            softwareCropFactor: zoomPostProcess.cropFactor,
+            colorSpaceName: lutColorSpace == .displayP3 ? "Display P3" : "sRGB"
+        )
+        if resolvedMeta.softwareCropFactor <= 1.001 && zoomPostProcess.cropFactor > 1.001 {
+            resolvedMeta.softwareCropFactor = zoomPostProcess.cropFactor
+        }
+        let finalMetadata = resolvedMeta.merge(into: rawMetadata, outputPixelSize: extent.size)
 
-        // 2. 应用胶片直出管线
+        // 4. 应用胶片直出管线
         let cube = store.cubeData(for: preset)
         let graded = applyFilmRecipe(
             to: baseCIImage,
@@ -325,28 +582,35 @@ public final class FilmRenderPipeline: @unchecked Sendable {
             applySpatialEffects: true
         )
 
-        // 3. 编码无 Alpha 的 Display P3 HEIC（失败时回退 JPEG，并准确返回文件后缀）
+        // 5. 编码无 Alpha 的 Display P3 HEIC（失败时回退 JPEG，并准确返回文件后缀）
         guard let encoded = encodeOpaqueImage(
             graded,
             extent: extent,
-            metadata: sourceProperties,
+            metadata: finalMetadata,
             quality: exportQuality,
             preferHEIC: true
         ) else {
             return nil
         }
 
-        // 4. 从同一份已解码底图直接缩放生成 2048px Display P3 副底片（绝不二次解 RAW！）
+        // 6. 从同一份已裁切/超采样底图直接缩放生成 2048px Display P3 副底片（绝不二次解 RAW！并完整保留 EXIF/GPS，便于后续调色重冲不丢定位）
         let masterPreviewCG = renderScaledCGImage(from: baseCIImage, maxEdge: masterMaxDimension)
         let masterJPEGData: Data = {
-            if let cg = masterPreviewCG,
-               let jpg = Self.encodeCGImage(cg, utType: .jpeg, quality: 0.92, metadata: nil) {
-                return jpg
+            if let cg = masterPreviewCG {
+                var masterMeta = finalMetadata
+                if var exif = masterMeta[kCGImagePropertyExifDictionary as String] as? [String: Any] {
+                    exif[kCGImagePropertyExifPixelXDimension as String] = cg.width
+                    exif[kCGImagePropertyExifPixelYDimension as String] = cg.height
+                    masterMeta[kCGImagePropertyExifDictionary as String] = exif
+                }
+                if let jpg = Self.encodeCGImage(cg, utType: .jpeg, quality: 0.92, metadata: masterMeta) {
+                    return jpg
+                }
             }
             return encoded.data
         }()
 
-        // 5. 生成轻量成片缩略图（供快门左下角按钮即刻显示，避免主线程解码 12MP/48MP 大图）
+        // 7. 生成轻量成片缩略图（供快门左下角按钮即刻显示，避免主线程解码 12MP/48MP 大图）
         let thumbCG = renderScaledCGImage(from: graded, maxEdge: thumbnailMaxDimension)
 
         return DevelopedPhotoBundle(
@@ -355,7 +619,8 @@ public final class FilmRenderPipeline: @unchecked Sendable {
             masterJPEGData: masterJPEGData,
             masterPreviewCGImage: masterPreviewCG,
             thumbnailCGImage: thumbCG,
-            pixelSize: extent.size
+            pixelSize: extent.size,
+            sourcePixelSize: sourceExtent.size
         )
     }
 
@@ -366,6 +631,8 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         isProRAW: Bool = false,
         preset: FilmPreset,
         store: PresetStore,
+        zoomPostProcess: ZoomPostProcessMode = .none,
+        captureMetadata: PhotoCaptureMetadata? = nil,
         exportQuality: Float = 0.90
     ) -> Data? {
         developCapturedPhoto(
@@ -374,6 +641,8 @@ public final class FilmRenderPipeline: @unchecked Sendable {
             isProRAW: isProRAW,
             preset: preset,
             store: store,
+            zoomPostProcess: zoomPostProcess,
+            captureMetadata: captureMetadata,
             exportQuality: exportQuality
         )?.bakedData
     }

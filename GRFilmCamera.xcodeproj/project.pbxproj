@@ -16,6 +16,7 @@
 		A20000080000000000000001 /* CapturedPhotoStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000090000000000000001 /* CapturedPhotoStore.swift */; };
 		A20000090000000000000001 /* PhotoGalleryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000100000000000000001 /* PhotoGalleryView.swift */; };
 		A20000110000000000000001 /* PresetPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000120000000000000001 /* PresetPickerSheet.swift */; };
+		A20000120000000000000001 /* CameraLocationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000130000000000000001 /* CameraLocationManager.swift */; };
 		A20000100000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F20000110000000000000001 /* Assets.xcassets */; };
 		A30000010000000000000001 /* GRFilmCore in Frameworks */ = {isa = PBXBuildFile; productRef = P30000010000000000000001 /* GRFilmCore */; };
 /* End PBXBuildFile section */
@@ -32,6 +33,7 @@
 		F20000090000000000000001 /* CapturedPhotoStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Camera/CapturedPhotoStore.swift; sourceTree = "<group>"; };
 		F20000100000000000000001 /* PhotoGalleryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Views/PhotoGalleryView.swift; sourceTree = "<group>"; };
 		F20000120000000000000001 /* PresetPickerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Views/PresetPickerSheet.swift; sourceTree = "<group>"; };
+		F20000130000000000000001 /* CameraLocationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Camera/CameraLocationManager.swift; sourceTree = "<group>"; };
 		F20000110000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = iOSApp/Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -61,6 +63,7 @@
 				F20000010000000000000001 /* GRFilmCameraApp.swift */,
 				F20000020000000000000001 /* StabilizationController.swift */,
 				F20000030000000000000001 /* CameraSessionManager.swift */,
+				F20000130000000000000001 /* CameraLocationManager.swift */,
 				F20000090000000000000001 /* CapturedPhotoStore.swift */,
 				F20000040000000000000001 /* LiveFilteredPreviewView.swift */,
 				F20000050000000000000001 /* CameraMainView.swift */,
@@ -161,6 +164,7 @@
 				A20000010000000000000001 /* GRFilmCameraApp.swift in Sources */,
 				A20000020000000000000001 /* StabilizationController.swift in Sources */,
 				A20000030000000000000001 /* CameraSessionManager.swift in Sources */,
+				A20000120000000000000001 /* CameraLocationManager.swift in Sources */,
 				A20000080000000000000001 /* CapturedPhotoStore.swift in Sources */,
 				A20000040000000000000001 /* LiveFilteredPreviewView.swift in Sources */,
 				A20000050000000000000001 /* CameraMainView.swift in Sources */,

@@ -244,5 +244,394 @@ struct GRFilmCoreTests {
         #expect(abs(shLift - 0.08) < 1e-4)
         #expect(wBp == 1.0)
     }
+
+    @Test("变焦超分采样策略在 48MP/12MP、1×/1.5×/2×、开关切换、暗光回退与 Bayer RAW 下全部准确")
+    func zoomSuperSamplingPlanCoversAllHardwareAndFormatCases() throws {
+        // 1. 1× 原生广角
+        let p1x = ZoomSuperSamplingPlan.resolve(
+            requestedZoomFactor: 1.0, superSamplingEnabled: true, outputMode: .supersampled12MP,
+            formatMode: .heif, qualityMode: .balanced,
+            supports48MP: true, supportsHardware2xNative: true, supportsMetalFX: true
+        )
+        #expect(p1x.hardwareZoomFactor == 1.0)
+        #expect(p1x.softwareCropFactor == 1.0)
+        #expect(p1x.captureTier == .standard12MP)
+        #expect(p1x.postProcess == .none)
+
+        // 2. 48MP 机型 + 1.5× + 超采开（默认超采 12MP）
+        let p15xSuper = ZoomSuperSamplingPlan.resolve(
+            requestedZoomFactor: 1.5, superSamplingEnabled: true, outputMode: .supersampled12MP,
+            formatMode: .heif, qualityMode: .balanced,
+            supports48MP: true, supportsHardware2xNative: true, supportsMetalFX: true, currentISO: 200
+        )
+        #expect(p15xSuper.hardwareZoomFactor == 1.0)
+        #expect(p15xSuper.softwareCropFactor == 1.5)
+        #expect(p15xSuper.captureTier == .full48MP)
+        #expect(p15xSuper.postProcess == .cropAndSupersample(factor: 1.5, targetLongEdge: 4032.0, allowMetalFXFallback: true))
+
+        // 3. 48MP 机型 + 1.5× + 保留高像素裁切（21.7MP）
+        let p15xHighRes = ZoomSuperSamplingPlan.resolve(
+            requestedZoomFactor: 1.5, superSamplingEnabled: true, outputMode: .highResCrop,
+            formatMode: .proRAW, qualityMode: .quality,
+            supports48MP: true, supportsHardware2xNative: true, supportsMetalFX: true, currentISO: 400
+        )
+        #expect(p15xHighRes.hardwareZoomFactor == 1.0)
+        #expect(p15xHighRes.captureTier == .full48MP)
+        #expect(p15xHighRes.postProcess == .cropOnly(factor: 1.5))
+
+        // 4. 48MP 机型 + 1.5× + 暗光高 ISO 自动回退 12MP，且硬件倍率保持 1.0 不引起取景跳变
+        let p15xLowLight = ZoomSuperSamplingPlan.resolve(
+            requestedZoomFactor: 1.5, superSamplingEnabled: true, outputMode: .supersampled12MP,
+            formatMode: .heif, qualityMode: .balanced,
+            supports48MP: true, supportsHardware2xNative: true, supportsMetalFX: true, currentISO: 3200
+        )
+        #expect(p15xLowLight.hardwareZoomFactor == 1.0)
+        #expect(p15xLowLight.softwareCropFactor == 1.5)
+        #expect(p15xLowLight.captureTier == .standard12MP)
+        #expect(p15xLowLight.postProcess == .cropAndUpscale(factor: 1.5, useMetalFX: true))
+
+        // 5. 48MP 机型 + 2× 命中硬件原生 Secondary Native 12MP
+        let p2xNative = ZoomSuperSamplingPlan.resolve(
+            requestedZoomFactor: 2.0, superSamplingEnabled: true, outputMode: .supersampled12MP,
+            formatMode: .heif, qualityMode: .balanced,
+            supports48MP: true, supportsHardware2xNative: true, supportsMetalFX: true
+        )
+        #expect(p2xNative.hardwareZoomFactor == 2.0)
+        #expect(p2xNative.softwareCropFactor == 1.0)
+        #expect(p2xNative.captureTier == .standard12MP)
+        #expect(p2xNative.postProcess == .none)
+
+        // 6. 12MP 老机型 + 2× 走 MetalFX 空间超分
+        let p2xLegacy = ZoomSuperSamplingPlan.resolve(
+            requestedZoomFactor: 2.0, superSamplingEnabled: true, outputMode: .supersampled12MP,
+            formatMode: .heif, qualityMode: .balanced,
+            supports48MP: false, supportsHardware2xNative: false, supportsMetalFX: true
+        )
+        #expect(p2xLegacy.hardwareZoomFactor == 1.0)
+        #expect(p2xLegacy.softwareCropFactor == 2.0)
+        #expect(p2xLegacy.captureTier == .standard12MP)
+        #expect(p2xLegacy.postProcess == .cropAndUpscale(factor: 2.0, useMetalFX: true))
+
+        // 7. 开关关闭时直接退回标准硬件变焦
+        let pDisabled = ZoomSuperSamplingPlan.resolve(
+            requestedZoomFactor: 1.5, superSamplingEnabled: false, outputMode: .supersampled12MP,
+            formatMode: .heif, qualityMode: .balanced,
+            supports48MP: true, supportsHardware2xNative: true, supportsMetalFX: true
+        )
+        #expect(pDisabled.hardwareZoomFactor == 1.5)
+        #expect(pDisabled.softwareCropFactor == 1.0)
+        #expect(pDisabled.captureTier == .standard12MP)
+        #expect(pDisabled.postProcess == .none)
+
+        // 8. 纯 Bayer RAW 无论开关开/关均严守 hardwareZoomFactor == 1.0 防止 AVFoundation 崩溃
+        for enabled in [true, false] {
+            let pRaw = ZoomSuperSamplingPlan.resolve(
+                requestedZoomFactor: 2.0, superSamplingEnabled: enabled, outputMode: .supersampled12MP,
+                formatMode: .bayerRAW, qualityMode: .speed,
+                supports48MP: true, supportsHardware2xNative: true, supportsMetalFX: true
+            )
+            #expect(pRaw.hardwareZoomFactor == 1.0)
+            #expect(pRaw.softwareCropFactor == 2.0)
+            #expect(pRaw.captureTier == .standard12MP)
+        }
+
+        // 9. 虚拟裁切对焦坐标反向映射校验
+        let center = ZoomSuperSamplingPlan.mapViewfinderPointToDevicePoint(CGPoint(x: 0.5, y: 0.5), softwareCropFactor: 1.5)
+        #expect(abs(center.x - 0.5) < 1e-6 && abs(center.y - 0.5) < 1e-6)
+        let topLeft2x = ZoomSuperSamplingPlan.mapViewfinderPointToDevicePoint(CGPoint(x: 0.0, y: 0.0), softwareCropFactor: 2.0)
+        #expect(abs(topLeft2x.x - 0.25) < 1e-6 && abs(topLeft2x.y - 0.75) < 1e-6)
+
+        // 10. 旧版 CapturePipelineConfig JSON 向后兼容解码
+        let legacyJSON = #"{"formatMode":"HEIF","qualityMode":"BALANCED","viewfinderStabilization":"OFF"}"#.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(CapturePipelineConfig.self, from: legacyJSON)
+        #expect(decoded.superSamplingZoomEnabled == true)
+        #expect(decoded.superSamplingOutputMode == .supersampled12MP)
+        #expect(decoded.embedLocationMetadata == true)
+    }
+
+    @Test("端到端写入完整 EXIF、GPS 位置/海拔/方位、TIFF 与 IPTC，且副底片重冲保留原始 GPS 与曝光参数")
+    func endToEndMetadataWritesFullGPSExifTiffIPTCAndSurvivesRedevelop() throws {
+        let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
+        let width = 600
+        let height = 450
+        let ctx = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: p3, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!
+        ctx.setFillColor(red: 0.45, green: 0.55, blue: 0.65, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let cg = ctx.makeImage()!
+
+        let sourceMeta: [String: Any] = [
+            kCGImagePropertyExifDictionary as String: [
+                kCGImagePropertyExifLensModel as String: "iPhone 16 Pro back camera 6.765mm f/1.78",
+                kCGImagePropertyExifFNumber as String: 1.78,
+                kCGImagePropertyExifExposureTime as String: 0.008,
+                kCGImagePropertyExifISOSpeedRatings as String: [64],
+                kCGImagePropertyExifFocalLenIn35mmFilm as String: 24
+            ],
+            kCGImagePropertyTIFFDictionary as String: [
+                kCGImagePropertyTIFFMake as String: "Apple",
+                kCGImagePropertyTIFFModel as String: "iPhone 16 Pro"
+            ]
+        ]
+        let inputData = try #require(FilmRenderPipeline.encodeCGImage(cg, utType: .jpeg, quality: 0.95, metadata: sourceMeta))
+
+        // 验证南纬西经负海拔 GPS 符号映射
+        let southWest = PhotoLocationMetadata(
+            latitude: -33.8688,
+            longitude: -151.2093,
+            altitude: -5.5,
+            horizontalAccuracy: 12.0,
+            speedMetersPerSecond: 2.0,
+            headingDegrees: 245.0,
+            headingIsTrueNorth: false
+        ).makeGPSDictionary()
+        #expect((southWest[kCGImagePropertyGPSLatitudeRef as String] as? String) == "S")
+        #expect((southWest[kCGImagePropertyGPSLongitudeRef as String] as? String) == "W")
+        #expect((southWest[kCGImagePropertyGPSAltitudeRef as String] as? Int) == 1)
+        #expect((southWest[kCGImagePropertyGPSImgDirectionRef as String] as? String) == "M")
+
+        // 构造带完整定位与手动白平衡的拍摄元数据（东京 +09:00）
+        let tokyoTZ = try #require(TimeZone(secondsFromGMT: 9 * 3600))
+        let fixedDate = Date(timeIntervalSince1970: 1_765_543_210.456)
+        let location = PhotoLocationMetadata(
+            latitude: 35.6595,
+            longitude: 139.7004,
+            altitude: 42.5,
+            horizontalAccuracy: 6.2,
+            speedMetersPerSecond: 1.5,
+            headingDegrees: 128.5,
+            headingIsTrueNorth: true,
+            timestamp: fixedDate
+        )
+        let captureMeta = PhotoCaptureMetadata(
+            capturedAt: fixedDate,
+            timeZone: tokyoTZ,
+            location: location,
+            softwareName: "GR Film Cam",
+            softwareVersion: "0.1.0",
+            deviceMake: "Apple",
+            deviceModel: "iPhone",
+            presetName: BuiltinPresets.ricohPositive.name,
+            recipe: BuiltinPresets.ricohPositive.recipe,
+            captureFormat: .heif,
+            qualityMode: .balanced,
+            requestedZoomFactor: 1.5,
+            softwareCropFactor: 1.5,
+            zoomStrategyDescription: "1.5× 48MP→12MP 真超采样",
+            isAutoWhiteBalance: false,
+            whiteBalanceTemperature: 5600,
+            whiteBalanceTint: 4,
+            exposureBias: -0.3,
+            oisStatus: "硬件 OIS 已生效",
+            colorSpaceName: "Display P3",
+            extraKeywords: ["SuperSampling"]
+        )
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("GRFilmMetaTest_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = PresetStore(storageDirectory: tempDir, lutDimension: 17)
+        let pipeline = FilmRenderPipeline()
+        let bundle = try #require(pipeline.developCapturedPhoto(
+            rawOrCompressedData: inputData,
+            isRAW: false,
+            preset: BuiltinPresets.ricohPositive,
+            store: store,
+            zoomPostProcess: .cropAndSupersample(factor: 1.5, targetLongEdge: 300, allowMetalFXFallback: true),
+            captureMetadata: captureMeta
+        ))
+
+        let outSrc = try #require(CGImageSourceCreateWithData(bundle.bakedData as CFData, nil))
+        let outProps = try #require(CGImageSourceCopyPropertiesAtIndex(outSrc, 0, nil) as? [String: Any])
+
+        // 1. GPS 回读校验
+        let gps = try #require(outProps[kCGImagePropertyGPSDictionary as String] as? [String: Any])
+        #expect(abs(((gps[kCGImagePropertyGPSLatitude as String] as? NSNumber)?.doubleValue ?? 0) - 35.6595) < 1e-3)
+        #expect((gps[kCGImagePropertyGPSLatitudeRef as String] as? String) == "N")
+        #expect(abs(((gps[kCGImagePropertyGPSLongitude as String] as? NSNumber)?.doubleValue ?? 0) - 139.7004) < 1e-3)
+        #expect((gps[kCGImagePropertyGPSLongitudeRef as String] as? String) == "E")
+        #expect(abs(((gps[kCGImagePropertyGPSAltitude as String] as? NSNumber)?.doubleValue ?? 0) - 42.5) < 0.2)
+        #expect((gps[kCGImagePropertyGPSAltitudeRef as String] as? NSNumber)?.intValue == 0)
+        #expect(abs(((gps[kCGImagePropertyGPSImgDirection as String] as? NSNumber)?.doubleValue ?? 0) - 128.5) < 0.5)
+        #expect((gps[kCGImagePropertyGPSImgDirectionRef as String] as? String) == "T")
+        #expect((gps[kCGImagePropertyGPSDateStamp as String] as? String)?.isEmpty == false)
+        #expect((gps[kCGImagePropertyGPSTimeStamp as String] as? String)?.isEmpty == false)
+
+        // 2. EXIF 回读校验（传感器原生 + 更新尺寸/裁切焦距/时区/白平衡/UserComment）
+        let exif = try #require(outProps[kCGImagePropertyExifDictionary as String] as? [String: Any])
+        #expect((exif[kCGImagePropertyExifLensModel as String] as? String) == "iPhone 16 Pro back camera 6.765mm f/1.78")
+        #expect(abs(((exif[kCGImagePropertyExifFNumber as String] as? NSNumber)?.doubleValue ?? 0) - 1.78) < 1e-2)
+        #expect((exif[kCGImagePropertyExifPixelXDimension as String] as? NSNumber)?.intValue == 300)
+        #expect((exif[kCGImagePropertyExifPixelYDimension as String] as? NSNumber)?.intValue == 225)
+        #expect((exif[kCGImagePropertyExifFocalLenIn35mmFilm as String] as? NSNumber)?.intValue == 36)
+        #expect((exif[kCGImagePropertyExifWhiteBalance as String] as? NSNumber)?.intValue == 1)
+        #expect((exif[kCGImagePropertyExifOffsetTimeOriginal as String] as? String) == "+09:00")
+        let originalDateStr = try #require(exif[kCGImagePropertyExifDateTimeOriginal as String] as? String)
+        let comment = try #require(exif[kCGImagePropertyExifUserComment as String] as? String)
+        #expect(comment.contains("GR Film Cam 0.1.0"))
+        #expect(comment.contains(BuiltinPresets.ricohPositive.name))
+        #expect(comment.contains("5600K"))
+
+        // 3. TIFF & IPTC 回读校验
+        let tiff = try #require(outProps[kCGImagePropertyTIFFDictionary as String] as? [String: Any])
+        #expect((tiff[kCGImagePropertyTIFFMake as String] as? String) == "Apple")
+        #expect((tiff[kCGImagePropertyTIFFModel as String] as? String) == "iPhone 16 Pro")
+        #expect((tiff[kCGImagePropertyTIFFSoftware as String] as? String) == "GR Film Cam 0.1.0")
+        #expect((tiff[kCGImagePropertyTIFFImageDescription as String] as? String)?.contains("GR Positive") == true)
+
+        let iptc = try #require(outProps[kCGImagePropertyIPTCDictionary as String] as? [String: Any])
+        #expect((iptc[kCGImagePropertyIPTCCaptionAbstract as String] as? String)?.contains("GR Positive") == true)
+        let keywords = (iptc[kCGImagePropertyIPTCKeywords as String] as? [String]) ?? []
+        #expect(keywords.contains("GR Film Cam"))
+        #expect(keywords.contains("SuperSampling"))
+
+        // 4. 副底片保留 GPS/EXIF，且重冲后不丢失原始位置和原始拍摄时间
+        let redevelopMeta = PhotoCaptureMetadata(
+            capturedAt: Date(),
+            location: nil,
+            presetName: BuiltinPresets.ricohNegative.name,
+            recipe: BuiltinPresets.ricohNegative.recipe,
+            extraKeywords: ["ReDeveloped"]
+        )
+        let redevelopedData = try #require(pipeline.renderStraightOutOfCameraPhoto(
+            rawOrCompressedData: bundle.masterJPEGData,
+            isRAW: false,
+            preset: BuiltinPresets.ricohNegative,
+            store: store,
+            captureMetadata: redevelopMeta
+        ))
+        let reSrc = try #require(CGImageSourceCreateWithData(redevelopedData as CFData, nil))
+        let reProps = try #require(CGImageSourceCopyPropertiesAtIndex(reSrc, 0, nil) as? [String: Any])
+        let reGPS = try #require(reProps[kCGImagePropertyGPSDictionary as String] as? [String: Any])
+        let reExif = try #require(reProps[kCGImagePropertyExifDictionary as String] as? [String: Any])
+        let reIPTC = try #require(reProps[kCGImagePropertyIPTCDictionary as String] as? [String: Any])
+        #expect(abs(((reGPS[kCGImagePropertyGPSLatitude as String] as? NSNumber)?.doubleValue ?? 0) - 35.6595) < 1e-3)
+        #expect((reExif[kCGImagePropertyExifDateTimeOriginal as String] as? String) == originalDateStr)
+        #expect((reIPTC[kCGImagePropertyIPTCCaptionAbstract as String] as? String)?.contains(BuiltinPresets.ricohNegative.name) == true)
+    }
+
+    @Test("1.5× 线性光中心裁切、Lanczos 超采样降采与 EXIF 焦距更新准确且无暗边")
+    func lanczosSupersamplingCropUpdatesDimensionsExifWithoutDarkBorders() throws {
+        let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
+        let width = 600
+        let height = 450
+        let ctx = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: p3, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!
+        // 填充均匀高亮暖灰，校验 Lanczos 边缘 clamp 不产生暗边
+        ctx.setFillColor(red: 0.85, green: 0.82, blue: 0.78, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let cg = ctx.makeImage()!
+
+        let meta: [String: Any] = [
+            kCGImagePropertyExifDictionary as String: [
+                kCGImagePropertyExifFocalLenIn35mmFilm as String: 24
+            ]
+        ]
+        let inputData = try #require(FilmRenderPipeline.encodeCGImage(cg, utType: .jpeg, quality: 0.96, metadata: meta))
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("GRFilmSuperTest_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = PresetStore(storageDirectory: tempDir, lutDimension: 17)
+        let pipeline = FilmRenderPipeline()
+
+        // 模拟 48MP→12MP 超采样降采（600×450 裁 1.5× 得 400×300，再 Lanczos 降至长边 300 → 300×225）
+        let supersampled = try #require(pipeline.developCapturedPhoto(
+            rawOrCompressedData: inputData,
+            isRAW: false,
+            preset: BuiltinPresets.neutral,
+            store: store,
+            zoomPostProcess: .cropAndSupersample(factor: 1.5, targetLongEdge: 300, allowMetalFXFallback: true)
+        ))
+        #expect(supersampled.sourcePixelSize == CGSize(width: 600, height: 450))
+        #expect(supersampled.pixelSize == CGSize(width: 300, height: 225))
+
+        // 校验 EXIF 35mm 等效焦距同步缩放为 24 * 1.5 = 36
+        let outSrc = try #require(CGImageSourceCreateWithData(supersampled.bakedData as CFData, nil))
+        let outProps = try #require(CGImageSourceCopyPropertiesAtIndex(outSrc, 0, nil) as? [String: Any])
+        let exif = outProps[kCGImagePropertyExifDictionary as String] as? [String: Any]
+        #expect((exif?[kCGImagePropertyExifFocalLenIn35mmFilm as String] as? NSNumber)?.intValue == 36)
+
+        // 校验左上角与边缘像素无暗框振铃
+        let outCG = try #require(CGImageSourceCreateImageAtIndex(outSrc, 0, nil))
+        let cornerRGBA = sampleRGBA(of: outCG, x: 0, y: 0)
+        #expect(cornerRGBA.r > 190 && cornerRGBA.g > 180 && cornerRGBA.b > 170, "边缘出现暗框: \(cornerRGBA)")
+
+        // 校验保留高像素裁切模式（600×450 裁 1.5× 精确输出 400×300）
+        let highResCrop = try #require(pipeline.developCapturedPhoto(
+            rawOrCompressedData: inputData,
+            isRAW: false,
+            preset: BuiltinPresets.neutral,
+            store: store,
+            zoomPostProcess: .cropOnly(factor: 1.5)
+        ))
+        #expect(highResCrop.pixelSize == CGSize(width: 400, height: 300))
+    }
+
+    @Test("1.5× 与 2× 空间超分（含 MetalFX 路径）保持精确尺寸、色彩与正确上下方向")
+    func spatialUpscalePreservesDimensionsColorsAndOrientation() throws {
+        let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
+        let width = 240
+        let height = 180
+        let ctx = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: p3, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!
+        // CGContext 原点在左下角：y ∈ [0, 90) 为画面下半部（暖红橙），y ∈ [90, 180) 为画面上半部（天蓝）
+        ctx.setFillColor(red: 0.88, green: 0.42, blue: 0.25, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height / 2))
+        ctx.setFillColor(red: 0.18, green: 0.50, blue: 0.88, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: height / 2, width: width, height: height / 2))
+        let cg = ctx.makeImage()!
+        let inputData = try #require(FilmRenderPipeline.encodeCGImage(cg, utType: .jpeg, quality: 0.96))
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("GRFilmFXTest_\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let store = PresetStore(storageDirectory: tempDir, lutDimension: 17)
+        let pipeline = FilmRenderPipeline()
+
+        for factor: CGFloat in [1.5, 2.0] {
+            let bundle = try #require(pipeline.developCapturedPhoto(
+                rawOrCompressedData: inputData,
+                isRAW: false,
+                preset: BuiltinPresets.neutral,
+                store: store,
+                zoomPostProcess: .cropAndUpscale(factor: factor, useMetalFX: true)
+            ))
+            #expect(bundle.pixelSize == CGSize(width: width, height: height))
+
+            let outSrc = try #require(CGImageSourceCreateWithData(bundle.bakedData as CFData, nil))
+            let outCG = try #require(CGImageSourceCreateImageAtIndex(outSrc, 0, nil))
+            // 图像像素坐标（顶部为 y=0）：顶部 y=25 应为蓝，底部 y=155 应为暖红橙
+            let topPixel = sampleRGBA(of: outCG, x: width / 2, y: 25)
+            let bottomPixel = sampleRGBA(of: outCG, x: width / 2, y: height - 25)
+            #expect(topPixel.b > topPixel.r + 60, "顶部颜色异常或发生上下翻转 (factor=\(factor)): \(topPixel)")
+            #expect(bottomPixel.r > bottomPixel.b + 60, "底部颜色异常或发生上下翻转 (factor=\(factor)): \(bottomPixel)")
+        }
+    }
+
+    private func sampleRGBA(of cgImage: CGImage, x: Int, y: Int) -> (r: UInt8, g: UInt8, b: UInt8, a: UInt8) {
+        let w = cgImage.width
+        let h = cgImage.height
+        var buf = [UInt8](repeating: 0, count: w * h * 4)
+        let space = cgImage.colorSpace ?? CGColorSpace(name: CGColorSpace.displayP3)!
+        let ctx = CGContext(
+            data: &buf, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+            space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
+        let cx = min(w - 1, max(0, x))
+        let cy = min(h - 1, max(0, y))
+        let idx = (cy * w + cx) * 4
+        return (buf[idx], buf[idx + 1], buf[idx + 2], buf[idx + 3])
+    }
 }
 #endif

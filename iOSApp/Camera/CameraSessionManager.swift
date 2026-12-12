@@ -29,6 +29,7 @@ public final class CameraSessionManager: NSObject {
     public let renderPipeline: FilmRenderPipeline
     public let captureStore: CapturedPhotoStore
     public let previewRenderer: MetalPreviewRenderer
+    public let locationManager: CameraLocationManager
 
     // MARK: - 相机配置与状态（严格 @MainActor 隔离）
     public var captureConfig = CapturePipelineConfig() {
@@ -50,9 +51,9 @@ public final class CameraSessionManager: NSObject {
 
     public private(set) var currentZoomFactor: CGFloat = 1.0
     public private(set) var availableZoomOptions: [FocalZoomOption] = [
-        FocalZoomOption(id: "26mm", label: "26mm", zoomFactor: 1.0),
-        FocalZoomOption(id: "35mm", label: "35mm", zoomFactor: 1.35),
-        FocalZoomOption(id: "52mm", label: "52mm", zoomFactor: 2.0)
+        FocalZoomOption(id: "1x", label: "1×", zoomFactor: 1.0),
+        FocalZoomOption(id: "1.5x", label: "1.5×", zoomFactor: 1.5),
+        FocalZoomOption(id: "2x", label: "2×", zoomFactor: 2.0)
     ]
 
     public var isHoldingOriginalBypass: Bool = false {
@@ -67,6 +68,7 @@ public final class CameraSessionManager: NSObject {
     public private(set) var developingPhotoCount: Int = 0
     public private(set) var cameraAuthorized: Bool = false
     public private(set) var photoLibraryAuthorized: Bool = false
+    public private(set) var locationAuthorized: Bool = false
     public private(set) var permissionErrorMessage: String?
     public private(set) var saveFeedbackMessage: String?
     public private(set) var saveFeedbackIsError: Bool = false
@@ -128,6 +130,10 @@ public final class CameraSessionManager: NSObject {
     private struct VideoThreadState {
         var bypassFilter: Bool = false
         var previewOrientation: CGImagePropertyOrientation = .right
+        var softwareZoomFactor: CGFloat = 1.0
+        var activeZoomStrategy: String = "1× 原生广角 (12MP)"
+        var lastCapturedDimensions: String = "--"
+        var locationStatus: String = "等待定位"
         var firstFrameNotified: Bool = false
         var lastPhotoOISStatus: String = "硬件自动托管"
         var isAutoWhiteBalance: Bool = true
@@ -140,6 +146,9 @@ public final class CameraSessionManager: NSObject {
         let presetSnapshot: FilmPreset
         let expectsRAW: Bool
         let expectsProRAW: Bool
+        let zoomPostProcess: ZoomPostProcessMode
+        let zoomStrategyDescription: String
+        let captureMetadata: PhotoCaptureMetadata
         var rawData: Data?
         var compressedData: Data?
         var oisStatus: AVCaptureDevice.LensStabilizationStatus = .unsupported
@@ -160,7 +169,19 @@ public final class CameraSessionManager: NSObject {
         let resolvedStore = captureStore ?? CapturedPhotoStore()
         self.captureStore = resolvedStore
         self.previewRenderer = MetalPreviewRenderer(renderPipeline: renderPipeline)
+        self.locationManager = CameraLocationManager()
         super.init()
+
+        self.locationAuthorized = locationManager.isAuthorized
+        let initialLocDesc = locationManager.statusDescription
+        self.telemetry.locationStatusDescription = initialLocDesc
+        self.videoThreadState.withLock { $0.locationStatus = initialLocDesc }
+        self.locationManager.onStatusChange = { [weak self] desc, authorized in
+            guard let self else { return }
+            self.locationAuthorized = authorized
+            self.telemetry.locationStatusDescription = desc
+            self.videoThreadState.withLock { $0.locationStatus = desc }
+        }
 
         if let latest = resolvedStore.latestItem {
             self.lastCaptureFilename = latest.masterFilename
@@ -189,6 +210,11 @@ public final class CameraSessionManager: NSObject {
         case .authorized:
             cameraAuthorized = true
             requestPhotoLibraryPermissionIfNeeded()
+            locationManager.updateTracking(
+                enabled: captureConfig.embedLocationMetadata,
+                isCameraActive: !isPausedByOverlayOrBackground,
+                requestPermissionIfNeeded: true
+            )
             configureAndStartSession()
 
         case .notDetermined:
@@ -201,6 +227,11 @@ public final class CameraSessionManager: NSObject {
                     }
                     self.requestPhotoLibraryPermissionIfNeeded()
                     if granted {
+                        self.locationManager.updateTracking(
+                            enabled: self.captureConfig.embedLocationMetadata,
+                            isCameraActive: !self.isPausedByOverlayOrBackground,
+                            requestPermissionIfNeeded: true
+                        )
                         self.configureAndStartSession()
                     }
                 }
@@ -244,6 +275,11 @@ public final class CameraSessionManager: NSObject {
     /// 供 `scenePhase` 与弹窗状态（看图/调色）使用：后台或弹窗遮挡时立刻停流省电，返回时无缝恢复
     public func setSessionPaused(_ paused: Bool) {
         isPausedByOverlayOrBackground = paused
+        locationManager.updateTracking(
+            enabled: captureConfig.embedLocationMetadata,
+            isCameraActive: !paused && cameraAuthorized,
+            requestPermissionIfNeeded: false
+        )
         if paused {
             stopSession()
         } else if cameraAuthorized {
@@ -253,6 +289,11 @@ public final class CameraSessionManager: NSObject {
 
     public func resumeSession() {
         guard cameraAuthorized, !isPausedByOverlayOrBackground else { return }
+        locationManager.updateTracking(
+            enabled: captureConfig.embedLocationMetadata,
+            isCameraActive: true,
+            requestPermissionIfNeeded: false
+        )
         sessionQueue.async { [weak self] in
             guard let self, !self.captureSession.inputs.isEmpty else { return }
             if !self.captureSession.isRunning {
@@ -266,6 +307,11 @@ public final class CameraSessionManager: NSObject {
     }
 
     public func stopSession() {
+        locationManager.updateTracking(
+            enabled: captureConfig.embedLocationMetadata,
+            isCameraActive: false,
+            requestPermissionIfNeeded: false
+        )
         sessionQueue.async { [weak self] in
             guard let self, self.captureSession.isRunning else { return }
             self.captureSession.stopRunning()
@@ -277,10 +323,11 @@ public final class CameraSessionManager: NSObject {
 
     // MARK: - 相机光学控制：对焦测光（自动恢复）、曝光补偿、等效焦段变焦、闪光灯
     public func focusAndExpose(at normalizedViewPoint: CGPoint) {
-        // 竖屏后置传感器坐标系为横向右上为原点，将视图 (x, y) 映射到设备点
-        let devicePoint = CGPoint(
-            x: min(1.0, max(0.0, normalizedViewPoint.y)),
-            y: min(1.0, max(0.0, 1.0 - normalizedViewPoint.x))
+        // 若当前处于 48MP/超分虚拟裁切取景，先将取景框点击点反向映射回传感器中央裁切区，再转为竖屏后置传感器坐标系
+        let softwareZoom = videoThreadState.withLock { $0.softwareZoomFactor }
+        let devicePoint = ZoomSuperSamplingPlan.mapViewfinderPointToDevicePoint(
+            normalizedViewPoint,
+            softwareCropFactor: softwareZoom
         )
         sessionQueue.async { [weak self] in
             guard let device = self?.activeVideoDevice else { return }
@@ -382,22 +429,15 @@ public final class CameraSessionManager: NSObject {
     }
 
     public func setZoomFactor(_ factor: CGFloat, animated: Bool = true) {
-        currentZoomFactor = factor
+        let clampedRequested = max(1.0, min(6.0, factor))
+        currentZoomFactor = clampedRequested
+        let configSnapshot = captureConfig
         sessionQueue.async { [weak self] in
-            guard let device = self?.activeVideoDevice else { return }
-            let clamped = min(min(6.0, device.activeFormat.videoMaxZoomFactor), max(device.minAvailableVideoZoomFactor, factor))
-            do {
-                try device.lockForConfiguration()
-                if animated {
-                    device.ramp(toVideoZoomFactor: clamped, withRate: 14.0)
-                } else {
-                    device.videoZoomFactor = clamped
-                }
-                device.unlockForConfiguration()
-            } catch {}
-            Task { @MainActor [weak self] in
-                self?.currentZoomFactor = clamped
-            }
+            self?.applyZoomPlanOnSessionQueue(
+                requestedZoom: clampedRequested,
+                config: configSnapshot,
+                animated: animated
+            )
         }
     }
 
@@ -422,6 +462,85 @@ public final class CameraSessionManager: NSObject {
         captureConfig.viewfinderStabilization = mode
     }
 
+    public func setSuperSamplingZoomEnabled(_ enabled: Bool) {
+        captureConfig.superSamplingZoomEnabled = enabled
+    }
+
+    public func toggleSuperSamplingZoom() {
+        captureConfig.superSamplingZoomEnabled.toggle()
+    }
+
+    public func setSuperSamplingOutputMode(_ mode: SuperSamplingOutputMode) {
+        captureConfig.superSamplingOutputMode = mode
+    }
+
+    public func setEmbedLocationMetadata(_ enabled: Bool) {
+        captureConfig.embedLocationMetadata = enabled
+    }
+
+    public func toggleEmbedLocationMetadata() {
+        captureConfig.embedLocationMetadata.toggle()
+    }
+
+    /// 在 sessionQueue 上统一解算并应用硬件/软件混合变焦（确保 1.5× 锁定 1× 采 48MP、2× 优先命中硬件原生 12MP、Bayer RAW 严守 1× 防崩）
+    private nonisolated func applyZoomPlanOnSessionQueue(
+        requestedZoom: CGFloat,
+        config: CapturePipelineConfig,
+        animated: Bool
+    ) {
+        guard let device = activeVideoDevice else { return }
+        let caps = StabilizationController.inspectCapabilities(photoOutput: photoOutput, device: device)
+        let plan = ZoomSuperSamplingPlan.resolve(
+            requestedZoomFactor: requestedZoom,
+            superSamplingEnabled: config.superSamplingZoomEnabled,
+            outputMode: config.superSamplingOutputMode,
+            formatMode: config.formatMode,
+            qualityMode: config.qualityMode,
+            supports48MP: caps.supports48MPSensor,
+            supportsHardware2xNative: caps.supportsHardware2xNative,
+            supportsMetalFX: renderPipeline.supportsMetalFXSpatialScaling,
+            currentISO: 0
+        )
+
+        let targetHW = min(
+            min(6.0, device.activeFormat.videoMaxZoomFactor),
+            max(device.minAvailableVideoZoomFactor, plan.hardwareZoomFactor)
+        )
+        let prevSoftwareZoom = videoThreadState.withLock { $0.softwareZoomFactor }
+        let hwNeedsChange = abs(device.videoZoomFactor - targetHW) > 0.005
+        let crossesHybridBoundary = (plan.softwareCropFactor > 1.001) != (prevSoftwareZoom > 1.001)
+
+        if hwNeedsChange {
+            do {
+                try device.lockForConfiguration()
+                if animated && !crossesHybridBoundary && plan.softwareCropFactor <= 1.001 {
+                    device.ramp(toVideoZoomFactor: targetHW, withRate: 14.0)
+                } else {
+                    device.videoZoomFactor = targetHW
+                }
+                device.unlockForConfiguration()
+            } catch {}
+            // 硬件与软件裁切同时切换时立刻对齐虚拟裁切倍率，防止出现 1.5× ↔ 2× 跳变过冲
+            previewRenderer.snapSoftwareZoom(plan.softwareCropFactor)
+        }
+
+        videoThreadState.withLock { state in
+            state.softwareZoomFactor = plan.softwareCropFactor
+            state.activeZoomStrategy = plan.strategyDescription
+        }
+
+        let effectiveLogicalZoom: CGFloat = plan.softwareCropFactor > 1.001
+            ? plan.requestedZoomFactor
+            : targetHW
+        let strategyDesc = plan.strategyDescription
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.currentZoomFactor = effectiveLogicalZoom
+            self.telemetry.activeZoomStrategyDescription = strategyDesc
+        }
+    }
+
     // MARK: - 拍照触发
     public func capturePhoto() {
         guard isSessionRunning, !isCapturingPhoto else { return }
@@ -430,11 +549,29 @@ public final class CameraSessionManager: NSObject {
         let configSnapshot = captureConfig
         let flashSnapshot = flashMode
         let lockedPreset = presetStore.effectiveActivePreset
+        let requestedZoomSnapshot = currentZoomFactor
+        let capturedAt = Date()
+        let locationSnapshot = configSnapshot.embedLocationMetadata ? locationManager.currentLocationMetadata() : nil
+        let wbAuto = isAutoWhiteBalance
+        let wbTemp = whiteBalanceTemperature
+        let wbTint = whiteBalanceTint
+        let evBias = exposureBias
+        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+        let deviceModel = UIDevice.current.model
 
         triggerPhotoCaptureInternal(
             config: configSnapshot,
             flash: flashSnapshot,
             lockedPreset: lockedPreset,
+            requestedZoom: requestedZoomSnapshot,
+            capturedAt: capturedAt,
+            locationSnapshot: locationSnapshot,
+            isAutoWhiteBalance: wbAuto,
+            whiteBalanceTemperature: wbTemp,
+            whiteBalanceTint: wbTint,
+            exposureBias: evBias,
+            appVersion: appVersion,
+            deviceModel: deviceModel,
             auditCompletion: nil
         )
     }
@@ -443,6 +580,15 @@ public final class CameraSessionManager: NSObject {
         config: CapturePipelineConfig,
         flash: AVCaptureDevice.FlashMode,
         lockedPreset: FilmPreset,
+        requestedZoom: CGFloat = 1.0,
+        capturedAt: Date = Date(),
+        locationSnapshot: PhotoLocationMetadata? = nil,
+        isAutoWhiteBalance: Bool = true,
+        whiteBalanceTemperature: Float? = nil,
+        whiteBalanceTint: Float? = nil,
+        exposureBias: Float? = nil,
+        appVersion: String = "0.1.0",
+        deviceModel: String? = nil,
         auditCompletion: (@Sendable (DevelopedPhotoBundle?, Data?, Bool, String) -> Void)?
     ) {
         sessionQueue.async { [weak self] in
@@ -465,10 +611,82 @@ public final class CameraSessionManager: NSObject {
                 }
             }
 
+            let caps = StabilizationController.inspectCapabilities(
+                photoOutput: self.photoOutput,
+                device: self.activeVideoDevice
+            )
+            let liveISO = self.activeVideoDevice?.iso ?? 0
+            let zoomPlan = ZoomSuperSamplingPlan.resolve(
+                requestedZoomFactor: requestedZoom,
+                superSamplingEnabled: config.superSamplingZoomEnabled,
+                outputMode: config.superSamplingOutputMode,
+                formatMode: config.formatMode,
+                qualityMode: config.qualityMode,
+                supports48MP: caps.supports48MPSensor,
+                supportsHardware2xNative: caps.supportsHardware2xNative,
+                supportsMetalFX: self.renderPipeline.supportsMetalFXSpatialScaling,
+                currentISO: liveISO
+            )
+
+            // 防御性校验：拍照瞬间硬件倍率必须严格满足计划（尤其纯 Bayer RAW 必须为 1.0，杜绝崩溃）
+            if let device = self.activeVideoDevice {
+                let targetHW = min(
+                    min(6.0, device.activeFormat.videoMaxZoomFactor),
+                    max(device.minAvailableVideoZoomFactor, zoomPlan.hardwareZoomFactor)
+                )
+                if abs(device.videoZoomFactor - targetHW) > 0.01 {
+                    do {
+                        try device.lockForConfiguration()
+                        device.videoZoomFactor = targetHW
+                        device.unlockForConfiguration()
+                    } catch {}
+                }
+            }
+
             let resolved = StabilizationController.makePhotoCaptureSettings(
                 config: config,
                 photoOutput: self.photoOutput,
-                flashMode: flash
+                device: self.activeVideoDevice,
+                flashMode: flash,
+                zoomPlan: zoomPlan
+            )
+
+            let colorSpaceName: String = {
+                guard let space = self.activeVideoDevice?.activeColorSpace else { return "Display P3" }
+                switch space {
+                case .P3_D65: return "Display P3"
+                case .sRGB: return "sRGB"
+                case .HLG_BT2020: return "HLG BT.2020"
+                default: return "Display P3"
+                }
+            }()
+            var extraKeywords: [String] = []
+            if config.superSamplingZoomEnabled && requestedZoom > 1.02 {
+                extraKeywords.append("SuperSampling")
+            }
+
+            let captureMeta = PhotoCaptureMetadata(
+                capturedAt: capturedAt,
+                timeZone: .current,
+                location: locationSnapshot,
+                softwareName: "GR Film Cam",
+                softwareVersion: appVersion,
+                deviceMake: "Apple",
+                deviceModel: deviceModel,
+                presetName: lockedPreset.name,
+                recipe: lockedPreset.recipe,
+                captureFormat: config.formatMode,
+                qualityMode: config.qualityMode,
+                requestedZoomFactor: requestedZoom,
+                softwareCropFactor: zoomPlan.softwareCropFactor,
+                zoomStrategyDescription: zoomPlan.strategyDescription,
+                isAutoWhiteBalance: isAutoWhiteBalance,
+                whiteBalanceTemperature: whiteBalanceTemperature,
+                whiteBalanceTint: whiteBalanceTint,
+                exposureBias: exposureBias,
+                oisStatus: nil,
+                colorSpaceName: colorSpaceName,
+                extraKeywords: extraKeywords
             )
 
             let uniqueID = resolved.settings.uniqueID
@@ -477,6 +695,9 @@ public final class CameraSessionManager: NSObject {
                     presetSnapshot: lockedPreset,
                     expectsRAW: resolved.expectsRAW,
                     expectsProRAW: resolved.expectsProRAW,
+                    zoomPostProcess: zoomPlan.postProcess,
+                    zoomStrategyDescription: zoomPlan.strategyDescription,
+                    captureMetadata: captureMeta,
                     rawData: nil,
                     compressedData: nil,
                     oisStatus: .unsupported,
@@ -540,19 +761,16 @@ public final class CameraSessionManager: NSObject {
                     self.captureSession.addOutput(self.photoOutput)
                     self.photoOutput.maxPhotoQualityPrioritization = .quality
 
-                    // 显式选择 4:3 高解析度 maxPhotoDimensions（优先 12MP~24MP，避免默认低分或不支持的维度）
-                    let supportedDims = camera.activeFormat.supportedMaxPhotoDimensions
-                    if let best4x3 = supportedDims
-                        .filter({ $0.width > 0 && $0.height > 0 && abs(Double($0.width) / Double($0.height) - 4.0 / 3.0) < 0.05 })
-                        .sorted(by: { ($0.width * $0.height) < ($1.width * $1.height) })
-                        .last(where: { $0.width * $0.height <= 25_000_000 })
-                        ?? supportedDims.first {
-                        self.photoOutput.maxPhotoDimensions = best4x3
-                    }
-
                     // 仅在支持 Apple ProRAW 时开启能力开关（非 Pro 机型保持 false，避免无关格式切换）
                     if self.photoOutput.isAppleProRAWSupported {
                         self.photoOutput.isAppleProRAWEnabled = true
+                    }
+
+                    // 解锁 48MP 传感器上限（若硬件支持 8064×6048 则设为上限，供 1.5× 超采样动态按帧请求；
+                    // 非 48MP 机型则精准选定 12MP 4:3，避开无 deferred 时静默降级的 24MP 档位）
+                    let caps = StabilizationController.inspectCapabilities(photoOutput: self.photoOutput, device: camera)
+                    if let outputCap = caps.full48MPDimensions ?? caps.standard12MPDimensions {
+                        self.photoOutput.maxPhotoDimensions = outputCap
                     }
                 }
 
@@ -599,18 +817,30 @@ public final class CameraSessionManager: NSObject {
                 self.captureSession.commitConfiguration()
             }
 
-            let lastOIS = self.videoThreadState.withLock { $0.lastPhotoOISStatus }
+            let initialZoom: CGFloat = 1.0
+            self.applyZoomPlanOnSessionQueue(
+                requestedZoom: initialZoom,
+                config: initialConfig,
+                animated: false
+            )
+
+            let (lastOIS, activeStrategy, lastDims, locStatus) = self.videoThreadState.withLock {
+                ($0.lastPhotoOISStatus, $0.activeZoomStrategy, $0.lastCapturedDimensions, $0.locationStatus)
+            }
             let updatedTelemetry = StabilizationController.applyViewfinderStabilization(
                 config: initialConfig,
                 to: self.videoDataOutput,
                 photoOutput: self.photoOutput,
                 device: self.activeVideoDevice,
-                lastOISStatus: lastOIS
+                lastOISStatus: lastOIS,
+                activeZoomStrategy: activeStrategy,
+                lastCapturedDimensions: lastDims,
+                supportsMetalFX: self.renderPipeline.supportsMetalFXSpatialScaling,
+                locationStatus: locStatus
             )
 
             let minEV = max(-2.0, self.activeVideoDevice?.minExposureTargetBias ?? -2.0)
             let maxEV = min(2.0, self.activeVideoDevice?.maxExposureTargetBias ?? 2.0)
-            let maxZoom = self.activeVideoDevice?.activeFormat.videoMaxZoomFactor ?? 2.0
 
             if !self.captureSession.isRunning {
                 self.captureSession.startRunning()
@@ -622,12 +852,11 @@ public final class CameraSessionManager: NSObject {
                 self.telemetry = updatedTelemetry
                 self.minExposureBias = minEV
                 self.maxExposureBias = maxEV
-                if maxZoom < 2.0 {
-                    self.availableZoomOptions = [
-                        FocalZoomOption(id: "26mm", label: "26mm", zoomFactor: 1.0),
-                        FocalZoomOption(id: "35mm", label: "35mm", zoomFactor: min(1.35, maxZoom))
-                    ]
-                }
+                self.availableZoomOptions = [
+                    FocalZoomOption(id: "1x", label: "1×", zoomFactor: 1.0),
+                    FocalZoomOption(id: "1.5x", label: "1.5×", zoomFactor: 1.5),
+                    FocalZoomOption(id: "2x", label: "2×", zoomFactor: 2.0)
+                ]
                 // 如果当前机型不支持用户选择的 RAW 模式，安全回退到可用模式
                 if self.captureConfig.formatMode == .proRAW && !updatedTelemetry.supportsProRAW {
                     self.captureConfig.formatMode = updatedTelemetry.supportsBayerRAW ? .bayerRAW : .heif
@@ -693,15 +922,32 @@ public final class CameraSessionManager: NSObject {
 
     private func syncCaptureConfiguration() {
         let currentConfig = captureConfig
+        let requestedZoom = currentZoomFactor
+        locationManager.updateTracking(
+            enabled: currentConfig.embedLocationMetadata,
+            isCameraActive: cameraAuthorized && !isPausedByOverlayOrBackground,
+            requestPermissionIfNeeded: currentConfig.embedLocationMetadata
+        )
         sessionQueue.async { [weak self] in
             guard let self else { return }
-            let lastOIS = self.videoThreadState.withLock { $0.lastPhotoOISStatus }
+            self.applyZoomPlanOnSessionQueue(
+                requestedZoom: requestedZoom,
+                config: currentConfig,
+                animated: false
+            )
+            let (lastOIS, activeStrategy, lastDims, locStatus) = self.videoThreadState.withLock {
+                ($0.lastPhotoOISStatus, $0.activeZoomStrategy, $0.lastCapturedDimensions, $0.locationStatus)
+            }
             let updatedTelemetry = StabilizationController.applyViewfinderStabilization(
                 config: currentConfig,
                 to: self.videoDataOutput,
                 photoOutput: self.photoOutput,
                 device: self.activeVideoDevice,
-                lastOISStatus: lastOIS
+                lastOISStatus: lastOIS,
+                activeZoomStrategy: activeStrategy,
+                lastCapturedDimensions: lastDims,
+                supportsMetalFX: self.renderPipeline.supportsMetalFXSpatialScaling,
+                locationStatus: locStatus
             )
             Task { @MainActor [weak self] in
                 self?.telemetry = updatedTelemetry
@@ -729,13 +975,13 @@ extension CameraSessionManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         from connection: AVCaptureConnection
     ) {
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        let (bypass, orientation, needsNotifyFirst, shouldPollAWB) = videoThreadState.withLock { state -> (Bool, CGImagePropertyOrientation, Bool, Bool) in
+        let (bypass, orientation, softwareZoom, needsNotifyFirst, shouldPollAWB) = videoThreadState.withLock { state -> (Bool, CGImagePropertyOrientation, CGFloat, Bool, Bool) in
             let first = !state.firstFrameNotified
             if first { state.firstFrameNotified = true }
             let now = CFAbsoluteTimeGetCurrent()
             let poll = state.isAutoWhiteBalance && (now - state.lastAWBPollTimestamp > 0.35)
             if poll { state.lastAWBPollTimestamp = now }
-            return (state.bypassFilter, state.previewOrientation, first, poll)
+            return (state.bypassFilter, state.previewOrientation, state.softwareZoomFactor, first, poll)
         }
 
         let snapshot = presetStore.currentRenderSnapshot()
@@ -743,6 +989,7 @@ extension CameraSessionManager: AVCaptureVideoDataOutputSampleBufferDelegate {
             pixelBuffer: pixelBuffer,
             orientation: orientation,
             bypassFilter: bypass,
+            softwareZoomFactor: softwareZoom,
             snapshot: snapshot
         )
 
@@ -851,6 +1098,11 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
         let pipeline = renderPipeline
         let lockedPreset = finished.presetSnapshot
         let isProRAW = useRAW && finished.expectsProRAW
+        let zoomPostProcess = finished.zoomPostProcess
+        let zoomStrategyDesc = finished.zoomStrategyDescription
+        var captureMetadata = finished.captureMetadata
+        captureMetadata.oisStatus = oisDesc
+        let finalCaptureMetadata = captureMetadata
         let auditCompletion = finished.auditCompletion
 
         Task { @MainActor [weak self] in
@@ -862,13 +1114,15 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
         photoProcessingQueue.async { [weak self] in
             guard let self else { return }
 
-            // 单遍冲印：一次解码同时输出无 Alpha 广色域 HEIC 成片、正向 2048px 副底片与轻量缩略图
+            // 单遍冲印：一次解码完成中心超分采样/裁切、完整 EXIF/GPS/TIFF/IPTC 写入、无 Alpha 广色域 HEIC 成片与副底片
             guard let bundle = pipeline.developCapturedPhoto(
                 rawOrCompressedData: sourceData,
                 isRAW: useRAW,
                 isProRAW: isProRAW,
                 preset: lockedPreset,
-                store: store
+                store: store,
+                zoomPostProcess: zoomPostProcess,
+                captureMetadata: finalCaptureMetadata
             ) else {
                 auditCompletion?(nil, sourceData, useRAW, "胶片渲染导出失败")
                 Task { @MainActor [weak self] in
@@ -879,10 +1133,24 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
                 return
             }
 
+            let dimsDesc: String = {
+                let sw = Int(bundle.sourcePixelSize.width.rounded())
+                let sh = Int(bundle.sourcePixelSize.height.rounded())
+                let dw = Int(bundle.pixelSize.width.rounded())
+                let dh = Int(bundle.pixelSize.height.rounded())
+                if sw != dw || sh != dh {
+                    return "\(sw)×\(sh) → \(dw)×\(dh)"
+                }
+                return "\(dw)×\(dh)"
+            }()
+            self.videoThreadState.withLock { $0.lastCapturedDimensions = dimsDesc }
+
             if let auditCompletion {
                 auditCompletion(bundle, sourceData, useRAW, oisDesc)
                 Task { @MainActor [weak self] in
                     guard let self else { return }
+                    self.telemetry.lastCapturedDimensionsDescription = dimsDesc
+                    self.telemetry.activeZoomStrategyDescription = zoomStrategyDesc
                     self.developingPhotoCount = max(0, self.developingPhotoCount - 1)
                 }
                 return
@@ -900,6 +1168,8 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
 
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                self.telemetry.lastCapturedDimensionsDescription = dimsDesc
+                self.telemetry.activeZoomStrategyDescription = zoomStrategyDesc
                 if let item = savedItem {
                     self.captureStore.commitAppendedItem(item, previewThumbnail: thumbUI)
                     self.lastCaptureFilename = item.masterFilename
@@ -912,8 +1182,12 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
                 }
             }
 
-            // 同步写入 iOS 系统相册（完整保留 Display P3 与 EXIF）
-            self.writePhotoToSystemLibrary(bundle.bakedData) { savedOK, errText in
+            // 同步写入 iOS 系统相册（完整保留 Display P3、EXIF/IPTC 与 GPS 地理位置索引）
+            self.writePhotoToSystemLibrary(
+                bundle.bakedData,
+                capturedAt: finalCaptureMetadata.capturedAt,
+                location: finalCaptureMetadata.location
+            ) { savedOK, errText in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     self.developingPhotoCount = max(0, self.developingPhotoCount - 1)
@@ -931,12 +1205,18 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
 
     private nonisolated func writePhotoToSystemLibrary(
         _ data: Data,
+        capturedAt: Date,
+        location: PhotoLocationMetadata?,
         completion: @escaping @Sendable (Bool, String?) -> Void
     ) {
         let saveBlock: @Sendable () -> Void = {
             PHPhotoLibrary.shared().performChanges({
                 let creationRequest = PHAssetCreationRequest.forAsset()
                 creationRequest.addResource(with: .photo, data: data, options: nil)
+                creationRequest.creationDate = capturedAt
+                if let location, location.isValidCoordinate {
+                    creationRequest.location = CameraLocationManager.makeCLLocation(from: location)
+                }
             }, completionHandler: { success, error in
                 if success {
                     completion(true, nil)
