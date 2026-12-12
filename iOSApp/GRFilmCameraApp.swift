@@ -16,6 +16,8 @@ struct GRFilmCameraApp: App {
     var body: some Scene {
         WindowGroup {
             CameraMainView(camera: camera)
+                .preferredColorScheme(.dark)
+                .tint(.appleCameraYellow)
         }
     }
 }

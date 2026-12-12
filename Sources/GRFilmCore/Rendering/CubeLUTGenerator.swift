@@ -224,7 +224,7 @@ public enum CubeLUTGenerator {
 
             self.dirCouplerPurity = min(1.0, max(0.0, recipe.dirCouplerPurity))
             self.colorChromeDensity = min(1.0, max(0.0, recipe.colorChromeDensity))
-            self.highlightRollOff = min(1.0, max(0.0, recipe.highlightRollOff))
+            self.highlightRollOff = min(1.0, max(-0.85, recipe.highlightRollOff))
             self.contrast = min(0.95, max(-0.80, recipe.contrast))
             self.shadowToe = min(0.60, max(-0.60, recipe.shadowToe))
             self.whitePoint = min(0.25, max(-0.25, recipe.whitePoint))
@@ -327,6 +327,7 @@ public enum CubeLUTGenerator {
                 percL,
                 contrast: c.contrast,
                 shadowToe: c.shadowToe,
+                highlightAdjust: -c.highlightRollOff,
                 whitePoint: c.whitePoint,
                 blackFloorLift: c.blackFloorLift
             )
@@ -384,6 +385,7 @@ public enum CubeLUTGenerator {
             percL,
             contrast: c.contrast,
             shadowToe: c.shadowToe,
+            highlightAdjust: -c.highlightRollOff,
             whitePoint: c.whitePoint,
             blackFloorLift: c.blackFloorLift
         )
@@ -418,12 +420,13 @@ public enum CubeLUTGenerator {
         return linearToSRGB(mappedLinear)
     }
 
-    // MARK: - 严格单调 C¹ 光滑影调曲线（数学保证任意合法滑块组合绝不反转、黑白点独立且平滑）
+    // MARK: - 严格单调 C¹ 光滑影调曲线（数学保证任意合法滑块组合绝不反转、高光/暗部/黑白点独立且平滑）
     @inline(__always)
     public static func applyMonotonicToneCurve(
         _ xInput: Float,
         contrast: Float,
         shadowToe: Float,
+        highlightAdjust: Float = 0.0,
         whitePoint: Float = 0.0,
         blackFloorLift: Float
     ) -> Float {
@@ -447,6 +450,15 @@ public enum CubeLUTGenerator {
             let oneMinusY = 1.0 - y
             let exponent = 1.0 + k * oneMinusY * oneMinusY
             y = powf(y, exponent)
+        }
+
+        // 2b. 双向高光对称调整（严格镜像于暗部曲线：1 - (1-y)^(1 + h*y^2)）：
+        //     highlightAdjust < 0 柔和压暗找回高光细节，highlightAdjust > 0 提亮高光通透度，全区间导数恒正且不碰暗部
+        if abs(highlightAdjust) > 1e-4 && y > 1e-6 && y < 1.0 - 1e-6 {
+            let clampedH = min(0.85, max(-0.85, highlightAdjust))
+            let h = clampedH >= 0 ? (clampedH * 0.65) : (clampedH * 0.28)
+            let oneMinusY = 1.0 - y
+            y = 1.0 - powf(oneMinusY, 1.0 + h * y * y)
         }
 
         // 3. 白点锚点（仅影响亮部与白场上限，纯黑 y=0 严格不动且全区间导数恒 > 0）

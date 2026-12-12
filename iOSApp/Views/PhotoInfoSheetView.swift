@@ -3,6 +3,7 @@ import SwiftUI
 import UIKit
 import MapKit
 import CoreLocation
+import simd
 import GRFilmCore
 
 /// 原生 iOS 系统照片风格的照片详情面板（展示 EXIF 曝光参数、机身镜头、色彩空间、胶片配方、GPS 地图与文件信息）
@@ -121,10 +122,10 @@ public struct PhotoInfoSheetView: View {
                     if let editedAt = item.lastEditedAt {
                         Text("已重冲 · \(editedAt.formatted(date: .omitted, time: .shortened))")
                             .font(.caption2.weight(.medium))
-                            .foregroundStyle(.yellow)
+                            .foregroundStyle(Color.appleCameraYellow)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1.5)
-                            .background(Color.yellow.opacity(0.14), in: Capsule())
+                            .background(Color.appleCameraYellow.opacity(0.14), in: Capsule())
                     }
                 }
             }
@@ -161,6 +162,7 @@ public struct PhotoInfoSheetView: View {
 
             if let onRequestEdit {
                 Button {
+                    Haptics.tap()
                     dismiss()
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
                         onRequestEdit()
@@ -171,7 +173,7 @@ public struct PhotoInfoSheetView: View {
                         .foregroundStyle(.black)
                         .padding(.horizontal, 11)
                         .padding(.vertical, 6)
-                        .background(Color.yellow, in: Capsule())
+                        .background(Color.appleCameraYellow, in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
@@ -597,11 +599,11 @@ public struct PhotoInfoSheetView: View {
         if abs(r.contrast) > 0.005 {
             list.append(RecipeBadgeItem(title: "对比", value: String(format: "%+.0f", r.contrast * 100)))
         }
-        if r.highlightRollOff > 0.005 {
-            list.append(RecipeBadgeItem(title: "高光保护", value: String(format: "%.0f", r.highlightRollOff * 100)))
+        if abs(r.highlightRollOff) > 0.005 {
+            list.append(RecipeBadgeItem(title: "高光", value: String(format: "%+.0f", -r.highlightRollOff * 100)))
         }
         if abs(r.shadowToe) > 0.005 {
-            list.append(RecipeBadgeItem(title: "暗部", value: String(format: "%+.0f", r.shadowToe * 100)))
+            list.append(RecipeBadgeItem(title: "暗部", value: String(format: "%+.0f", -r.shadowToe * 100)))
         }
         if abs(r.whitePoint) > 0.004 {
             list.append(RecipeBadgeItem(title: "白点", value: String(format: "%+.0f", (r.whitePoint / 0.25) * 100)))
@@ -638,13 +640,14 @@ public struct PhotoInfoSheetView: View {
         if abs(r.blueHueShift) > 0.008 {
             list.append(RecipeBadgeItem(title: "蓝相", value: String(format: "%+.0f", r.blueHueShift * 100)))
         }
-        let shadowSplit = (r.shadowTint.x - r.shadowTint.z) * 0.5
-        if abs(shadowSplit) > 0.002 {
-            list.append(RecipeBadgeItem(title: "暗部色调", value: String(format: "%+.0f", (shadowSplit / 0.04) * 100)))
+        if simd_length(r.shadowTint) > 0.002 {
+            list.append(RecipeBadgeItem(title: "暗部色调", value: SplitToneWheelMapper.describe(tint: r.shadowTint)))
         }
-        let hiSplit = (r.highlightTint.x - r.highlightTint.z) * 0.5
-        if abs(hiSplit) > 0.002 {
-            list.append(RecipeBadgeItem(title: "高光色调", value: String(format: "%+.0f", (hiSplit / 0.04) * 100)))
+        if simd_length(r.highlightTint) > 0.002 {
+            list.append(RecipeBadgeItem(title: "高光色调", value: SplitToneWheelMapper.describe(tint: r.highlightTint)))
+        }
+        if abs(r.splitBalance - 0.50) > 0.015 {
+            list.append(RecipeBadgeItem(title: "分离平衡", value: String(format: "%.0f%%", r.splitBalance * 100)))
         }
         if r.vignetteAmount > 0.005 {
             list.append(RecipeBadgeItem(title: "暗角", value: String(format: "%.0f", r.vignetteAmount * 100)))

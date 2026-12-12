@@ -2,13 +2,13 @@
 import SwiftUI
 import PhotosUI
 import UIKit
+import simd
 import GRFilmCore
 
 /// 全屏原生系统相册风格胶片调色编辑器：
-/// - 纯黑全屏画布 + 支持双指缩放/双击放大且调色时绝不重置缩放状态 + 长按/一键对比原片
-/// - 底部采用 iOS Photos 风格「圆形进度刻度转盘 + 精密标尺滑轨 + 实时缩略图预设条」，彻底告别二级表单列表
-/// - 拖滑块时后台 17³ LUT（~1ms）60fps 实时出图，停顿 120ms 后静默升级 33³ 全精度渲染与 `.cube` 导出
-/// - 从内置相册进入时点击右上角「完成」直接全分辨率重冲覆盖当前照片并返回，同时完整保留「存为相机直出预设」与 `.cube` 导出
+/// - 纯黑全屏画布 + 支持双指 1x~6x 缩放与双击放大（拖滑块/色轮实时渲染绝不重置缩放）+ 长按或一键对比原片
+/// - 底部原生暗房操控区：实时缩略图预设条 + 圆形进度弧转盘 + `PrecisionRulerSlider` + 2D 白平衡矩阵 + 360° 双色轮色调分离，彻底告别二级表单列表
+/// - 支持对称双向高光/暗部（左压暗、右提亮）、17³→33³ 双级异步 60fps 渲染、相册进入点「完成」全分辨率重冲覆盖、存为直出预设与 `.cube` 导出
 public struct PhotoLabEditorView: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -36,10 +36,10 @@ public struct PhotoLabEditorView: View {
     @State private var isPressingOriginal: Bool = false
     @State private var isComparingOriginalPinned: Bool = false
     @State private var activeTab: EditorModeTab = .tone
+    @State private var activeColorToneSubmode: ColorToneSubmode = .wbMatrix
     @State private var selectedDialByTab: [EditorModeTab: AdjustmentDialID] = [
         .tone: .exposure,
         .color: .saturation,
-        .whiteBalance: .temperature,
         .calibration: .redHue,
         .character: .vignette
     ]
@@ -55,6 +55,12 @@ public struct PhotoLabEditorView: View {
 
     @State private var renderTask: Task<Void, Never>?
     @State private var presetThumbTask: Task<Void, Never>?
+
+    private enum ColorToneSubmode: String, CaseIterable, Identifiable {
+        case wbMatrix   = "2D 白平衡"
+        case splitTone  = "360° 分离色调"
+        var id: String { rawValue }
+    }
 
     private var isPhotoEditMode: Bool {
         targetCaptureItem != nil && captureStore != nil
@@ -146,7 +152,7 @@ public struct PhotoLabEditorView: View {
                     Color.black.opacity(0.45).ignoresSafeArea()
                     VStack(spacing: 12) {
                         ProgressView()
-                            .tint(.yellow)
+                            .tint(.appleCameraYellow)
                             .scaleEffect(1.15)
                         Text("正在全分辨率冲印保存…")
                             .font(.footnote.weight(.medium))
@@ -154,24 +160,34 @@ public struct PhotoLabEditorView: View {
                     }
                     .padding(.horizontal, 24)
                     .padding(.vertical, 20)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .nativeGlassSurface(in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 }
                 .transition(.opacity)
             }
         }
         .preferredColorScheme(.dark)
+        .tint(.appleCameraYellow)
         .statusBarHidden(true)
-        .sensoryFeedback(.selection, trigger: activeTab)
-        .sensoryFeedback(.selection, trigger: currentSelectedDial)
+        .onChange(of: activeTab) { _, _ in
+            Haptics.tick()
+        }
+        .onChange(of: currentSelectedDial) { _, _ in
+            Haptics.tick()
+        }
         .confirmationDialog("放弃此次调色更改？", isPresented: $isShowingDiscardConfirm, titleVisibility: .visible) {
             Button("放弃更改", role: .destructive) {
+                Haptics.warning()
                 dismiss()
             }
-            Button("继续编辑", role: .cancel) {}
+            Button("继续编辑", role: .cancel) {
+                Haptics.tap()
+            }
         }
         .alert("存储为相机直出预设", isPresented: $isShowingSaveAlert) {
             TextField("预设名称（如：理光街拍直出）", text: $draftPresetName)
-            Button("取消", role: .cancel) {}
+            Button("取消", role: .cancel) {
+                Haptics.tap()
+            }
             Button("存储并启用直出") {
                 commitSavePreset()
             }
@@ -186,6 +202,7 @@ public struct PhotoLabEditorView: View {
         }
         .onChange(of: pickedPhotoItem) { _, newItem in
             guard let newItem else { return }
+            Haptics.tap()
             Task {
                 if let data = try? await newItem.loadTransferable(type: Data.self) {
                     let orientedCG = await Task.detached(priority: .userInitiated) {
@@ -209,8 +226,8 @@ public struct PhotoLabEditorView: View {
     // MARK: - 1. 顶部原生相册风格操作栏
     private var topEditorBar: some View {
         HStack(spacing: 12) {
-            // 左侧：取消
             Button {
+                Haptics.tap()
                 if hasRecipeChangedFromInitial {
                     isShowingDiscardConfirm = true
                 } else {
@@ -228,14 +245,13 @@ public struct PhotoLabEditorView: View {
 
             Spacer(minLength: 4)
 
-            // 中部：复原 + 原片对比切换
             HStack(spacing: 8) {
                 if hasRecipeChangedFromInitial || hasAnyNonNeutralChange {
                     revertControl
                 }
 
                 Button {
-                    UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                    Haptics.soft()
                     withAnimation(.easeInOut(duration: 0.14)) {
                         isComparingOriginalPinned.toggle()
                     }
@@ -250,7 +266,7 @@ public struct PhotoLabEditorView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .background(
-                        isShowingOriginal ? Color.yellow : Color.white.opacity(0.14),
+                        isShowingOriginal ? Color.appleCameraYellow : Color.white.opacity(0.14),
                         in: Capsule()
                     )
                 }
@@ -260,7 +276,6 @@ public struct PhotoLabEditorView: View {
 
             Spacer(minLength: 4)
 
-            // 右侧：更换参考图（仅调色台模式）+ 更多菜单 + 主操作按钮（完成 / 存预设）
             HStack(spacing: 10) {
                 if !isPhotoEditMode {
                     PhotosPicker(selection: $pickedPhotoItem, matching: .images) {
@@ -289,14 +304,14 @@ public struct PhotoLabEditorView: View {
         if initialRecipe != .neutral && hasRecipeChangedFromInitial {
             Menu {
                 Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Haptics.detent()
                     workingRecipe = initialRecipe
                     activePresetBaseName = initialPresetBaseName
                 } label: {
                     Label("恢复打开时状态", systemImage: "arrow.uturn.backward")
                 }
                 Button(role: .destructive) {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Haptics.detent()
                     workingRecipe = .neutral
                     activePresetBaseName = BuiltinPresets.neutral.name
                     editingExistingUserPresetID = nil
@@ -314,7 +329,7 @@ public struct PhotoLabEditorView: View {
             }
         } else {
             Button {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                Haptics.detent()
                 if hasRecipeChangedFromInitial {
                     workingRecipe = initialRecipe
                     activePresetBaseName = initialPresetBaseName
@@ -341,6 +356,7 @@ public struct PhotoLabEditorView: View {
             Section("相机直出预设") {
                 if editingExistingUserPresetID != nil {
                     Button {
+                        Haptics.tap()
                         saveOverwritesCurrent = true
                         commitSavePreset()
                     } label: {
@@ -348,6 +364,7 @@ public struct PhotoLabEditorView: View {
                     }
                 }
                 Button {
+                    Haptics.tap()
                     saveOverwritesCurrent = false
                     prepareDraftPresetNameForSave()
                     isShowingSaveAlert = true
@@ -367,6 +384,7 @@ public struct PhotoLabEditorView: View {
             Section("复位") {
                 if hasRecipeChangedFromInitial {
                     Button {
+                        Haptics.detent()
                         workingRecipe = initialRecipe
                         activePresetBaseName = initialPresetBaseName
                     } label: {
@@ -374,6 +392,7 @@ public struct PhotoLabEditorView: View {
                     }
                 }
                 Button {
+                    Haptics.detent()
                     workingRecipe = .neutral
                     activePresetBaseName = BuiltinPresets.neutral.name
                     editingExistingUserPresetID = nil
@@ -395,6 +414,7 @@ public struct PhotoLabEditorView: View {
     private var primaryConfirmAction: some View {
         if isPhotoEditMode {
             Button {
+                Haptics.tap()
                 if hasRecipeChangedFromInitial {
                     reDevelopTargetPhotoAndDismiss()
                 } else {
@@ -406,13 +426,14 @@ public struct PhotoLabEditorView: View {
                     .foregroundStyle(.black)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 6)
-                    .background(Color.yellow, in: Capsule())
+                    .background(Color.appleCameraYellow, in: Capsule())
             }
             .buttonStyle(.plain)
             .disabled(isSavingPhoto)
         } else if editingExistingUserPresetID != nil {
             Menu {
                 Button {
+                    Haptics.tap()
                     saveOverwritesCurrent = true
                     commitSavePreset()
                 } label: {
@@ -420,6 +441,7 @@ public struct PhotoLabEditorView: View {
                 }
 
                 Button {
+                    Haptics.tap()
                     saveOverwritesCurrent = false
                     isShowingSaveAlert = true
                 } label: {
@@ -431,10 +453,11 @@ public struct PhotoLabEditorView: View {
                     .foregroundStyle(.black)
                     .padding(.horizontal, 13)
                     .padding(.vertical, 6)
-                    .background(Color.yellow, in: Capsule())
+                    .background(Color.appleCameraYellow, in: Capsule())
             }
         } else {
             Button {
+                Haptics.tap()
                 saveOverwritesCurrent = false
                 prepareDraftPresetNameForSave()
                 isShowingSaveAlert = true
@@ -444,7 +467,7 @@ public struct PhotoLabEditorView: View {
                     .foregroundStyle(.black)
                     .padding(.horizontal, 13)
                     .padding(.vertical, 6)
-                    .background(Color.yellow, in: Capsule())
+                    .background(Color.appleCameraYellow, in: Capsule())
             }
             .buttonStyle(.plain)
         }
@@ -470,7 +493,9 @@ public struct PhotoLabEditorView: View {
                         if isPressingOriginal != pressing {
                             isPressingOriginal = pressing
                             if pressing {
-                                UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                                Haptics.soft()
+                            } else {
+                                Haptics.tick()
                             }
                         }
                     }
@@ -479,7 +504,6 @@ public struct PhotoLabEditorView: View {
                 ProgressView().tint(.white)
             }
 
-            // 顶部浮动提示（原片对比标识 / 保存成功横幅）
             VStack {
                 if isShowingOriginal {
                     Text("原片")
@@ -487,7 +511,7 @@ public struct PhotoLabEditorView: View {
                         .foregroundStyle(.black)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 5)
-                        .background(Color.yellow, in: Capsule())
+                        .background(Color.appleCameraYellow, in: Capsule())
                         .transition(.opacity)
                 } else if let savedTitle = savedBannerTitle {
                     Label(savedTitle, systemImage: "checkmark.circle.fill")
@@ -495,7 +519,7 @@ public struct PhotoLabEditorView: View {
                         .foregroundStyle(.green)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
-                        .background(.ultraThinMaterial, in: Capsule())
+                        .nativeGlassSurface(in: Capsule())
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
                 Spacer()
@@ -514,13 +538,17 @@ public struct PhotoLabEditorView: View {
                 .fill(Color.white.opacity(0.08))
                 .frame(height: 0.5)
 
-            if activeTab == .presets {
-                presetStripDock
-                    .transition(.opacity)
-            } else {
-                adjustmentDialsAndRulerDock
-                    .transition(.opacity)
+            Group {
+                switch activeTab {
+                case .presets:
+                    presetStripDock
+                case .whiteBalance:
+                    colorToneMatrixAndWheelsDock
+                default:
+                    adjustmentDialsAndRulerDock
+                }
             }
+            .transition(.opacity)
 
             modeTabBar
         }
@@ -548,16 +576,17 @@ public struct PhotoLabEditorView: View {
 
                 if isPhotoEditMode {
                     Button {
+                        Haptics.tap()
                         saveOverwritesCurrent = false
                         prepareDraftPresetNameForSave()
                         isShowingSaveAlert = true
                     } label: {
                         Label("存为预设", systemImage: "plus")
                             .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.yellow)
+                            .foregroundStyle(Color.appleCameraYellow)
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4.5)
-                            .background(Color.yellow.opacity(0.14), in: Capsule())
+                            .background(Color.appleCameraYellow.opacity(0.14), in: Capsule())
                     }
                     .buttonStyle(.plain)
                 }
@@ -570,7 +599,7 @@ public struct PhotoLabEditorView: View {
                     ForEach(presetsList) { preset in
                         let isMatched = (workingRecipe == preset.recipe)
                         Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            Haptics.tap()
                             workingRecipe = preset.recipe
                             activePresetBaseName = preset.name
                             if preset.isBuiltIn {
@@ -597,7 +626,7 @@ public struct PhotoLabEditorView: View {
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                                             .strokeBorder(
-                                                isMatched ? Color.yellow : Color.white.opacity(0.16),
+                                                isMatched ? Color.appleCameraYellow : Color.white.opacity(0.16),
                                                 lineWidth: isMatched ? 2.2 : 0.7
                                             )
                                     )
@@ -605,7 +634,7 @@ public struct PhotoLabEditorView: View {
                                     if !preset.isBuiltIn {
                                         Image(systemName: "bookmark.fill")
                                             .font(.system(size: 9, weight: .bold))
-                                            .foregroundStyle(.yellow)
+                                            .foregroundStyle(Color.appleCameraYellow)
                                             .padding(4)
                                             .background(.black.opacity(0.55), in: Circle())
                                             .padding(4)
@@ -614,7 +643,7 @@ public struct PhotoLabEditorView: View {
 
                                 Text(preset.name)
                                     .font(.system(size: 10, weight: isMatched ? .bold : .medium))
-                                    .foregroundStyle(isMatched ? Color.yellow : Color.white.opacity(0.80))
+                                    .foregroundStyle(isMatched ? Color.appleCameraYellow : Color.white.opacity(0.80))
                                     .lineLimit(1)
                                     .frame(width: 72)
                             }
@@ -623,7 +652,9 @@ public struct PhotoLabEditorView: View {
                         .contextMenu {
                             if !preset.isBuiltIn {
                                 Button(role: .destructive) {
+                                    Haptics.warning()
                                     try? presetStore.deleteUserPreset(id: preset.id)
+                                    presetThumbnails.removeValue(forKey: preset.id)
                                     if editingExistingUserPresetID == preset.id {
                                         editingExistingUserPresetID = nil
                                     }
@@ -641,13 +672,141 @@ public struct PhotoLabEditorView: View {
         }
     }
 
-    // MARK: - 3B. 圆形参数刻度转盘 + 精密标尺滑轨（对标 iOS Photos 调节页）
+    // MARK: - 3B. 2D 白平衡矩阵 + 360° 双色轮色调分离暗房操控区
+    private var colorToneMatrixAndWheelsDock: some View {
+        let isWBModified = abs(workingRecipe.wbTemperatureShift) > 0.005 || abs(workingRecipe.wbTintShift) > 0.005
+        let isSplitModified = simd_length(workingRecipe.shadowTint) > 0.002
+            || simd_length(workingRecipe.highlightTint) > 0.002
+            || abs(workingRecipe.splitBalance - 0.50) > 0.015
+
+        return VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                HStack(spacing: 4) {
+                    ForEach(ColorToneSubmode.allCases) { mode in
+                        let selected = (activeColorToneSubmode == mode)
+                        Button {
+                            Haptics.tap()
+                            withAnimation(.snappy(duration: 0.18)) {
+                                activeColorToneSubmode = mode
+                            }
+                        } label: {
+                            Text(mode.rawValue)
+                                .font(.system(size: 11, weight: selected ? .bold : .medium))
+                                .foregroundStyle(selected ? .black : .white.opacity(0.80))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4.5)
+                                .background(
+                                    selected ? Color.appleCameraYellow : Color.white.opacity(0.11),
+                                    in: Capsule()
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                Spacer()
+
+                if activeColorToneSubmode == .wbMatrix {
+                    Text(String(format: "A/B %+.0f · G/M %+.0f",
+                                workingRecipe.wbTemperatureShift * 100.0,
+                                workingRecipe.wbTintShift * 100.0))
+                        .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(isWBModified ? Color.appleCameraYellow : .white.opacity(0.55))
+
+                    if isWBModified {
+                        Button("复位") {
+                            Haptics.detent()
+                            withAnimation(.snappy(duration: 0.16)) {
+                                workingRecipe.wbTemperatureShift = 0.0
+                                workingRecipe.wbTintShift = 0.0
+                            }
+                        }
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.appleCameraYellow)
+                        .buttonStyle(.plain)
+                    }
+                } else if isSplitModified {
+                    Button("复位分离") {
+                        Haptics.detent()
+                        withAnimation(.snappy(duration: 0.16)) {
+                            workingRecipe.shadowTint = .zero
+                            workingRecipe.highlightTint = .zero
+                            workingRecipe.splitBalance = 0.50
+                        }
+                    }
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.appleCameraYellow)
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+
+            if activeColorToneSubmode == .wbMatrix {
+                WhiteBalanceMatrixPad(
+                    xValue: $workingRecipe.wbTemperatureShift,
+                    yValue: $workingRecipe.wbTintShift,
+                    xRange: -0.80...0.80,
+                    yRange: -0.80...0.80,
+                    baselineX: 0.0,
+                    baselineY: 0.0,
+                    yTopIsMin: true
+                )
+                .frame(height: 132)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 6)
+            } else {
+                VStack(spacing: 8) {
+                    HStack(spacing: 24) {
+                        Spacer()
+                        ColorGradingWheel(
+                            rgbTint: $workingRecipe.shadowTint,
+                            title: "暗部色调",
+                            diameter: 96
+                        )
+                        Spacer()
+                        ColorGradingWheel(
+                            rgbTint: $workingRecipe.highlightTint,
+                            title: "高光色调",
+                            diameter: 96
+                        )
+                        Spacer()
+                    }
+
+                    HStack(spacing: 10) {
+                        Text("分离平衡")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.75))
+
+                        PrecisionRulerSlider(
+                            value: $workingRecipe.splitBalance,
+                            range: 0.15...0.85,
+                            baseline: 0.50,
+                            onDoubleTapReset: {
+                                withAnimation(.snappy(duration: 0.16)) {
+                                    workingRecipe.splitBalance = 0.50
+                                }
+                            }
+                        )
+
+                        Text(String(format: "%.0f%%", workingRecipe.splitBalance * 100.0))
+                            .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(abs(workingRecipe.splitBalance - 0.50) > 0.015 ? Color.appleCameraYellow : .white.opacity(0.6))
+                            .frame(width: 34, alignment: .trailing)
+                    }
+                    .padding(.horizontal, 18)
+                }
+                .padding(.bottom, 4)
+            }
+        }
+    }
+
+    // MARK: - 3C. 圆形参数刻度转盘 + 精密标尺滑轨（对标 iOS Photos 调节页）
     private var adjustmentDialsAndRulerDock: some View {
         let dials = dialsForTab(activeTab)
         let activeDial = currentSelectedDial
 
         return VStack(spacing: 8) {
-            // 1) 圆形调色参数转盘行
             GeometryReader { geo in
                 ScrollViewReader { proxy in
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -658,7 +817,7 @@ public struct PhotoLabEditorView: View {
                                     MonochromeDialButton(
                                         isMonochromeOn: workingRecipe.isMonochrome,
                                         onTap: {
-                                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                            Haptics.tap()
                                             withAnimation(.snappy(duration: 0.18)) {
                                                 workingRecipe.isMonochrome.toggle()
                                                 selectedDialByTab[.color] = workingRecipe.isMonochrome ? .monoRed : .saturation
@@ -677,7 +836,7 @@ public struct PhotoLabEditorView: View {
                                             }
                                         },
                                         onDoubleTapReset: {
-                                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                            Haptics.detent()
                                             withAnimation(.snappy(duration: 0.16)) {
                                                 resetDial(dial)
                                             }
@@ -700,7 +859,6 @@ public struct PhotoLabEditorView: View {
             .frame(height: 74)
             .padding(.top, 10)
 
-            // 2) 当前选中参数的标题读数 + 精密刻度标尺滑轨
             VStack(spacing: 4) {
                 HStack(spacing: 8) {
                     Text(activeDial.detailTitle)
@@ -713,7 +871,7 @@ public struct PhotoLabEditorView: View {
                     let modified = isDialModified(activeDial)
                     Button {
                         guard modified else { return }
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        Haptics.detent()
                         withAnimation(.snappy(duration: 0.16)) {
                             resetDial(activeDial)
                         }
@@ -726,11 +884,11 @@ public struct PhotoLabEditorView: View {
                             Text(activeDial.formatFull(dialValue(for: activeDial)))
                                 .font(.system(size: 12, weight: .semibold, design: .rounded).monospacedDigit())
                         }
-                        .foregroundStyle(modified ? Color.yellow : Color.white.opacity(0.60))
+                        .foregroundStyle(modified ? Color.appleCameraYellow : Color.white.opacity(0.60))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 2.5)
                         .background(
-                            modified ? Color.yellow.opacity(0.14) : Color.clear,
+                            modified ? Color.appleCameraYellow.opacity(0.14) : Color.clear,
                             in: Capsule()
                         )
                     }
@@ -739,11 +897,16 @@ public struct PhotoLabEditorView: View {
                 }
                 .padding(.horizontal, 18)
 
-                EditorTickRulerSlider(
+                PrecisionRulerSlider(
                     value: dialBinding(for: activeDial),
                     range: activeDial.range,
                     baseline: activeDial.defaultValue,
-                    trackColors: activeDial.spectrumColors
+                    accentGradient: activeDial.spectrumColors ?? [],
+                    onDoubleTapReset: {
+                        withAnimation(.snappy(duration: 0.16)) {
+                            resetDial(activeDial)
+                        }
+                    }
                 )
                 .padding(.horizontal, 18)
             }
@@ -751,7 +914,7 @@ public struct PhotoLabEditorView: View {
         }
     }
 
-    // MARK: - 3C. 最底部 6 项编辑模式切换栏
+    // MARK: - 3D. 最底部 6 项编辑模式切换栏
     private var modeTabBar: some View {
         HStack(spacing: 0) {
             ForEach(EditorModeTab.allCases) { tab in
@@ -768,12 +931,12 @@ public struct PhotoLabEditorView: View {
                         ZStack(alignment: .topTrailing) {
                             Image(systemName: tab.symbol)
                                 .font(.system(size: 16, weight: isSelected ? .semibold : .regular))
-                                .foregroundStyle(isSelected ? Color.yellow : Color.white.opacity(0.68))
+                                .foregroundStyle(isSelected ? Color.appleCameraYellow : Color.white.opacity(0.68))
                                 .frame(width: 28, height: 22)
 
                             if hasEdits && tab != .presets {
                                 Circle()
-                                    .fill(Color.yellow)
+                                    .fill(Color.appleCameraYellow)
                                     .frame(width: 4.5, height: 4.5)
                                     .offset(x: 2, y: 0)
                             }
@@ -781,7 +944,7 @@ public struct PhotoLabEditorView: View {
 
                         Text(tab.rawValue)
                             .font(.system(size: 10, weight: isSelected ? .bold : .medium))
-                            .foregroundStyle(isSelected ? Color.yellow : Color.white.opacity(0.58))
+                            .foregroundStyle(isSelected ? Color.appleCameraYellow : Color.white.opacity(0.58))
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity)
@@ -796,7 +959,7 @@ public struct PhotoLabEditorView: View {
         .padding(.bottom, 6)
     }
 
-    // MARK: - 参数映射与读写
+    // MARK: - 参数映射与读写（对齐对称双向高光/暗部）
     private var currentSelectedDial: AdjustmentDialID {
         let dials = dialsForTab(activeTab).filter { $0 != .monochrome }
         if let saved = selectedDialByTab[activeTab], dials.contains(saved) {
@@ -816,7 +979,7 @@ public struct PhotoLabEditorView: View {
 
     private func dialsForTab(_ tab: EditorModeTab) -> [AdjustmentDialID] {
         switch tab {
-        case .presets:
+        case .presets, .whiteBalance:
             return []
         case .tone:
             return [.exposure, .contrast, .highlights, .shadows, .whitePoint, .blackPoint]
@@ -826,8 +989,6 @@ public struct PhotoLabEditorView: View {
             } else {
                 return [.monochrome, .saturation, .midtoneSat, .dirPurity, .colorChrome]
             }
-        case .whiteBalance:
-            return [.temperature, .tint, .shadowTint, .highlightTint]
         case .calibration:
             return [.redHue, .greenHue, .blueHue]
         case .character:
@@ -839,6 +1000,12 @@ public struct PhotoLabEditorView: View {
         switch tab {
         case .presets:
             return workingRecipe != .neutral
+        case .whiteBalance:
+            return abs(workingRecipe.wbTemperatureShift) > 0.005
+                || abs(workingRecipe.wbTintShift) > 0.005
+                || simd_length(workingRecipe.shadowTint) > 0.002
+                || simd_length(workingRecipe.highlightTint) > 0.002
+                || abs(workingRecipe.splitBalance - 0.50) > 0.015
         case .color:
             if workingRecipe.isMonochrome { return true }
             return dialsForTab(.color).contains { $0 != .monochrome && isDialModified($0) }
@@ -856,57 +1023,49 @@ public struct PhotoLabEditorView: View {
 
     private func dialValue(for dial: AdjustmentDialID) -> Float {
         switch dial {
-        case .exposure:      return workingRecipe.exposureEV
-        case .contrast:      return workingRecipe.contrast
-        case .highlights:    return workingRecipe.highlightRollOff
-        case .shadows:       return workingRecipe.shadowToe
-        case .whitePoint:    return workingRecipe.whitePoint
-        case .blackPoint:    return workingRecipe.blackFloorLift
-        case .monochrome:    return workingRecipe.isMonochrome ? 1.0 : 0.0
-        case .monoRed:       return workingRecipe.monoChannelWeights.x
-        case .monoGreen:     return workingRecipe.monoChannelWeights.y
-        case .saturation:    return workingRecipe.baseSaturation
-        case .midtoneSat:    return workingRecipe.midtoneSaturationBoost
-        case .dirPurity:     return workingRecipe.dirCouplerPurity
-        case .colorChrome:   return workingRecipe.colorChromeDensity
-        case .temperature:   return workingRecipe.wbTemperatureShift
-        case .tint:          return workingRecipe.wbTintShift
-        case .shadowTint:    return (workingRecipe.shadowTint.x - workingRecipe.shadowTint.z) * 0.5
-        case .highlightTint: return (workingRecipe.highlightTint.x - workingRecipe.highlightTint.z) * 0.5
-        case .redHue:        return workingRecipe.redHueShift
-        case .greenHue:      return workingRecipe.greenHueShift
-        case .blueHue:       return workingRecipe.blueHueShift
-        case .vignette:      return workingRecipe.vignetteAmount
-        case .grain:         return workingRecipe.grainIntensity
-        case .halation:      return workingRecipe.halationAmount
+        case .exposure:    return workingRecipe.exposureEV
+        case .contrast:    return workingRecipe.contrast
+        case .highlights:  return -workingRecipe.highlightRollOff // 左压暗、右提亮
+        case .shadows:     return -workingRecipe.shadowToe        // 左压暗、右提亮
+        case .whitePoint:  return workingRecipe.whitePoint
+        case .blackPoint:  return workingRecipe.blackFloorLift
+        case .monochrome:  return workingRecipe.isMonochrome ? 1.0 : 0.0
+        case .monoRed:     return workingRecipe.monoChannelWeights.x
+        case .monoGreen:   return workingRecipe.monoChannelWeights.y
+        case .saturation:  return workingRecipe.baseSaturation
+        case .midtoneSat:  return workingRecipe.midtoneSaturationBoost
+        case .dirPurity:   return workingRecipe.dirCouplerPurity
+        case .colorChrome: return workingRecipe.colorChromeDensity
+        case .redHue:      return workingRecipe.redHueShift
+        case .greenHue:    return workingRecipe.greenHueShift
+        case .blueHue:     return workingRecipe.blueHueShift
+        case .vignette:    return workingRecipe.vignetteAmount
+        case .grain:       return workingRecipe.grainIntensity
+        case .halation:    return workingRecipe.halationAmount
         }
     }
 
     private func setDialValue(_ val: Float, for dial: AdjustmentDialID) {
         switch dial {
-        case .exposure:      workingRecipe.exposureEV = val
-        case .contrast:      workingRecipe.contrast = val
-        case .highlights:    workingRecipe.highlightRollOff = val
-        case .shadows:       workingRecipe.shadowToe = val
-        case .whitePoint:    workingRecipe.whitePoint = val
-        case .blackPoint:    workingRecipe.blackFloorLift = val
-        case .monochrome:    workingRecipe.isMonochrome = (val > 0.5)
-        case .monoRed:       workingRecipe.monoChannelWeights.x = val
-        case .monoGreen:     workingRecipe.monoChannelWeights.y = val
-        case .saturation:    workingRecipe.baseSaturation = val
-        case .midtoneSat:    workingRecipe.midtoneSaturationBoost = val
-        case .dirPurity:     workingRecipe.dirCouplerPurity = val
-        case .colorChrome:   workingRecipe.colorChromeDensity = val
-        case .temperature:   workingRecipe.wbTemperatureShift = val
-        case .tint:          workingRecipe.wbTintShift = val
-        case .shadowTint:    workingRecipe.shadowTint = SIMD3<Float>(val, workingRecipe.shadowTint.y, -val)
-        case .highlightTint: workingRecipe.highlightTint = SIMD3<Float>(val, workingRecipe.highlightTint.y, -val)
-        case .redHue:        workingRecipe.redHueShift = val
-        case .greenHue:      workingRecipe.greenHueShift = val
-        case .blueHue:       workingRecipe.blueHueShift = val
-        case .vignette:      workingRecipe.vignetteAmount = val
-        case .grain:         workingRecipe.grainIntensity = val
-        case .halation:      workingRecipe.halationAmount = val
+        case .exposure:    workingRecipe.exposureEV = val
+        case .contrast:    workingRecipe.contrast = val
+        case .highlights:  workingRecipe.highlightRollOff = -val
+        case .shadows:     workingRecipe.shadowToe = -val
+        case .whitePoint:  workingRecipe.whitePoint = val
+        case .blackPoint:  workingRecipe.blackFloorLift = val
+        case .monochrome:  workingRecipe.isMonochrome = (val > 0.5)
+        case .monoRed:     workingRecipe.monoChannelWeights.x = val
+        case .monoGreen:   workingRecipe.monoChannelWeights.y = val
+        case .saturation:  workingRecipe.baseSaturation = val
+        case .midtoneSat:  workingRecipe.midtoneSaturationBoost = val
+        case .dirPurity:   workingRecipe.dirCouplerPurity = val
+        case .colorChrome: workingRecipe.colorChromeDensity = val
+        case .redHue:      workingRecipe.redHueShift = val
+        case .greenHue:    workingRecipe.greenHueShift = val
+        case .blueHue:     workingRecipe.blueHueShift = val
+        case .vignette:    workingRecipe.vignetteAmount = val
+        case .grain:       workingRecipe.grainIntensity = val
+        case .halation:    workingRecipe.halationAmount = val
         }
     }
 
@@ -985,7 +1144,6 @@ public struct PhotoLabEditorView: View {
 
         renderTask = Task {
             if !fullQualityImmediately {
-                // 1. 极速 17³ LUT 后台出图（~1ms 烘焙），保持拖动滑块丝滑 60fps
                 let fastCG = await Task.detached(priority: .userInitiated) {
                     pipeline.renderGradedCGImage(
                         from: master,
@@ -1001,7 +1159,6 @@ public struct PhotoLabEditorView: View {
                 guard !Task.isCancelled else { return }
             }
 
-            // 2. 33³ 全精度渲染并异步更新当前配方的 .cube 导出文件
             let (hiResCG, cubeURL) = await Task.detached(priority: .utility) {
                 let cg = pipeline.renderGradedCGImage(
                     from: master,
@@ -1066,7 +1223,7 @@ public struct PhotoLabEditorView: View {
             editingExistingUserPresetID = saved.id
             draftPresetName = saved.name
             activePresetBaseName = saved.name
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            Haptics.success()
             showTransientBanner("已启用“\(saved.name)”直出")
 
             if let master = masterCGImage {
@@ -1081,7 +1238,7 @@ public struct PhotoLabEditorView: View {
                 }
             }
         } catch {
-            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            Haptics.error()
         }
     }
 
@@ -1127,10 +1284,10 @@ public struct PhotoLabEditorView: View {
                     newPresetName: title,
                     newRecipe: recipe
                 )
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                Haptics.success()
                 dismiss()
             } else {
-                UINotificationFeedbackGenerator().notificationOccurred(.error)
+                Haptics.error()
                 showTransientBanner("重冲保存失败，请重试")
             }
         }
@@ -1225,7 +1382,7 @@ private enum EditorModeTab: String, CaseIterable, Identifiable, Hashable {
     case presets      = "预设"
     case tone         = "影调"
     case color        = "色彩"
-    case whiteBalance = "白平衡"
+    case whiteBalance = "色调"
     case calibration  = "三原色"
     case character    = "质感"
 
@@ -1236,7 +1393,7 @@ private enum EditorModeTab: String, CaseIterable, Identifiable, Hashable {
         case .presets:      return "film.stack"
         case .tone:         return "sun.max"
         case .color:        return "drop.halffull"
-        case .whiteBalance: return "thermometer.medium"
+        case .whiteBalance: return "square.grid.3x3"
         case .calibration:  return "circle.hexagongrid"
         case .character:    return "sparkles"
         }
@@ -1260,11 +1417,6 @@ private enum AdjustmentDialID: String, Identifiable, Hashable {
     case midtoneSat
     case dirPurity
     case colorChrome
-    // 白平衡与分离色调
-    case temperature
-    case tint
-    case shadowTint
-    case highlightTint
     // OKLab 三原色
     case redHue
     case greenHue
@@ -1278,113 +1430,97 @@ private enum AdjustmentDialID: String, Identifiable, Hashable {
 
     var shortTitle: String {
         switch self {
-        case .exposure:      return "曝光"
-        case .contrast:      return "对比"
-        case .highlights:    return "高光"
-        case .shadows:       return "暗部"
-        case .whitePoint:    return "白点"
-        case .blackPoint:    return "黑点"
-        case .monochrome:    return "黑白"
-        case .monoRed:       return "红滤镜"
-        case .monoGreen:     return "绿滤镜"
-        case .saturation:    return "饱和"
-        case .midtoneSat:    return "中调饱和"
-        case .dirPurity:     return "纯净度"
-        case .colorChrome:   return "色彩密度"
-        case .temperature:   return "色温"
-        case .tint:          return "色调"
-        case .shadowTint:    return "暗部色"
-        case .highlightTint: return "高光色"
-        case .redHue:        return "红相"
-        case .greenHue:      return "绿相"
-        case .blueHue:       return "蓝相"
-        case .vignette:      return "暗角"
-        case .grain:         return "颗粒"
-        case .halation:      return "红晕"
+        case .exposure:    return "曝光"
+        case .contrast:    return "对比"
+        case .highlights:  return "高光"
+        case .shadows:     return "暗部"
+        case .whitePoint:  return "白点"
+        case .blackPoint:  return "黑点"
+        case .monochrome:  return "黑白"
+        case .monoRed:     return "红滤镜"
+        case .monoGreen:   return "绿滤镜"
+        case .saturation:  return "饱和"
+        case .midtoneSat:  return "中调饱和"
+        case .dirPurity:   return "纯净度"
+        case .colorChrome: return "色彩密度"
+        case .redHue:      return "红相"
+        case .greenHue:    return "绿相"
+        case .blueHue:     return "蓝相"
+        case .vignette:    return "暗角"
+        case .grain:       return "颗粒"
+        case .halation:    return "红晕"
         }
     }
 
     var detailTitle: String {
         switch self {
-        case .exposure:      return "曝光补偿"
-        case .contrast:      return "对比度曲线"
-        case .highlights:    return "高光柔和保护"
-        case .shadows:       return "暗部趾部反差"
-        case .whitePoint:    return "白点（纸白 ↔ 通透纯白）"
-        case .blackPoint:    return "黑点（压实黑场 ↔ 胶片柔黑）"
-        case .monochrome:    return "黑白胶片模式"
-        case .monoRed:       return "红色滤镜权重（压暗蓝天）"
-        case .monoGreen:     return "绿色滤镜权重（肤色亮度）"
-        case .saturation:    return "基础饱和度"
-        case .midtoneSat:    return "中间调饱和增益（理光耦合）"
-        case .dirPurity:     return "色彩纯净度（DIR 耦合）"
-        case .colorChrome:   return "高饱和色彩密度（Color Chrome）"
-        case .temperature:   return "色温偏移（冷蓝 ↔ 暖琥珀）"
-        case .tint:          return "色调偏移（青绿 ↔ 洋红）"
-        case .shadowTint:    return "暗部冷暖倾向（冷青 ↔ 暖棕）"
-        case .highlightTint: return "高光冷暖倾向（冷蓝 ↔ 暖金）"
-        case .redHue:        return "红色色相（品红 ↔ 暖橙红）"
-        case .greenHue:      return "绿色色相（翠青 ↔ 暖黄绿）"
-        case .blueHue:       return "蓝色色相（深钴蓝 ↔ 理光青蓝）"
-        case .vignette:      return "镜头光学暗角"
-        case .grain:         return "单色银盐颗粒"
-        case .halation:      return "高光红晕（Halation）"
+        case .exposure:    return "曝光补偿"
+        case .contrast:    return "对比度曲线"
+        case .highlights:  return "高光（左压暗 ↔ 右提亮）"
+        case .shadows:     return "暗部（左压暗 ↔ 右提亮）"
+        case .whitePoint:  return "白点（纸白 ↔ 通透纯白）"
+        case .blackPoint:  return "黑点（压实黑场 ↔ 胶片柔黑）"
+        case .monochrome:  return "黑白胶片模式"
+        case .monoRed:     return "红色滤镜权重（压暗蓝天）"
+        case .monoGreen:   return "绿色滤镜权重（肤色亮度）"
+        case .saturation:  return "基础饱和度"
+        case .midtoneSat:  return "中间调饱和增益（理光耦合）"
+        case .dirPurity:   return "色彩纯净度（DIR 耦合）"
+        case .colorChrome: return "高饱和色彩密度（Color Chrome）"
+        case .redHue:      return "红色色相（品红 ↔ 暖橙红）"
+        case .greenHue:    return "绿色色相（翠青 ↔ 暖黄绿）"
+        case .blueHue:     return "蓝色色相（深钴蓝 ↔ 理光青蓝）"
+        case .vignette:    return "镜头光学暗角"
+        case .grain:       return "单色银盐颗粒"
+        case .halation:    return "高光红晕（Halation）"
         }
     }
 
     var symbol: String {
         switch self {
-        case .exposure:      return "plusminus.circle"
-        case .contrast:      return "circle.lefthalf.filled"
-        case .highlights:    return "sun.max"
-        case .shadows:       return "moon.fill"
-        case .whitePoint:    return "circle.fill"
-        case .blackPoint:    return "circle.bottomhalf.filled"
-        case .monochrome:    return "circle.grid.cross.left.filled"
-        case .monoRed:       return "r.circle"
-        case .monoGreen:     return "g.circle"
-        case .saturation:    return "drop.halffull"
-        case .midtoneSat:    return "waveform.path.ecg"
-        case .dirPurity:     return "sparkles"
-        case .colorChrome:   return "paintpalette"
-        case .temperature:   return "thermometer.medium"
-        case .tint:          return "eyedropper"
-        case .shadowTint:    return "swatchpalette"
-        case .highlightTint: return "light.max"
-        case .redHue:        return "r.square"
-        case .greenHue:      return "g.square"
-        case .blueHue:       return "b.square"
-        case .vignette:      return "circle.dashed"
-        case .grain:         return "aqi.medium"
-        case .halation:      return "sun.dust"
+        case .exposure:    return "plusminus.circle"
+        case .contrast:    return "circle.lefthalf.filled"
+        case .highlights:  return "sun.haze"
+        case .shadows:     return "moon"
+        case .whitePoint:  return "circle.fill"
+        case .blackPoint:  return "circle.bottomhalf.filled"
+        case .monochrome:  return "circle.grid.cross.left.filled"
+        case .monoRed:     return "r.circle"
+        case .monoGreen:   return "g.circle"
+        case .saturation:  return "drop.halffull"
+        case .midtoneSat:  return "waveform.path.ecg"
+        case .dirPurity:   return "sparkles"
+        case .colorChrome: return "paintpalette"
+        case .redHue:      return "r.square"
+        case .greenHue:    return "g.square"
+        case .blueHue:     return "b.square"
+        case .vignette:    return "circle.dashed"
+        case .grain:       return "aqi.medium"
+        case .halation:    return "sun.dust"
         }
     }
 
     var range: ClosedRange<Float> {
         switch self {
-        case .exposure:      return -1.0...1.0
-        case .contrast:      return -0.60...0.85
-        case .highlights:    return 0.0...0.85
-        case .shadows:       return -0.45...0.50
-        case .whitePoint:    return -0.25...0.25
-        case .blackPoint:    return -0.12...0.12
-        case .monochrome:    return 0.0...1.0
-        case .monoRed:       return 0.05...0.85
-        case .monoGreen:     return 0.05...0.85
-        case .saturation:    return 0.20...1.40
-        case .midtoneSat:    return -0.35...0.65
-        case .dirPurity:     return 0.0...0.80
-        case .colorChrome:   return 0.0...0.85
-        case .temperature:   return -0.80...0.80
-        case .tint:          return -0.80...0.80
-        case .shadowTint:    return -0.04...0.04
-        case .highlightTint: return -0.04...0.04
-        case .redHue:        return -0.80...0.80
-        case .greenHue:      return -0.80...0.80
-        case .blueHue:       return -0.80...0.80
-        case .vignette:      return 0.0...0.65
-        case .grain:         return 0.0...0.60
-        case .halation:      return 0.0...0.50
+        case .exposure:    return -1.0...1.0
+        case .contrast:    return -0.60...0.85
+        case .highlights:  return -0.85...0.85
+        case .shadows:     return -0.50...0.50
+        case .whitePoint:  return -0.25...0.25
+        case .blackPoint:  return -0.12...0.12
+        case .monochrome:  return 0.0...1.0
+        case .monoRed:     return 0.05...0.85
+        case .monoGreen:   return 0.05...0.85
+        case .saturation:  return 0.20...1.40
+        case .midtoneSat:  return -0.35...0.65
+        case .dirPurity:   return 0.0...0.80
+        case .colorChrome: return 0.0...0.85
+        case .redHue:      return -0.80...0.80
+        case .greenHue:    return -0.80...0.80
+        case .blueHue:     return -0.80...0.80
+        case .vignette:    return 0.0...0.65
+        case .grain:       return 0.0...0.60
+        case .halation:    return 0.0...0.50
         }
     }
 
@@ -1399,7 +1535,6 @@ private enum AdjustmentDialID: String, Identifiable, Hashable {
 
     var epsilon: Float {
         switch self {
-        case .shadowTint, .highlightTint: return 0.0015
         case .blackPoint: return 0.003
         default: return 0.006
         }
@@ -1407,14 +1542,6 @@ private enum AdjustmentDialID: String, Identifiable, Hashable {
 
     var spectrumColors: [Color]? {
         switch self {
-        case .temperature:
-            return [Color(red: 0.34, green: 0.64, blue: 1.0), Color.white.opacity(0.45), Color(red: 1.0, green: 0.72, blue: 0.28)]
-        case .tint:
-            return [Color(red: 0.30, green: 0.85, blue: 0.58), Color.white.opacity(0.45), Color(red: 0.96, green: 0.42, blue: 0.82)]
-        case .shadowTint:
-            return [Color(red: 0.26, green: 0.74, blue: 0.84), Color.white.opacity(0.45), Color(red: 0.86, green: 0.56, blue: 0.30)]
-        case .highlightTint:
-            return [Color(red: 0.44, green: 0.68, blue: 1.0), Color.white.opacity(0.45), Color(red: 1.0, green: 0.80, blue: 0.36)]
         case .redHue:
             return [Color(red: 0.92, green: 0.24, blue: 0.54), Color(red: 0.92, green: 0.26, blue: 0.24), Color(red: 1.0, green: 0.54, blue: 0.20)]
         case .greenHue:
@@ -1426,7 +1553,6 @@ private enum AdjustmentDialID: String, Identifiable, Hashable {
         }
     }
 
-    /// 归一化偏离度 [-1, +1]（用于绘制圆形转盘外圈进度弧）
     func normalizedDeviation(for value: Float) -> Double {
         let delta = value - defaultValue
         if delta >= 0 {
@@ -1446,13 +1572,11 @@ private enum AdjustmentDialID: String, Identifiable, Hashable {
             return String(format: "%+.0f", (value / 0.25) * 100.0)
         case .blackPoint:
             return String(format: "%+.0f", (value / 0.12) * 100.0)
-        case .shadowTint, .highlightTint:
-            return String(format: "%+.0f", (value / 0.04) * 100.0)
         case .saturation:
             return String(format: "%+.0f", (value - 1.0) * 100.0)
         case .monoRed, .monoGreen:
             return String(format: "%.0f", value * 100.0)
-        case .highlights, .dirPurity, .colorChrome, .vignette, .grain, .halation:
+        case .dirPurity, .colorChrome, .vignette, .grain, .halation:
             return String(format: "%.0f", value * 100.0)
         default:
             return String(format: "%+.0f", value * 100.0)
@@ -1467,13 +1591,11 @@ private enum AdjustmentDialID: String, Identifiable, Hashable {
             return String(format: "%+.0f", (value / 0.25) * 100.0)
         case .blackPoint:
             return String(format: "%+.0f", (value / 0.12) * 100.0)
-        case .shadowTint, .highlightTint:
-            return String(format: "%+.0f", (value / 0.04) * 100.0)
         case .saturation:
             return String(format: "%.0f%%", value * 100.0)
         case .monoRed, .monoGreen:
             return String(format: "%.0f%%", value * 100.0)
-        case .highlights, .dirPurity, .colorChrome, .vignette, .grain, .halation:
+        case .dirPurity, .colorChrome, .vignette, .grain, .halation:
             return String(format: "%.0f", value * 100.0)
         default:
             return String(format: "%+.0f", value * 100.0)
@@ -1495,7 +1617,7 @@ private struct NativePhotoDialButton: View {
 
     var body: some View {
         let dev = dial.normalizedDeviation(for: value)
-        let ringColor: Color = isSelected ? Color.yellow : (isModified ? Color.white : Color.clear)
+        let ringColor: Color = isSelected ? Color.appleCameraYellow : (isModified ? Color.white : Color.clear)
 
         VStack(spacing: 5) {
             ZStack {
@@ -1507,7 +1629,6 @@ private struct NativePhotoDialButton: View {
                     .strokeBorder(Color.white.opacity(isSelected ? 0.30 : 0.14), lineWidth: 1.5)
                     .frame(width: 46, height: 46)
 
-                // 外圈进度弧（正值顺时针，负值逆时针，复刻系统相册编辑转盘）
                 if abs(dev) > 0.01 {
                     if dev > 0 {
                         Circle()
@@ -1534,13 +1655,13 @@ private struct NativePhotoDialButton: View {
                 } else {
                     Image(systemName: dial.symbol)
                         .font(.system(size: 17, weight: isSelected ? .semibold : .regular))
-                        .foregroundStyle(isSelected ? Color.yellow : Color.white.opacity(0.84))
+                        .foregroundStyle(isSelected ? Color.appleCameraYellow : Color.white.opacity(0.84))
                 }
             }
 
             Text(dial.shortTitle)
                 .font(.system(size: 10, weight: isSelected ? .bold : .medium))
-                .foregroundStyle(isSelected ? Color.yellow : (isModified ? Color.white.opacity(0.92) : Color.white.opacity(0.56)))
+                .foregroundStyle(isSelected ? Color.appleCameraYellow : (isModified ? Color.white.opacity(0.92) : Color.white.opacity(0.56)))
                 .lineLimit(1)
         }
         .frame(width: 54)
@@ -1564,12 +1685,12 @@ private struct MonochromeDialButton: View {
             VStack(spacing: 5) {
                 ZStack {
                     Circle()
-                        .fill(isMonochromeOn ? Color.yellow : Color.white.opacity(0.07))
+                        .fill(isMonochromeOn ? Color.appleCameraYellow : Color.white.opacity(0.07))
                         .frame(width: 46, height: 46)
 
                     Circle()
                         .strokeBorder(
-                            isMonochromeOn ? Color.yellow : Color.white.opacity(0.16),
+                            isMonochromeOn ? Color.appleCameraYellow : Color.white.opacity(0.16),
                             lineWidth: 1.5
                         )
                         .frame(width: 46, height: 46)
@@ -1581,105 +1702,12 @@ private struct MonochromeDialButton: View {
 
                 Text(isMonochromeOn ? "黑白开" : "黑白")
                     .font(.system(size: 10, weight: isMonochromeOn ? .bold : .medium))
-                    .foregroundStyle(isMonochromeOn ? Color.yellow : Color.white.opacity(0.56))
+                    .foregroundStyle(isMonochromeOn ? Color.appleCameraYellow : Color.white.opacity(0.56))
                     .lineLimit(1)
             }
             .frame(width: 54)
         }
         .buttonStyle(.plain)
-    }
-}
-
-/// 全屏编辑器专用精密标尺滑轨（带中心基准点吸附与色温/色调光谱渐变底轨）
-private struct EditorTickRulerSlider: View {
-    @Binding var value: Float
-    let range: ClosedRange<Float>
-    let baseline: Float
-    let trackColors: [Color]?
-
-    @State private var wasAtBaseline: Bool = false
-    private let tickCount = 33
-
-    var body: some View {
-        GeometryReader { geo in
-            let width = max(1, geo.size.width)
-            let span = max(1e-5, range.upperBound - range.lowerBound)
-            let normVal = CGFloat(min(1, max(0, (value - range.lowerBound) / span)))
-            let normBase = CGFloat(min(1, max(0, (baseline - range.lowerBound) / span)))
-            let thumbX = normVal * width
-            let baseX = normBase * width
-
-            ZStack(alignment: .leading) {
-                // 33 根精密刻度线
-                HStack(spacing: 0) {
-                    ForEach(0..<tickCount, id: \.self) { idx in
-                        let isMajor = (idx % 8 == 0)
-                        Rectangle()
-                            .fill(Color.white.opacity(isMajor ? 0.44 : 0.17))
-                            .frame(width: 1, height: isMajor ? 14 : 8)
-                        if idx < tickCount - 1 {
-                            Spacer(minLength: 0)
-                        }
-                    }
-                }
-
-                // 底轨（光谱渐变或中性细轨）
-                if let colors = trackColors, colors.count >= 2 {
-                    Capsule()
-                        .fill(LinearGradient(colors: colors, startPoint: .leading, endPoint: .trailing))
-                        .frame(height: 3)
-                        .opacity(0.70)
-                } else {
-                    Capsule()
-                        .fill(Color.white.opacity(0.20))
-                        .frame(height: 2.5)
-                }
-
-                // 基准点到当前指针的高亮指示条
-                let fillStart = min(baseX, thumbX)
-                let fillWidth = max(0, abs(thumbX - baseX))
-                Capsule()
-                    .fill(Color.yellow)
-                    .frame(width: fillWidth, height: 3)
-                    .offset(x: fillStart)
-
-                // 基准零点圆点
-                Circle()
-                    .fill(Color.white.opacity(0.85))
-                    .frame(width: 5, height: 5)
-                    .position(x: baseX, y: geo.size.height * 0.5)
-
-                // 指针圆点
-                Circle()
-                    .fill(Color.white)
-                    .frame(width: 20, height: 20)
-                    .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
-                    .overlay(Circle().strokeBorder(Color.yellow, lineWidth: 1.8))
-                    .position(x: min(width - 10, max(10, thumbX)), y: geo.size.height * 0.5)
-            }
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { drag in
-                        let clampedX = min(width, max(0, drag.location.x))
-                        let ratio = Float(clampedX / width)
-                        var nextVal = range.lowerBound + ratio * span
-                        let snappedToBase = abs(nextVal - baseline) < span * 0.018
-                        if snappedToBase {
-                            nextVal = baseline
-                            if !wasAtBaseline {
-                                UIImpactFeedbackGenerator(style: .rigid).impactOccurred(intensity: 0.55)
-                            }
-                        }
-                        wasAtBaseline = snappedToBase
-                        value = nextVal
-                    }
-                    .onEnded { _ in
-                        wasAtBaseline = false
-                    }
-            )
-        }
-        .frame(height: 32)
     }
 }
 
@@ -1705,7 +1733,7 @@ private struct PresetFallbackSwatch: View {
 }
 
 /// 全屏编辑页专用无级缩放画布：
-/// - 拖滑块高频刷新 `image` 时仅替换纹理，绝不重置缩放倍率与平移位置（支持放大 3x 精调颗粒与高光！）
+/// - 拖滑块高频刷新 `image` 时仅替换纹理，绝不重置缩放倍率与平移位置
 /// - 支持双击定点放大、长按即时对比原片
 private struct EditableZoomablePhotoCanvas: UIViewRepresentable {
     let image: UIImage
@@ -1820,6 +1848,7 @@ private struct EditableZoomablePhotoCanvas: UIViewRepresentable {
 
         @objc func handleDoubleTap(_ recognizer: UITapGestureRecognizer) {
             guard let scrollView, let imageView else { return }
+            Haptics.soft()
             if scrollView.zoomScale > 1.05 {
                 scrollView.setZoomScale(1.0, animated: true)
             } else {

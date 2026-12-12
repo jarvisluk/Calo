@@ -77,9 +77,9 @@ public struct FilmRecipe: Codable, Equatable, Sendable {
     public var whitePoint: Float
     /// 黑点锚点（负值压实黑场增加通透度而不死黑，正值轻抬胶片柔黑 D_min，范围 -0.12 ~ +0.12）
     public var blackFloorLift: Float
-    /// 高光柔和保护（C¹ 光滑单调肩部压缩 + 胶片感高光轻去饱和）
+    /// 双向高光调节（正值压缩/找回过曝高光肩部，负值柔和提亮高光通透度，范围 -0.85 ~ +0.85）
     public var highlightRollOff: Float
-    /// 暗部趾部层次（负值提亮暗部细节，正值压深暗部反差，严格单调不反转）
+    /// 双向暗部调节（正值压深暗部反差，负值提亮暗部细节，范围 -0.50 ~ +0.50）
     public var shadowToe: Float
     /// 基础全局饱和度
     public var baseSaturation: Float
@@ -196,4 +196,70 @@ public struct FilmRecipe: Codable, Equatable, Sendable {
     }
 
     public static let neutral = FilmRecipe()
+}
+
+/// 2D 色调分离色轮坐标工具（极坐标色相 0~2π + 强度 0~1 与亮度中性 RGB 偏移双向无损映射）
+public enum SplitToneWheelMapper {
+    public static let maxAmplitude: Float = 0.058
+
+    /// 从色轮单位圆坐标 (x, y)（r = hypot(x, y) ∈ [0, 1]）生成亮度中性的 RGB 色调偏移向量
+    public static func rgbTint(fromWheelPoint point: SIMD2<Float>) -> SIMD3<Float> {
+        let strength = min(1.0, hypotf(point.x, point.y))
+        guard strength > 1e-4 else { return .zero }
+        let angle = atan2f(point.y, point.x) // 0=红, 60°=黄, 120°=绿, 180°=青, -120°=蓝, -60°=品红
+        let hueDeg = (angle * 180.0 / .pi).truncatingRemainder(dividingBy: 360.0)
+        let h = hueDeg < 0 ? hueDeg + 360.0 : hueDeg
+
+        // 纯色相角 -> 饱和基准 RGB
+        let c: Float = 1.0
+        let x: Float = c * (1.0 - abs(((h / 60.0).truncatingRemainder(dividingBy: 2.0)) - 1.0))
+        let pure: SIMD3<Float>
+        switch h {
+        case 0..<60:    pure = SIMD3<Float>(c, x, 0)
+        case 60..<120:  pure = SIMD3<Float>(x, c, 0)
+        case 120..<180: pure = SIMD3<Float>(0, c, x)
+        case 180..<240: pure = SIMD3<Float>(0, x, c)
+        case 240..<300: pure = SIMD3<Float>(x, 0, c)
+        default:        pure = SIMD3<Float>(c, 0, x)
+        }
+
+        // 扣除 Display P3 亮度分量，保证纯色度分离色调不改变暗部/高光亮度
+        let luma = 0.22897456 * pure.x + 0.69173852 * pure.y + 0.07928691 * pure.z
+        let zeroLuma = pure - SIMD3<Float>(repeating: luma)
+        let norm = max(1e-4, simd_length(zeroLuma))
+        return (zeroLuma / norm) * (maxAmplitude * strength)
+    }
+
+    /// 从 RGB 色调偏移向量反推色轮单位圆坐标 (x, y)（用于内置预设在色轮上精准回显）
+    public static func wheelPoint(fromRGBTint tint: SIMD3<Float>) -> SIMD2<Float> {
+        let len = simd_length(tint)
+        guard len > 1e-5 else { return .zero }
+        // 对立色平面投影（与 0°=红、120°=绿、240°=蓝 精确对齐）
+        let oppX = tint.x - 0.5 * tint.y - 0.5 * tint.z
+        let oppY = 0.8660254 * (tint.y - tint.z)
+        let angle = atan2f(oppY, oppX)
+        let strength = min(1.0, len / maxAmplitude)
+        return SIMD2<Float>(strength * cosf(angle), strength * sinf(angle))
+    }
+
+    /// 返回友好的中文色相角度与强度读数（如 "暖金 42%"、"冷青 35%"）
+    public static func describe(tint: SIMD3<Float>) -> String {
+        let pt = wheelPoint(fromRGBTint: tint)
+        let strength = min(1.0, hypotf(pt.x, pt.y))
+        guard strength > 0.02 else { return "中性 0%" }
+        var deg = atan2f(pt.y, pt.x) * 180.0 / .pi
+        if deg < 0 { deg += 360.0 }
+        let name: String
+        switch deg {
+        case 0..<25, 335...360: name = "暖红"
+        case 25..<65:           name = "暖琥珀"
+        case 65..<105:          name = "暖黄"
+        case 105..<155:         name = "翠绿"
+        case 155..<205:         name = "冷青"
+        case 205..<255:         name = "钴蓝"
+        case 255..<295:         name = "紫罗兰"
+        default:                name = "洋红"
+        }
+        return String(format: "%@ %.0f%%", name, strength * 100.0)
+    }
 }
