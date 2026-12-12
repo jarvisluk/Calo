@@ -743,6 +743,18 @@ public struct PhotoLabEditorView: View {
         let title = draftPresetName.isEmpty ? "自定义重冲" : draftPresetName
         let pipeline = renderPipeline
         let pStore = presetStore
+        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+        let redevelopMeta = PhotoCaptureMetadata(
+            capturedAt: item.capturedAt,
+            timeZone: .current,
+            location: nil, // 保留副底片中已有的原始 GPS 位置信息
+            softwareName: "GR Film Cam",
+            softwareVersion: appVersion,
+            presetName: title,
+            recipe: recipe,
+            oisStatus: item.oisStatusAtCapture,
+            extraKeywords: ["ReDeveloped"]
+        )
 
         Task {
             let newBakedData: Data? = await Task.detached(priority: .userInitiated) {
@@ -752,7 +764,8 @@ public struct PhotoLabEditorView: View {
                     rawOrCompressedData: data,
                     isRAW: false,
                     preset: tempPreset,
-                    store: pStore
+                    store: pStore,
+                    captureMetadata: redevelopMeta
                 )
             }.value
 

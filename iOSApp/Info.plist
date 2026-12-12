@@ -24,6 +24,8 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>用于实时预览胶片滤镜并直接采集传感器 RAW/HEIF 直出照片。</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>用于在拍摄照片的 EXIF 元数据中写入拍摄地理位置（GPS 坐标、海拔与朝向），可在拍摄设置中随时关闭。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>用于将套用您自定义胶片预设直出的照片保存至系统相册。</string>
 	<key>NSPhotoLibraryUsageDescription</key>

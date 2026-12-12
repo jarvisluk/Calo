@@ -40,10 +40,10 @@ private enum PrimaryCameraControl: String, CaseIterable, Identifiable {
 }
 
 /// 原生苹果风格拍摄主界面：
-/// - 顶部纯黑极简居中图标栏（闪光灯 / 格式 / 实时 EV / 九宫格 / 更多），无多余装饰
-/// - 无遮挡 4:3 取景窗：手势层与 HUD 按钮层完全分离（点按对焦 + 上下拖曳小太阳快调曝光 + 长按原片对比，绝不拦截底部焦段按钮）
+/// - 顶部纯黑极简居中图标栏（闪光灯 / 格式 / 实时 EV / 九宫格 / 更多设置与超采·GPS·遥测）
+/// - 无遮挡 4:3 取景窗：底层取景手势与上层 HUD 严格分层（点按对焦 + 上下拖动小太阳快调曝光 + 双指捏合无极变焦 + 长按原片对比）
+/// - 焦段区支持 1× / 1.5× / 2× 快捷切档、单手横拖无极变焦刻度尺与 48MP 超分采样一键开关
 /// - 下方纯黑两段式操控：统一一级参数圆环拨盘 + 双击复位精密标尺 -> 单行三列原生快门甲板（圆形相册 | 双环物理快门 | 二级胶片预设）
-/// - 专业调色台（修已拍照片/重冲）归位到相册看图器中，主界面专注实时拍摄
 public struct CameraMainView: View {
     @Environment(\.scenePhase) private var scenePhase
 
@@ -238,7 +238,7 @@ public struct CameraMainView: View {
                             .opacity(shutterFlashOpacity)
                             .allowsHitTesting(false)
 
-                        // Layer 2：交互式 HUD 控件层（位于手势层之上，焦段/复位/2D 面板触控 100% 独立响应）
+                        // Layer 2：交互式 HUD 控件层（位于手势层之上，焦段/超采/复位/2D 面板触控 100% 独立响应）
                         VStack(spacing: 8) {
                             topViewfinderStatusBadges
 
@@ -399,7 +399,7 @@ public struct CameraMainView: View {
             .buttonStyle(.borderless)
             .accessibilityLabel("照片采集格式")
 
-            // 原生双行 EV 指示器（点击快速切到亮度标尺；双击归零）
+            // 原生双行 EV 指示器（点击快速切到亮度标尺）
             Button {
                 Haptics.tap()
                 selectedControl = .brightness
@@ -431,8 +431,37 @@ public struct CameraMainView: View {
             .buttonStyle(.borderless)
             .accessibilityLabel(showGrid ? "隐藏九宫格" : "显示九宫格")
 
-            // 更多拍摄设置菜单
+            // 更多拍摄设置菜单（变焦超采 / 画质 / 防抖 / EXIF GPS / 完整硬件遥测）
             Menu {
+                Section("变焦超分采样（1.5× / 2×）") {
+                    Button {
+                        Haptics.tap()
+                        camera.toggleSuperSamplingZoom()
+                    } label: {
+                        HStack {
+                            Text("开启变焦超分采样")
+                            if camera.captureConfig.superSamplingZoomEnabled {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+
+                    ForEach(SuperSamplingOutputMode.allCases, id: \.self) { mode in
+                        Button {
+                            Haptics.tap()
+                            camera.setSuperSamplingOutputMode(mode)
+                        } label: {
+                            HStack {
+                                Text(mode.displayTitle)
+                                if camera.captureConfig.superSamplingOutputMode == mode {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                        .disabled(!camera.captureConfig.superSamplingZoomEnabled)
+                    }
+                }
+
                 Section("拍摄画质优先级") {
                     ForEach(PhotoQualityMode.allCases, id: \.self) { mode in
                         Button {
@@ -465,12 +494,38 @@ public struct CameraMainView: View {
                     }
                 }
 
+                Section("元数据与位置信息") {
+                    Button {
+                        Haptics.tap()
+                        camera.toggleEmbedLocationMetadata()
+                    } label: {
+                        HStack {
+                            Text("写入拍摄位置（EXIF GPS）")
+                            if camera.captureConfig.embedLocationMetadata {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+
                 Section("管线与硬件遥测") {
                     Text("预设: \(camera.presetStore.activePreset.name)")
                     Text("色域: \(camera.telemetry.activeColorSpaceDescription)")
                     Text("分辨率: \(camera.telemetry.activePhotoResolutionDescription)")
+                    Text("48MP / 原生 2×: \(camera.telemetry.supports48MPSensor ? "48MP✓" : "12MP") · \(camera.telemetry.supportsHardware2xNative ? "2×原生✓" : (camera.telemetry.supportsMetalFXSuperRes ? "MetalFX✓" : "软件"))")
+                    Text("变焦管线: \(camera.telemetry.activeZoomStrategyDescription)")
+                    Text("最近采样: \(camera.telemetry.lastCapturedDimensionsDescription)")
+                    Text("地理位置: \(camera.telemetry.locationStatusDescription)")
                     Text("光学防抖: \(camera.telemetry.lastPhotoOISStatusDescription)")
                     Text("相册权限: \(camera.photoLibraryAuthorized ? "已授权" : "未授权")")
+                    if camera.captureConfig.embedLocationMetadata && !camera.locationAuthorized {
+                        Button {
+                            Haptics.tap()
+                            openAppSystemSettings()
+                        } label: {
+                            Label("前往设置开启定位权限", systemImage: "location")
+                        }
+                    }
                     if !camera.photoLibraryAuthorized {
                         Button {
                             Haptics.tap()
@@ -546,7 +601,7 @@ public struct CameraMainView: View {
         }
     }
 
-    // MARK: - 2. 持久焦段容器（收起态极简焦段 / 展开态无极刻度尺，单手横拖不中断）
+    // MARK: - 2. 持久焦段容器（收起态 1×/1.5×/2× + 超采开关 / 展开态无极变焦刻度尺，单手横拖不中断）
     private var zoomControlSlot: some View {
         ZStack {
             if isZoomRulerVisible {
@@ -571,8 +626,10 @@ public struct CameraMainView: View {
                 .padding(.horizontal, 18)
                 .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
             } else {
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     minimalZoomSwitcher
+
+                    superSamplingToggleButton
 
                     if hasAnyLiveAdjustment {
                         Button {
@@ -626,10 +683,10 @@ public struct CameraMainView: View {
     private var minimalZoomSwitcher: some View {
         let matchedPreset = camera.availableZoomOptions.first { abs(camera.currentZoomFactor - $0.zoomFactor) < 0.06 }
 
-        return HStack(spacing: 8) {
+        return HStack(spacing: 6) {
             ForEach(camera.availableZoomOptions) { opt in
                 let isSelected = (matchedPreset?.id == opt.id)
-                let shortNum = opt.label.replacingOccurrences(of: "mm", with: "")
+                let shortNum = opt.label.replacingOccurrences(of: "×", with: "")
                 if isSelected {
                     Button {
                         Haptics.tap()
@@ -661,11 +718,11 @@ public struct CameraMainView: View {
                             .monospacedDigit()
                             .foregroundStyle(.white)
                             .shadow(color: .black.opacity(0.75), radius: 2, y: 1)
-                            .frame(minWidth: 36, minHeight: 36)
+                            .frame(minWidth: 34, minHeight: 34)
                             .contentShape(Circle())
                     }
                     .buttonStyle(.borderless)
-                    .accessibilityLabel("切换焦段 \(opt.label)")
+                    .accessibilityLabel("切换倍率 \(opt.label)")
                 }
             }
 
@@ -675,7 +732,7 @@ public struct CameraMainView: View {
                     isZoomRulerVisible = true
                     scheduleZoomRulerDismiss(afterSeconds: 2.6)
                 } label: {
-                    Text("\(camera.currentEquivalentFocalLengthMM)mm")
+                    Text(ZoomSuperSamplingPlan.formatZoomLabel(camera.currentZoomFactor))
                         .font(.caption2.weight(.semibold))
                         .fontDesign(.rounded)
                         .monospacedDigit()
@@ -688,6 +745,26 @@ public struct CameraMainView: View {
                 .transition(.opacity.combined(with: .scale(scale: 0.9)))
             }
         }
+    }
+
+    private var superSamplingToggleButton: some View {
+        let enabled = camera.captureConfig.superSamplingZoomEnabled
+        let activelyEngaged = enabled && camera.currentZoomFactor > 1.02
+
+        return Button {
+            Haptics.tap()
+            camera.toggleSuperSamplingZoom()
+        } label: {
+            Label("超采", systemImage: enabled ? "sparkles" : "circle.slash")
+                .font(.caption2.weight(enabled ? .semibold : .medium))
+                .fontDesign(.rounded)
+        }
+        .nativeGlassButtonStyle()
+        .buttonBorderShape(.capsule)
+        .controlSize(.small)
+        .tint(activelyEngaged ? .appleCameraYellow : .white)
+        .opacity(enabled ? 1.0 : 0.60)
+        .accessibilityLabel(enabled ? "变焦超分采样已开启，轻点关闭" : "变焦超分采样已关闭，轻点开启")
     }
 
     // MARK: - 3. 临时悬浮的 2D 白平衡矩阵面板（仅选中“白平衡”展开时显示）
@@ -1110,7 +1187,7 @@ public struct CameraMainView: View {
 
             Spacer()
 
-            // 右侧：原生 Liquid Glass 圆形二级胶片预设抽屉入口（默认无预设为白，选定预设高亮苹果黄）
+            // 右侧：原生 Liquid Glass 圆形二级胶片预设抽屉入口
             Button {
                 Haptics.tap()
                 isShowingPresetSheet = true
@@ -1142,7 +1219,6 @@ public struct CameraMainView: View {
         guard !camera.isHoldingOriginalBypass, size.height > 0 else { return }
 
         if !isDraggingViewfinderExposure {
-            // 仅纵向拖动超过横向分量时启动曝光调节，避免横向轻扫误触
             guard abs(drag.translation.height) >= abs(drag.translation.width) * 1.1 else { return }
             isDraggingViewfinderExposure = true
             dragStartExposureBias = camera.exposureBias
@@ -1225,8 +1301,8 @@ public struct CameraMainView: View {
         let maxZ = camera.maxZoomFactor
         var target = min(maxZ, max(minZ, rawZoom))
 
-        // 跨越经典焦段（26mm / 35mm / 52mm）给予轻微触觉顿挫提示
-        let classicAnchors: [CGFloat] = [1.0, 1.35, 2.0]
+        // 跨越 1× / 1.5× / 2× 经典超采焦段档位给予轻微触觉顿挫吸附
+        let classicAnchors: [CGFloat] = [1.0, 1.5, 2.0]
         var hitAnchor: CGFloat? = nil
         for anchor in classicAnchors where anchor >= minZ && anchor <= maxZ {
             if abs(target - anchor) < 0.032 {
@@ -1576,7 +1652,6 @@ private struct NativeFocusExposureReticle: View {
         let sunOffsetY = (0.5 - normalizedExposure) * (trackHeight - 16)
 
         ZStack {
-            // 对焦框
             ZStack {
                 Rectangle()
                     .strokeBorder(Color.appleCameraYellow, lineWidth: 1.0)
@@ -1598,7 +1673,6 @@ private struct NativeFocusExposureReticle: View {
             }
             .scaleEffect(appeared ? 1.0 : 1.32)
 
-            // 侧边小太阳与纵向微调曝光轨道（靠右边缘自动镜像到左侧）
             ZStack {
                 if showTrack {
                     Rectangle()

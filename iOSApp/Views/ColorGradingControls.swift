@@ -878,11 +878,11 @@ public struct ContinuousZoomRuler: View {
 
     private let tickCount = 41
     private let anchors: [(zoom: CGFloat, label: String)] = [
-        (1.0, "26"),
-        (1.35, "35"),
-        (2.0, "52"),
-        (5.0, "130"),
-        (10.0, "260")
+        (1.0, "1×"),
+        (1.5, "1.5×"),
+        (2.0, "2×"),
+        (5.0, "5×"),
+        (10.0, "10×")
     ]
 
     public init(
@@ -919,13 +919,13 @@ public struct ContinuousZoomRuler: View {
 
         VStack(spacing: 5) {
             HStack(spacing: 6) {
-                Text("\(focalMM)mm")
+                Text(ZoomSuperSamplingPlan.formatZoomLabel(zoomFactor))
                     .font(.caption.weight(.semibold))
                     .fontDesign(.rounded)
                     .monospacedDigit()
                     .foregroundStyle(Color.appleCameraYellow)
 
-                Text(String(format: "%.1f×", zoomFactor))
+                Text("\(focalMM)mm")
                     .font(.caption2.weight(.medium))
                     .fontDesign(.rounded)
                     .monospacedDigit()
