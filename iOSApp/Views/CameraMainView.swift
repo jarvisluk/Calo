@@ -422,6 +422,9 @@ public struct CameraMainView: View {
             updateIdleTimer()
         }
         .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                camera.refreshPermissionStatuses()
+            }
             syncSessionPauseState(phase: newPhase)
         }
         .onChange(of: isShowingGallery) { _, showing in
@@ -439,13 +442,7 @@ public struct CameraMainView: View {
         .sheet(isPresented: $isShowingSettings) {
             CameraSettingsSheetView(
                 camera: camera,
-                showGrid: $showGrid,
-                onOpenPresetLibrary: {
-                    isShowingPresetSheet = true
-                },
-                onOpenPhotoLab: {
-                    isShowingPhotoLabFromPresets = true
-                }
+                showGrid: $showGrid
             )
             .presentationDragIndicator(.visible)
         }
@@ -749,7 +746,7 @@ public struct CameraMainView: View {
                 if needsPermissionAction {
                     Button {
                         Haptics.tap()
-                        openAppSystemSettings()
+                        camera.requestPhotoLibraryPermissionOrOpenSettings()
                     } label: {
                         Text(L10n.tr("common.enable"))
                             .font(.footnote.weight(.bold))

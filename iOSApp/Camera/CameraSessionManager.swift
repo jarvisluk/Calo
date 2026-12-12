@@ -85,6 +85,7 @@ public final class CameraSessionManager: NSObject {
     public private(set) var cameraAuthorized: Bool = false
     public private(set) var photoLibraryAuthorized: Bool = false
     public private(set) var locationAuthorized: Bool = false
+    public private(set) var permissionRevision: Int = 0
     public private(set) var permissionErrorMessage: String?
     public private(set) var saveFeedbackMessage: String?
     public private(set) var saveFeedbackIsError: Bool = false
@@ -195,6 +196,7 @@ public final class CameraSessionManager: NSObject {
     private nonisolated let inFlightLock = OSAllocatedUnfairLock(initialState: [Int64: InFlightCapture]())
 
     private var isPausedByOverlayOrBackground = false
+    private var hasConfiguredSession = false
     private var hasStartedAudit = false
 
     public init(
@@ -251,25 +253,166 @@ public final class CameraSessionManager: NSObject {
         captureRotationObservation?.invalidate()
     }
 
+    public var cameraPermissionStatusDescription: String {
+        _ = permissionRevision
+        if cameraAuthorized {
+            return L10n.tr("settings.photos_allowed")
+        }
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            return L10n.tr("settings.photos_allowed")
+        case .notDetermined:
+            return L10n.tr("loc.not_determined")
+        default:
+            return L10n.tr("settings.photos_denied")
+        }
+    }
+
+    public var photoLibraryPermissionStatusDescription: String {
+        _ = permissionRevision
+        if photoLibraryAuthorized {
+            return L10n.tr("settings.photos_allowed")
+        }
+        let rw = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        let add = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+        if rw == .authorized || rw == .limited || add == .authorized || add == .limited {
+            return L10n.tr("settings.photos_allowed")
+        }
+        if rw == .notDetermined || add == .notDetermined {
+            return L10n.tr("loc.not_determined")
+        }
+        return L10n.tr("settings.photos_denied")
+    }
+
     // MARK: - 权限与会话生命周期
+    public func refreshPermissionStatuses() {
+        let camStatus = AVCaptureDevice.authorizationStatus(for: .video)
+        let camOK = (camStatus == .authorized)
+        let becameAuthorized = camOK && !cameraAuthorized
+        cameraAuthorized = camOK
+        if camOK {
+            permissionErrorMessage = nil
+            if becameAuthorized || !hasConfiguredSession {
+                configureAndStartSession(startImmediately: !isPausedByOverlayOrBackground)
+            }
+        } else if camStatus == .denied || camStatus == .restricted {
+            permissionErrorMessage = L10n.tr("session.camera_perm_denied")
+        }
+
+        let rwStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        let addStatus = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+        photoLibraryAuthorized = (rwStatus == .authorized || rwStatus == .limited || addStatus == .authorized || addStatus == .limited)
+
+        locationManager.updateTracking(
+            enabled: captureConfig.embedLocationMetadata,
+            isCameraActive: cameraAuthorized && !isPausedByOverlayOrBackground,
+            requestPermissionIfNeeded: false
+        )
+        permissionRevision &+= 1
+    }
+
+    /// 供设置页“相机信息”按钮调用：未决定时拉起系统相机授权弹窗，已被拒/受限时跳转系统设置
+    public func requestCameraPermissionOrOpenSettings() {
+        let status = AVCaptureDevice.authorizationStatus(for: .video)
+        switch status {
+        case .authorized:
+            refreshPermissionStatuses()
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.cameraAuthorized = granted
+                    self.permissionRevision &+= 1
+                    if granted {
+                        self.permissionErrorMessage = nil
+                        self.locationManager.updateTracking(
+                            enabled: self.captureConfig.embedLocationMetadata,
+                            isCameraActive: !self.isPausedByOverlayOrBackground,
+                            requestPermissionIfNeeded: false
+                        )
+                        self.configureAndStartSession(startImmediately: !self.isPausedByOverlayOrBackground)
+                    } else {
+                        self.permissionErrorMessage = L10n.tr("session.camera_perm_needed")
+                    }
+                }
+            }
+        default:
+            openSystemAppSettings()
+        }
+    }
+
+    /// 供设置页定位权限按钮调用：未决定时拉起系统定位授权弹窗，已被拒/受限时跳转系统设置
+    public func requestLocationPermissionOrOpenSettings() {
+        if !captureConfig.embedLocationMetadata {
+            captureConfig.embedLocationMetadata = true
+        }
+        switch locationManager.authorizationStatus {
+        case .authorizedWhenInUse, .authorizedAlways:
+            refreshPermissionStatuses()
+        case .notDetermined:
+            locationManager.requestWhenInUseAuthorizationDirectly()
+            permissionRevision &+= 1
+        default:
+            openSystemAppSettings()
+        }
+    }
+
+    /// 供设置页相册权限按钮调用：未决定时拉起系统相册授权弹窗，已被拒/受限时跳转系统设置
+    public func requestPhotoLibraryPermissionOrOpenSettings() {
+        let rwStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        let addStatus = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+        if rwStatus == .authorized || rwStatus == .limited || addStatus == .authorized || addStatus == .limited {
+            photoLibraryAuthorized = true
+            permissionRevision &+= 1
+            return
+        }
+        if rwStatus == .notDetermined {
+            PHPhotoLibrary.requestAuthorization(for: .readWrite) { [weak self] newStatus in
+                let ok = (newStatus == .authorized || newStatus == .limited)
+                Task { @MainActor [weak self] in
+                    self?.photoLibraryAuthorized = ok
+                    self?.permissionRevision &+= 1
+                }
+            }
+        } else if addStatus == .notDetermined {
+            PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] newAddStatus in
+                let ok = (newAddStatus == .authorized || newAddStatus == .limited)
+                Task { @MainActor [weak self] in
+                    self?.photoLibraryAuthorized = ok
+                    self?.permissionRevision &+= 1
+                }
+            }
+        } else {
+            openSystemAppSettings()
+        }
+    }
+
+    private func openSystemAppSettings() {
+        if let url = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(url)
+        }
+    }
+
     public func requestPermissionsAndStart() {
         let camStatus = AVCaptureDevice.authorizationStatus(for: .video)
         switch camStatus {
         case .authorized:
             cameraAuthorized = true
+            permissionRevision &+= 1
             requestPhotoLibraryPermissionIfNeeded()
             locationManager.updateTracking(
                 enabled: captureConfig.embedLocationMetadata,
                 isCameraActive: !isPausedByOverlayOrBackground,
                 requestPermissionIfNeeded: true
             )
-            configureAndStartSession()
+            configureAndStartSession(startImmediately: !isPausedByOverlayOrBackground)
 
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     self.cameraAuthorized = granted
+                    self.permissionRevision &+= 1
                     if !granted {
                         self.permissionErrorMessage = L10n.tr("session.camera_perm_needed")
                     }
@@ -280,13 +423,14 @@ public final class CameraSessionManager: NSObject {
                             isCameraActive: !self.isPausedByOverlayOrBackground,
                             requestPermissionIfNeeded: true
                         )
-                        self.configureAndStartSession()
+                        self.configureAndStartSession(startImmediately: !self.isPausedByOverlayOrBackground)
                     }
                 }
             }
 
         default:
             cameraAuthorized = false
+            permissionRevision &+= 1
             permissionErrorMessage = L10n.tr("session.camera_perm_denied")
             requestPhotoLibraryPermissionIfNeeded()
         }
@@ -297,11 +441,13 @@ public final class CameraSessionManager: NSObject {
         switch status {
         case .authorized, .limited:
             photoLibraryAuthorized = true
+            permissionRevision &+= 1
         case .notDetermined:
             PHPhotoLibrary.requestAuthorization(for: .readWrite) { [weak self] newStatus in
                 let ok = (newStatus == .authorized || newStatus == .limited)
                 Task { @MainActor [weak self] in
                     self?.photoLibraryAuthorized = ok
+                    self?.permissionRevision &+= 1
                     if !ok {
                         self?.presentSaveBanner(L10n.tr("session.photos_perm_denied_banner"), isError: true)
                     }
@@ -312,10 +458,14 @@ public final class CameraSessionManager: NSObject {
             if addStatus == .notDetermined {
                 PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] newAddStatus in
                     let ok = (newAddStatus == .authorized || newAddStatus == .limited)
-                    Task { @MainActor [weak self] in self?.photoLibraryAuthorized = ok }
+                    Task { @MainActor [weak self] in
+                        self?.photoLibraryAuthorized = ok
+                        self?.permissionRevision &+= 1
+                    }
                 }
             } else {
                 photoLibraryAuthorized = (addStatus == .authorized || addStatus == .limited)
+                permissionRevision &+= 1
             }
         }
     }
@@ -839,7 +989,8 @@ public final class CameraSessionManager: NSObject {
     }
 
     // MARK: - 会话配置（原生 YUV、Display P3 广色域、RotationCoordinator、通知监听）
-    private func configureAndStartSession() {
+    private func configureAndStartSession(startImmediately: Bool = true) {
+        hasConfiguredSession = true
         let initialConfig = captureConfig
         sessionQueue.async { [weak self] in
             guard let self else { return }
@@ -962,7 +1113,7 @@ public final class CameraSessionManager: NSObject {
             let hwMinZoom = self.activeVideoDevice?.minAvailableVideoZoomFactor ?? 1.0
             let hwMaxZoom = min(10.0, self.activeVideoDevice?.activeFormat.videoMaxZoomFactor ?? 6.0)
 
-            if !self.captureSession.isRunning {
+            if startImmediately && !self.captureSession.isRunning {
                 self.captureSession.startRunning()
             }
             let running = self.captureSession.isRunning
