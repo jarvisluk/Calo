@@ -62,6 +62,9 @@ public enum CubeLUTGenerator {
     internal static let blueHueCenter: Float  = -1.6746  // -95.9°
     private static let hueLobeHalfWidth: Float = 1.32    // ±75.6° 平滑余弦瓣
 
+    internal static let skinHueCenter: Float   = 0.9163
+    private static let skinHueHalfWidth: Float = 0.3665
+
     @inline(__always)
     internal static func decodeTransferScalar(_ v: Float) -> Float {
         let x = max(0.0, v)
@@ -306,11 +309,13 @@ public enum CubeLUTGenerator {
         }
 
         let postMax = max(linear.x, max(linear.y, linear.z))
-        if postMax > 1.0 {
-            let over = postMax - 0.85
-            let softMax = 0.85 + over / (1.0 + over * 2.2)
-            let target = min(1.0, softMax)
-            linear *= (target / postMax)
+        if (c.exposureGain > 1.0001 || c.hasWB) && postMax > 0.94 {
+            let head: Float = 0.06
+            let u = (postMax - 0.94) / head
+            let softMax = 0.94 + head * (u / sqrtf(1.0 + u * u))
+            linear *= (softMax / postMax)
+        } else if postMax > 1.0 {
+            linear *= (1.0 / postMax)
         }
         return linear
     }
@@ -331,6 +336,26 @@ public enum CubeLUTGenerator {
     }
 
     @inline(__always)
+    internal static func skinToneProtectionWeight(hue h: Float, chroma: Float, L: Float? = nil) -> Float {
+        guard chroma > 0.015 else { return 0.0 }
+        var diff = h - skinHueCenter
+        let twoPi: Float = 2.0 * .pi
+        while diff > .pi { diff -= twoPi }
+        while diff < -.pi { diff += twoPi }
+        let absDiff = abs(diff)
+        guard absDiff < skinHueHalfWidth else { return 0.0 }
+        let c = cosf((absDiff / skinHueHalfWidth) * (.pi * 0.5))
+        let hueW = c * c
+        let chromaW = smoothstep(0.015, 0.045, chroma) * (1.0 - smoothstep(0.125, 0.185, chroma))
+        guard chromaW > 1e-4 else { return 0.0 }
+        if let L {
+            let lumaW = smoothstep(0.22, 0.42, L)
+            return hueW * chromaW * lumaW
+        }
+        return hueW * chromaW
+    }
+
+    @inline(__always)
     internal static func applyPrimaryHueShifts(
         a: Float,
         b: Float,
@@ -342,8 +367,8 @@ public enum CubeLUTGenerator {
         let wR = raisedCosineHueWeight(h, center: redHueCenter)
         let wG = raisedCosineHueWeight(h, center: greenHueCenter)
         let wB = raisedCosineHueWeight(h, center: blueHueCenter)
-        // 符号约定：+红偏暖橙(+Δh)，+绿偏暖黄绿(-Δh)，+蓝偏理光青蓝(-Δh)
-        let deltaH = (c.redHueShift * wR - c.greenHueShift * wG - c.blueHueShift * wB) * 0.34
+        let skinDamp = 1.0 - 0.62 * skinToneProtectionWeight(hue: h, chroma: chroma)
+        let deltaH = (c.redHueShift * wR - c.greenHueShift * wG - c.blueHueShift * wB) * 0.34 * skinDamp
         guard abs(deltaH) > 1e-5 else { return (a, b) }
         let cosD = cosf(deltaH)
         let sinD = sinf(deltaH)
@@ -375,7 +400,8 @@ public enum CubeLUTGenerator {
         let rbEmphasis = max(raisedCosineHueWeight(h, center: redHueCenter),
                              raisedCosineHueWeight(h, center: blueHueCenter))
         let chromaWeight = smoothstep(0.04, 0.24, chroma)
-        let darken = 1.0 - c.colorChromeDensity * 0.18 * chromaWeight * (0.60 + 0.40 * rbEmphasis)
+        let skinDamp = 1.0 - 0.78 * skinToneProtectionWeight(hue: h, chroma: chroma, L: L)
+        let darken = 1.0 - c.colorChromeDensity * 0.18 * chromaWeight * (0.60 + 0.40 * rbEmphasis) * skinDamp
         return L * max(0.74, darken)
     }
 

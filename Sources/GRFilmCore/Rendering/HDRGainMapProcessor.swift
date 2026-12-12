@@ -65,6 +65,17 @@ public final class HDRReconstructProcessorKernel: CIImageProcessorKernel {
         return max(v.x, max(v.y, v.z));
     }
 
+    inline float3 applyHighlightPathToWhite(float3 rgb) {
+        float peak = max3(rgb);
+        if (peak <= 1.0f) {
+            return rgb;
+        }
+        float over = peak - 1.0f;
+        float desat = 0.42f * (over / (over + 1.25f));
+        float targetWhite = mix(dot(rgb, kP3Luma), peak, 0.72f);
+        return mix(rgb, float3(targetWhite), desat);
+    }
+
     kernel void reconstructOpticalHDR(
         texture2d<float, access::read> gradedSDRTex [[texture(0)]],
         texture2d<float, access::read> baseSDRTex   [[texture(1)]],
@@ -99,6 +110,7 @@ public final class HDRReconstructProcessorKernel: CIImageProcessorKernel {
         if (peak > u.maxHeadroom && peak > 1e-5f) {
             outRGB *= (u.maxHeadroom / peak);
         }
+        outRGB = applyHighlightPathToWhite(outRGB);
         outTex.write(float4(outRGB, gradedSample.a), gid);
     }
 
@@ -120,7 +132,7 @@ public final class HDRReconstructProcessorKernel: CIImageProcessorKernel {
         float s = t * t * (3.0f - 2.0f * t);
         float gain = 1.0f + max(0.0f, u.syntheticHeadroom - 1.0f) * pow(s, 1.6f);
 
-        float3 outRGB = gradedSDR * gain;
+        float3 outRGB = applyHighlightPathToWhite(gradedSDR * gain);
         outTex.write(float4(outRGB, gradedSample.a), gid);
     }
     """
@@ -358,6 +370,21 @@ public final class HDRReconstructProcessorKernel: CIImageProcessorKernel {
         let lwG: Float = 0.69173852
         let lwB: Float = 0.07928691
 
+        @inline(__always)
+        func applyHighlightPathToWhite(_ r: Float, _ g: Float, _ b: Float) -> (Float, Float, Float) {
+            let peak = max(r, max(g, b))
+            guard peak > 1.0 else { return (r, g, b) }
+            let over = peak - 1.0
+            let desat = 0.42 * (over / (over + 1.25))
+            let luma = r * lwR + g * lwG + b * lwB
+            let targetWhite = luma + (peak - luma) * 0.72
+            return (
+                r + (targetWhite - r) * desat,
+                g + (targetWhite - g) * desat,
+                b + (targetWhite - b) * desat
+            )
+        }
+
         if mode == .optical, inputs.count >= 3 {
             let inp1 = inputs[1]
             let inp2 = inputs[2]
@@ -420,6 +447,7 @@ public final class HDRReconstructProcessorKernel: CIImageProcessorKernel {
                         og *= s
                         ob *= s
                     }
+                    (or, og, ob) = applyHighlightPathToWhite(or, og, ob)
 
                     let ox = x * 4
                     outRow[ox]     = or
@@ -446,10 +474,11 @@ public final class HDRReconstructProcessorKernel: CIImageProcessorKernel {
                     let s = t * t * (3.0 - 2.0 * t)
                     let gain = 1.0 + headDelta * powf(s, 1.6)
 
+                    let (or, og, ob) = applyHighlightPathToWhite(gr * gain, gg * gain, gb * gain)
                     let ox = x * 4
-                    outRow[ox]     = gr * gain
-                    outRow[ox + 1] = gg * gain
-                    outRow[ox + 2] = gb * gain
+                    outRow[ox]     = or
+                    outRow[ox + 1] = og
+                    outRow[ox + 2] = ob
                     outRow[ox + 3] = ga
                 }
             }
@@ -551,10 +580,10 @@ public enum HDRPipelineHelper {
             }
         }
 
-        let hiShadow = CIFilter.highlightShadowAdjust()
-        hiShadow.inputImage = linearHDR
-        hiShadow.highlightAmount = 0.85
-        hiShadow.shadowAmount = 0.0
-        return hiShadow.outputImage?.cropped(to: extent) ?? linearHDR
+        return LinearRAWConditionerKernel.applySDRCondition(
+            to: linearHDR,
+            knee: 0.80,
+            desaturation: 0.45
+        ).cropped(to: extent)
     }
 }

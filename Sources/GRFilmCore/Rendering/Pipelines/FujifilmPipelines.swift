@@ -245,10 +245,11 @@ internal enum FujifilmPipelines {
             let shadowZone = 1.0 - CubeLUTGenerator.smoothstep(0.18, 0.70, percL)
             let highlightZone = CubeLUTGenerator.smoothstep(0.64, 0.94, percL)
             let midtoneBell = 4.0 * percL * (1.0 - percL)
+            let skinW = CubeLUTGenerator.skinToneProtectionWeight(hue: h, chroma: chroma, L: L)
+            let redSkinDamp = 1.0 - 0.68 * skinW
 
-            // 暗绿进一步推向冷翠青 (+Δh)，亮绿微暖松弛；中调红推向暖铜橙 (+Δh)，高光肤色保持通透
             let deltaH = (0.22 * shadowZone - 0.05 * highlightZone) * wG
-                + (0.14 * midtoneBell - 0.04 * highlightZone) * wR
+                + (0.14 * midtoneBell - 0.04 * highlightZone) * wR * redSkinDamp
                 - (0.08 * (0.45 + 0.55 * shadowZone)) * wB
             if abs(deltaH) > 1e-5 {
                 let cosD = cosf(deltaH)

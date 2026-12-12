@@ -191,6 +191,7 @@ public final class CameraSessionManager: NSObject {
         let expectsRAW: Bool
         let expectsProRAW: Bool
         let exportFormat: PhotoExportFormat
+        let rawDevelopMode: RAWDevelopMode
         let hdrMode: PhotoHDRMode
         let zoomPostProcess: ZoomPostProcessMode
         let zoomStrategyDescription: String
@@ -731,6 +732,10 @@ public final class CameraSessionManager: NSObject {
         captureConfig.exportFormat = format
     }
 
+    public func setRAWDevelopMode(_ mode: RAWDevelopMode) {
+        captureConfig.rawDevelopMode = mode
+    }
+
     public func setPhotoQuality(_ mode: PhotoQualityMode) {
         captureConfig.qualityMode = mode
     }
@@ -992,6 +997,7 @@ public final class CameraSessionManager: NSObject {
                 presetName: lockedPreset.name,
                 recipe: lockedPreset.recipe,
                 captureFormat: config.formatMode,
+                rawDevelopMode: config.formatMode == .heif ? nil : config.rawDevelopMode,
                 qualityMode: config.qualityMode,
                 requestedZoomFactor: requestedZoom,
                 softwareCropFactor: zoomPlan.softwareCropFactor,
@@ -1013,6 +1019,7 @@ public final class CameraSessionManager: NSObject {
                     expectsRAW: resolved.expectsRAW,
                     expectsProRAW: resolved.expectsProRAW,
                     exportFormat: config.exportFormat,
+                    rawDevelopMode: config.rawDevelopMode,
                     hdrMode: config.hdrMode,
                     zoomPostProcess: zoomPlan.postProcess,
                     zoomStrategyDescription: zoomPlan.strategyDescription,
@@ -1652,6 +1659,7 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
                 rawOrCompressedData: sourceData,
                 isRAW: useRAW,
                 isProRAW: isProRAW,
+                rawDevelopMode: finished.rawDevelopMode,
                 preset: lockedPreset,
                 store: store,
                 zoomPostProcess: zoomPostProcess,

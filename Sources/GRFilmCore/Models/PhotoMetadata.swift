@@ -103,6 +103,7 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
     public var presetName: String
     public var recipe: FilmRecipe
     public var captureFormat: CaptureFormatMode
+    public var rawDevelopMode: RAWDevelopMode?
     public var qualityMode: PhotoQualityMode
     public var requestedZoomFactor: CGFloat
     public var softwareCropFactor: CGFloat
@@ -128,6 +129,7 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
         presetName: String,
         recipe: FilmRecipe,
         captureFormat: CaptureFormatMode = .heif,
+        rawDevelopMode: RAWDevelopMode? = nil,
         qualityMode: PhotoQualityMode = .balanced,
         requestedZoomFactor: CGFloat = 1.0,
         softwareCropFactor: CGFloat = 1.0,
@@ -152,6 +154,7 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
         self.presetName = presetName
         self.recipe = recipe
         self.captureFormat = captureFormat
+        self.rawDevelopMode = rawDevelopMode
         self.qualityMode = qualityMode
         self.requestedZoomFactor = requestedZoomFactor
         self.softwareCropFactor = softwareCropFactor
@@ -192,6 +195,9 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
             "Engine: \(recipe.pipeline.asciiIdentifier)",
             "Format: \(captureFormat.shortBadge) (\(qualityMode.shortBadge))"
         ]
+        if captureFormat != .heif, let rawMode = rawDevelopMode {
+            segments.append("RAW: \(rawMode.asciiIdentifier)")
+        }
 
         let asciiZoom = ZoomSuperSamplingPlan.formatZoomLabel(requestedZoomFactor)
             .replacingOccurrences(of: "×", with: "x")

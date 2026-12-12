@@ -1,6 +1,8 @@
 "format.heif" = "HEIF";
 "format.proraw" = "Apple ProRAW";
 "format.bayer_raw" = "Bayer RAW";
+"raw_develop.clean_filmic" = "Clean Filmic";
+"raw_develop.pure_linear" = "Pure Linear Negative";
 
 "quality.speed" = "Speed";
 "quality.balanced" = "Balanced";

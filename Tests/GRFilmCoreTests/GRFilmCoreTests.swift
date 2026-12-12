@@ -1576,5 +1576,302 @@ struct GRFilmCoreTests {
             #expect(abs((exportedHDRInfo.latitude ?? 0) - 35.6595) < 1e-3)
         }
     }
+
+    @Test("LinearRAWConditionerKernel：<0 超P3软回缩、0..0.80 比特直通、>0.80 C² 软肩高光压缩与 GPU/CPU 严格一致")
+    func linearRAWConditionerSoftGamutSoftKneeAndGPUCPUParity() throws {
+        let workingCS = try #require(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
+        let gpuCtx = CIContext(options: [.workingColorSpace: workingCS, .workingFormat: CIFormat.RGBAf])
+        let cpuCtx = CIContext(options: [
+            .workingColorSpace: workingCS,
+            .workingFormat: CIFormat.RGBAf,
+            .useSoftwareRenderer: true
+        ])
+
+        let identitySamples: [SIMD3<Float>] = [
+            SIMD3<Float>(0.0, 0.0, 0.0),
+            SIMD3<Float>(0.02, 0.02, 0.02),
+            SIMD3<Float>(0.18, 0.18, 0.18),
+            SIMD3<Float>(0.45, 0.25, 0.16),
+            SIMD3<Float>(0.799, 0.58, 0.42)
+        ]
+        for s in identitySamples {
+            let out = LinearRAWConditionerKernel.conditionLinearPixel(s, knee: 0.80, desaturation: 0.45, compressHighlights: true)
+            #expect(simd_distance(out, s) < 1e-6, "低于拐点 0.80 的像素不应被改动: \(s) -> \(out)")
+        }
+
+        let outOfGamut = SIMD3<Float>(-0.35, 0.80, -0.10)
+        let lumaIn = 0.22897456 * outOfGamut.x + 0.69173852 * outOfGamut.y + 0.07928691 * outOfGamut.z
+        let recovered = LinearRAWConditionerKernel.conditionLinearPixel(outOfGamut, knee: 0.80, desaturation: 0.45, compressHighlights: false)
+        let lumaOut = 0.22897456 * recovered.x + 0.69173852 * recovered.y + 0.07928691 * recovered.z
+        #expect(recovered.x >= 0 && recovered.y >= 0 && recovered.z >= 0)
+        #expect(abs(lumaOut - lumaIn) < 1e-4, "超 P3 软回缩破坏了亮度守恒: \(lumaIn) -> \(lumaOut)")
+        #expect(recovered.y > recovered.x + 0.15 && recovered.y > recovered.z + 0.15)
+
+        let nanOut = LinearRAWConditionerKernel.conditionLinearPixel(SIMD3<Float>(.nan, .infinity, -0.5), knee: 0.80, desaturation: 0.45, compressHighlights: true)
+        #expect(nanOut.x.isFinite && nanOut.y.isFinite && nanOut.z.isFinite)
+
+        let hdrStops: [Float] = [0.80, 0.90, 1.00, 1.25, 1.50, 2.00, 3.00, 4.00, 6.00, 8.00]
+        var prevPeak: Float = 0.0
+        for v in hdrStops {
+            let out = LinearRAWConditionerKernel.conditionLinearPixel(SIMD3<Float>(repeating: v), knee: 0.80, desaturation: 0.45, compressHighlights: true)
+            #expect(abs(out.x - out.y) < 1e-6 && abs(out.y - out.z) < 1e-6, "单色灰阶高光压缩发生偏色: \(out)")
+            #expect(out.x > prevPeak, "高光软肩非严格单调递增: v=\(v) -> \(out.x) <= \(prevPeak)")
+            #expect(out.x < 1.0, "软肩输出应平顺渐近于 1.0 而不超出 LUT 域: \(out.x)")
+            prevPeak = out.x
+        }
+        let paperWhite = LinearRAWConditionerKernel.conditionLinearPixel(SIMD3<Float>(repeating: 1.0), knee: 0.80, desaturation: 0.45, compressHighlights: true)
+        #expect(paperWhite.x > 0.91, "1.0 纸白线性输出应保持清亮 (>0.91 -> P3 >0.96): \(paperWhite.x)")
+
+        let testPatches: [SIMD3<Float>] = [
+            SIMD3<Float>(0.02, 0.02, 0.02),
+            SIMD3<Float>(0.18, 0.18, 0.18),
+            SIMD3<Float>(-0.25, 0.72, -0.08),
+            SIMD3<Float>(0.75, 0.52, 0.38),
+            SIMD3<Float>(1.00, 1.00, 1.00),
+            SIMD3<Float>(2.40, 0.72, 0.18),
+            SIMD3<Float>(0.45, 1.05, 2.20),
+            SIMD3<Float>(4.00, 4.00, 4.00)
+        ]
+        var floats = [Float](repeating: 0, count: testPatches.count * 4)
+        for (i, p) in testPatches.enumerated() {
+            floats[i * 4 + 0] = p.x
+            floats[i * 4 + 1] = p.y
+            floats[i * 4 + 2] = p.z
+            floats[i * 4 + 3] = 1.0
+        }
+        let rawData = floats.withUnsafeBufferPointer { Data(buffer: $0) }
+        let inputCI = CIImage(
+            bitmapData: rawData,
+            bytesPerRow: testPatches.count * 4 * MemoryLayout<Float>.size,
+            size: CGSize(width: testPatches.count, height: 1),
+            format: .RGBAf,
+            colorSpace: workingCS
+        )
+
+        func readRow(_ img: CIImage, using context: CIContext) -> [SIMD3<Float>] {
+            var buf = [Float](repeating: 0, count: testPatches.count * 4)
+            context.render(
+                img,
+                toBitmap: &buf,
+                rowBytes: testPatches.count * 4 * MemoryLayout<Float>.size,
+                bounds: CGRect(x: 0, y: 0, width: testPatches.count, height: 1),
+                format: .RGBAf,
+                colorSpace: workingCS
+            )
+            return (0..<testPatches.count).map { SIMD3<Float>(buf[$0 * 4], buf[$0 * 4 + 1], buf[$0 * 4 + 2]) }
+        }
+
+        let sdrCI = LinearRAWConditionerKernel.applySDRCondition(to: inputCI, knee: 0.80, desaturation: 0.45)
+        let hdrCI = LinearRAWConditionerKernel.applyGamutOnly(to: inputCI)
+        let gpuSDR = readRow(sdrCI, using: gpuCtx)
+        let cpuSDR = readRow(sdrCI, using: cpuCtx)
+        let gpuHDR = readRow(hdrCI, using: gpuCtx)
+        let cpuHDR = readRow(hdrCI, using: cpuCtx)
+
+        for i in 0..<testPatches.count {
+            let expectedSDR = LinearRAWConditionerKernel.conditionLinearPixel(testPatches[i], knee: 0.80, desaturation: 0.45, compressHighlights: true)
+            let expectedHDR = LinearRAWConditionerKernel.conditionLinearPixel(testPatches[i], knee: 0.80, desaturation: 0.0, compressHighlights: false)
+            #expect(simd_distance(gpuSDR[i], cpuSDR[i]) < 1e-3, "SDR GPU/CPU 偏差超标 @\(i): \(gpuSDR[i]) vs \(cpuSDR[i])")
+            #expect(simd_distance(gpuSDR[i], expectedSDR) < 1e-3, "SDR GPU 与参考解析偏差 @\(i)")
+            #expect(simd_distance(gpuHDR[i], cpuHDR[i]) < 1e-3, "HDR GamutOnly GPU/CPU 偏差超标 @\(i)")
+            #expect(simd_distance(gpuHDR[i], expectedHDR) < 1e-3, "HDR GamutOnly 与参考解析偏差 @\(i)")
+        }
+        #expect(simd_distance(gpuSDR[1], gpuHDR[1]) < 1e-5)
+        #expect(simd_distance(gpuSDR[3], gpuHDR[3]) < 1e-5)
+        #expect(abs(gpuHDR[7].x - 4.0) < 1e-3)
+        #expect(gpuSDR[7].x > 0.99 && gpuSDR[7].x < 1.0)
+        #expect(gpuSDR[5].x < 1.0 && gpuSDR[5].y > 0.35 && gpuSDR[5].x > gpuSDR[5].y && gpuSDR[5].y > gpuSDR[5].z)
+    }
+
+    @Test("RAWDecodeProfile：零双重锐化、修复 boostShadowAmount 中性 1.0、ISO 自适应彩噪、单遍 SDR/HDR LTM 一致与向后兼容")
+    func rawDecodeProfileISOAdaptiveZeroDoubleSharpeningAndModeCompat() throws {
+        let isoLevels: [Float] = [50, 100, 400, 800, 1600, 3200, 6400]
+        var prevBayerColorNR: Float = 0.0
+
+        for iso in isoLevels {
+            let p = RAWDecodeProfile.resolve(
+                isProRAW: false,
+                mode: .cleanFilmic,
+                pipeline: .ricohPositive,
+                iso: iso,
+                hdrMode: .standard
+            )
+            #expect(p.sharpnessAmount == 0.0)
+            #expect(p.contrastAmount == 0.0)
+            #expect(p.detailAmount == 0.0)
+            #expect(p.boostShadowAmount == 1.0, "CIRAWFilter 中 1.0 才是暗部中性，绝不能设回 0.0 压黑暗部")
+            #expect(p.extendedDynamicRangeAmount >= 1.0)
+            #expect(p.colorNoiseReductionAmount >= prevBayerColorNR - 1e-5)
+            prevBayerColorNR = p.colorNoiseReductionAmount
+        }
+        let bayerISO100 = RAWDecodeProfile.resolve(isProRAW: false, mode: .cleanFilmic, pipeline: .ricohPositive, iso: 100, hdrMode: .off)
+        let bayerISO3200 = RAWDecodeProfile.resolve(isProRAW: false, mode: .cleanFilmic, pipeline: .ricohPositive, iso: 3200, hdrMode: .off)
+        #expect(bayerISO3200.colorNoiseReductionAmount > bayerISO100.colorNoiseReductionAmount + 0.30)
+
+        let proSDR = RAWDecodeProfile.resolve(isProRAW: true, mode: .cleanFilmic, pipeline: .ricohPositive, iso: 200, hdrMode: .off)
+        let proHDR = RAWDecodeProfile.resolve(isProRAW: true, mode: .cleanFilmic, pipeline: .ricohPositive, iso: 200, hdrMode: .vivid)
+        #expect(proSDR.localToneMapAmount == proHDR.localToneMapAmount)
+        #expect(proHDR.extendedDynamicRangeAmount > proSDR.extendedDynamicRangeAmount)
+
+        let bayerGR = RAWDecodeProfile.resolve(isProRAW: false, mode: .cleanFilmic, pipeline: .ricohPositive, iso: 100, hdrMode: .off)
+        let bayerPortra = RAWDecodeProfile.resolve(isProRAW: false, mode: .cleanFilmic, pipeline: .kodakPortraRA4, iso: 100, hdrMode: .off)
+        #expect(bayerPortra.boostAmount < bayerGR.boostAmount)
+
+        let proGR = RAWDecodeProfile.resolve(isProRAW: true, mode: .cleanFilmic, pipeline: .ricohPositive, iso: 100, hdrMode: .off)
+        let proPortra = RAWDecodeProfile.resolve(isProRAW: true, mode: .cleanFilmic, pipeline: .kodakPortraRA4, iso: 100, hdrMode: .off)
+        #expect(proPortra.localToneMapAmount < proGR.localToneMapAmount)
+
+        let pureBayer = RAWDecodeProfile.resolve(isProRAW: false, mode: .pureLinear, pipeline: .kodakKodachromeK14, iso: 400, hdrMode: .standard)
+        let purePro = RAWDecodeProfile.resolve(isProRAW: true, mode: .pureLinear, pipeline: .kodakKodachromeK14, iso: 400, hdrMode: .standard)
+        #expect(pureBayer.boostAmount == 0.0 && pureBayer.luminanceNoiseReductionAmount == 0.0)
+        #expect(purePro.localToneMapAmount == 0.0 && purePro.boostAmount == 0.0 && purePro.luminanceNoiseReductionAmount == 0.0)
+
+        let legacyJSON = #"{"formatMode":"RAW","qualityMode":"BALANCED"}"#.data(using: .utf8)!
+        let decodedLegacy = try JSONDecoder().decode(CapturePipelineConfig.self, from: legacyJSON)
+        #expect(decodedLegacy.formatMode == .bayerRAW)
+        #expect(decodedLegacy.rawDevelopMode == .cleanFilmic)
+
+        let pureConfig = CapturePipelineConfig(formatMode: .proRAW, rawDevelopMode: .pureLinear)
+        let roundTrip = try JSONDecoder().decode(CapturePipelineConfig.self, from: try JSONEncoder().encode(pureConfig))
+        #expect(roundTrip.rawDevelopMode == .pureLinear)
+
+        let rawMeta = PhotoCaptureMetadata(
+            presetName: BuiltinPresets.kodakPortra400.name,
+            recipe: BuiltinPresets.kodakPortra400.recipe,
+            captureFormat: .bayerRAW,
+            rawDevelopMode: .pureLinear
+        )
+        #expect(rawMeta.makeUserComment().contains("RAW: Pure-Linear"))
+
+        let heifMeta = PhotoCaptureMetadata(
+            presetName: BuiltinPresets.kodakPortra400.name,
+            recipe: BuiltinPresets.kodakPortra400.recipe,
+            captureFormat: .heif,
+            rawDevelopMode: .pureLinear
+        )
+        #expect(!heifMeta.makeUserComment().contains("RAW:"))
+    }
+
+    @Test("HDR 光学白心去饱和 (path-to-white)：SDR 零改动、黑白严格无色、高余量饱和高光柔向白心且 GPU/CPU 一致")
+    func hdrPathToWhiteDesaturationAndGPUCPUParity() throws {
+        let workingCS = try #require(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
+        let gpuCtx = CIContext(options: [.workingColorSpace: workingCS, .workingFormat: CIFormat.RGBAf])
+        let cpuCtx = CIContext(options: [
+            .workingColorSpace: workingCS,
+            .workingFormat: CIFormat.RGBAf,
+            .useSoftwareRenderer: true
+        ])
+
+        func makeSolid(_ rgb: SIMD3<Float>) -> CIImage {
+            let px: [Float] = [rgb.x, rgb.y, rgb.z, 1.0]
+            let data = px.withUnsafeBufferPointer { Data(buffer: $0) }
+            return CIImage(bitmapData: data, bytesPerRow: 16, size: CGSize(width: 1, height: 1), format: .RGBAf, colorSpace: workingCS)
+        }
+
+        func samplePixel(_ img: CIImage, ctx: CIContext) -> SIMD3<Float> {
+            var px = [Float](repeating: 0, count: 4)
+            ctx.render(img, toBitmap: &px, rowBytes: 16, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBAf, colorSpace: workingCS)
+            return SIMD3<Float>(px[0], px[1], px[2])
+        }
+
+        let vividSDR = SIMD3<Float>(0.95, 0.30, 0.10)
+        let baseSDR = SIMD3<Float>(0.92, 0.50, 0.30)
+        let baseHDR = SIMD3<Float>(3.40, 1.85, 1.10)
+
+        let optStd = HDRReconstructProcessorKernel.applyOptical(
+            gradedSDR: makeSolid(vividSDR),
+            baseSDR: makeSolid(baseSDR),
+            baseHDR: makeSolid(baseHDR),
+            maxHeadroom: PhotoHDRMode.standard.maxHeadroom,
+            gainStrength: PhotoHDRMode.standard.gainStrength
+        )
+        let optVivid = HDRReconstructProcessorKernel.applyOptical(
+            gradedSDR: makeSolid(vividSDR),
+            baseSDR: makeSolid(baseSDR),
+            baseHDR: makeSolid(baseHDR),
+            maxHeadroom: PhotoHDRMode.vivid.maxHeadroom,
+            gainStrength: PhotoHDRMode.vivid.gainStrength
+        )
+        let gpuStd = samplePixel(optStd, ctx: gpuCtx)
+        let cpuStd = samplePixel(optStd, ctx: cpuCtx)
+        let gpuVivid = samplePixel(optVivid, ctx: gpuCtx)
+        let cpuVivid = samplePixel(optVivid, ctx: cpuCtx)
+
+        #expect(simd_distance(gpuStd, cpuStd) < 2e-3, "Optical HDR GPU/CPU 不一致: \(gpuStd) vs \(cpuStd)")
+        #expect(simd_distance(gpuVivid, cpuVivid) < 2e-3, "Optical Vivid HDR GPU/CPU 不一致: \(gpuVivid) vs \(cpuVivid)")
+
+        let inputRelChroma = (vividSDR.x - vividSDR.z) / vividSDR.x
+        let stdRelChroma = (gpuStd.x - gpuStd.z) / max(1e-5, gpuStd.x)
+        let vividRelChroma = (gpuVivid.x - gpuVivid.z) / max(1e-5, gpuVivid.x)
+        #expect(gpuVivid.x > gpuStd.x && gpuStd.x > 1.4, "HDR 光学高光峰值应随档位提升")
+        #expect(stdRelChroma < inputRelChroma - 0.05, "标准 HDR 高光应柔向白心去饱和: \(stdRelChroma) vs \(inputRelChroma)")
+        #expect(vividRelChroma < stdRelChroma - 0.02, "更高 headroom 应产生更强的光学白心去饱和: \(vividRelChroma) vs \(stdRelChroma)")
+
+        let brightSunset = SIMD3<Float>(0.98, 0.84, 0.38)
+        let sunsetRelChroma = (brightSunset.x - brightSunset.z) / brightSunset.x
+        let synVivid = HDRReconstructProcessorKernel.applySynthetic(gradedSDR: makeSolid(brightSunset), syntheticHeadroom: 2.25)
+        let gpuSyn = samplePixel(synVivid, ctx: gpuCtx)
+        let cpuSyn = samplePixel(synVivid, ctx: cpuCtx)
+        #expect(simd_distance(gpuSyn, cpuSyn) < 2e-3)
+        let synRelChroma = (gpuSyn.x - gpuSyn.z) / max(1e-5, gpuSyn.x)
+        #expect(gpuSyn.x > 1.45 && synRelChroma < sunsetRelChroma - 0.04, "合成 HDR 高亮区应柔向白心去饱和: peak=\(gpuSyn.x), relChroma=\(synRelChroma) vs \(sunsetRelChroma)")
+
+        let monoSyn = samplePixel(
+            HDRReconstructProcessorKernel.applySynthetic(gradedSDR: makeSolid(SIMD3<Float>(0.90, 0.90, 0.90)), syntheticHeadroom: 2.25),
+            ctx: gpuCtx
+        )
+        #expect(abs(monoSyn.x - monoSyn.y) < 1e-4 && abs(monoSyn.y - monoSyn.z) < 1e-4)
+
+        let darkIn = SIMD3<Float>(0.25, 0.14, 0.08)
+        let darkOut = samplePixel(
+            HDRReconstructProcessorKernel.applySynthetic(gradedSDR: makeSolid(darkIn), syntheticHeadroom: 2.25),
+            ctx: gpuCtx
+        )
+        #expect(simd_distance(darkOut, darkIn) < 1e-5, "SDR 暗部与中调绝不应被 HDR path-to-white 改动")
+    }
+
+    @Test("OKLab 肤色保护：自然肤色色相与 Color Chrome 明度受阻尼保护，中性灰与高饱和红/蓝不受影响")
+    func oklabSkinToneProtectionPreservesPortraitsWithoutHurtingVividRedsOrNeutral() {
+        let skinSwatch = SIMD3<Float>(0.78, 0.59, 0.49)
+        let vividRed   = SIMD3<Float>(0.88, 0.16, 0.14)
+        let vividBlue  = SIMD3<Float>(0.14, 0.44, 0.88)
+        let neutralMid = SIMD3<Float>(0.50, 0.50, 0.50)
+
+        let skinLab = CubeLUTGenerator.linearToOKLab(CubeLUTGenerator.srgbToLinear(skinSwatch), space: .displayP3)
+        let redLab  = CubeLUTGenerator.linearToOKLab(CubeLUTGenerator.srgbToLinear(vividRed), space: .displayP3)
+        let skinW = CubeLUTGenerator.skinToneProtectionWeight(hue: atan2f(skinLab.z, skinLab.y), chroma: hypotf(skinLab.y, skinLab.z), L: skinLab.x)
+        let redW  = CubeLUTGenerator.skinToneProtectionWeight(hue: atan2f(redLab.z, redLab.y), chroma: hypotf(redLab.y, redLab.z), L: redLab.x)
+        #expect(skinW > 0.70, "自然肤色保护权重偏低: \(skinW)")
+        #expect(redW < 0.05, "高饱和红不应触发肤色保护: \(redW)")
+
+        var hueRecipe = FilmRecipe.neutral
+        hueRecipe.redHueShift = 0.85
+        let skinShiftOut = CubeLUTGenerator.evaluateColor(srgb: skinSwatch, recipe: hueRecipe)
+        let redShiftOut  = CubeLUTGenerator.evaluateColor(srgb: vividRed, recipe: hueRecipe)
+        let grayShiftOut = CubeLUTGenerator.evaluateColor(srgb: neutralMid, recipe: hueRecipe)
+        #expect(abs(grayShiftOut.x - grayShiftOut.y) < 1e-4 && abs(grayShiftOut.y - grayShiftOut.z) < 1e-4)
+
+        let skinOutLab = CubeLUTGenerator.linearToOKLab(CubeLUTGenerator.srgbToLinear(skinShiftOut), space: .displayP3)
+        let redOutLab  = CubeLUTGenerator.linearToOKLab(CubeLUTGenerator.srgbToLinear(redShiftOut), space: .displayP3)
+        let skinDeltaH = abs(atan2f(skinOutLab.z, skinOutLab.y) - atan2f(skinLab.z, skinLab.y))
+        let redDeltaH  = abs(atan2f(redOutLab.z, redOutLab.y) - atan2f(redLab.z, redLab.y))
+        #expect(skinDeltaH < redDeltaH * 0.55, "肤色色相偏移 (\(skinDeltaH)) 应受到明显阻尼保护，小于高饱和红 (\(redDeltaH))")
+
+        var ccRecipe = FilmRecipe.neutral
+        ccRecipe.colorChromeDensity = 0.85
+        let skinCC = CubeLUTGenerator.evaluateColor(srgb: skinSwatch, recipe: ccRecipe)
+        let blueCC = CubeLUTGenerator.evaluateColor(srgb: vividBlue, recipe: ccRecipe)
+        let skinBase = CubeLUTGenerator.evaluateColor(srgb: skinSwatch, recipe: .neutral)
+        let blueBase = CubeLUTGenerator.evaluateColor(srgb: vividBlue, recipe: .neutral)
+        let skinLumaDrop = (0.229 * (skinBase.x - skinCC.x) + 0.692 * (skinBase.y - skinCC.y) + 0.079 * (skinBase.z - skinCC.z))
+        let blueLumaDrop = (0.229 * (blueBase.x - blueCC.x) + 0.692 * (blueBase.y - blueCC.y) + 0.079 * (blueBase.z - blueCC.z))
+        #expect(skinLumaDrop < 0.015, "Color Chrome 不应压暗发沉自然肤色: drop=\(skinLumaDrop)")
+        #expect(blueLumaDrop > 0.035, "Color Chrome 仍应对高饱和蓝天保持深邃压暗: drop=\(blueLumaDrop)")
+
+        let cnSkin = CubeLUTGenerator.evaluateColor(srgb: skinSwatch, recipe: BuiltinPresets.fujiClassicNeg.recipe)
+        let cnSkinLab = CubeLUTGenerator.linearToOKLab(CubeLUTGenerator.srgbToLinear(cnSkin), space: .displayP3)
+        let cnSkinHueDeg = atan2f(cnSkinLab.z, cnSkinLab.y) * 180.0 / .pi
+        #expect(cnSkinHueDeg > 36.0 && cnSkinHueDeg < 66.0, "Classic Neg. 人像肤色应停留在自然区间内: \(cnSkinHueDeg)°")
+    }
 }
 #endif

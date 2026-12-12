@@ -539,14 +539,21 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         return image
     }
 
-    // MARK: - 4. 统一单遍解码（正确区分 HEIF / Apple ProRAW / 纯 Bayer RAW，同时支持光学 HDR 解码）
     public func decodeSourceImage(
         data: Data,
         isRAW: Bool,
-        isProRAW: Bool = false
+        isProRAW: Bool = false,
+        rawDevelopMode: RAWDevelopMode = .cleanFilmic,
+        pipeline: FilmColorPipeline = .standard
     ) -> CIImage? {
-        if isRAW, let rawImage = decodeRAWImage(data: data, isProRAW: isProRAW, hdrEDRAmount: nil) {
-            return rawImage
+        if isRAW, let branches = decodeRAWBranches(
+            data: data,
+            isProRAW: isProRAW,
+            hdrMode: .off,
+            rawDevelopMode: rawDevelopMode,
+            pipeline: pipeline
+        ) {
+            return branches.sdr
         }
 
         if let decoded = CIImage(data: data, options: [.applyOrientationProperty: true]) {
@@ -560,29 +567,41 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         return nil
     }
 
-    /// 双路解码：同步获取标准动态范围 SDR 底片与光学高动态范围 HDR 底片（含 Gain Map / RAW EDR）
     public func decodeSourceImages(
         data: Data,
         isRAW: Bool,
         isProRAW: Bool = false,
-        hdrMode: PhotoHDRMode = .standard
+        hdrMode: PhotoHDRMode = .standard,
+        rawDevelopMode: RAWDevelopMode = .cleanFilmic,
+        pipeline: FilmColorPipeline = .standard
     ) -> DecodedPhotoSources? {
-        guard let sdr = decodeSourceImage(data: data, isRAW: isRAW, isProRAW: isProRAW) else {
+        if isRAW, let branches = decodeRAWBranches(
+            data: data,
+            isProRAW: isProRAW,
+            hdrMode: hdrMode,
+            rawDevelopMode: rawDevelopMode,
+            pipeline: pipeline
+        ) {
+            return DecodedPhotoSources(
+                sdr: branches.sdr,
+                hdr: branches.hdr,
+                hasOpticalHDR: branches.hdr != nil,
+                legacyGainMap: nil
+            )
+        }
+
+        guard let sdr = decodeSourceImage(
+            data: data,
+            isRAW: false,
+            isProRAW: false,
+            rawDevelopMode: rawDevelopMode,
+            pipeline: pipeline
+        ) else {
             return nil
         }
 
         guard hdrMode.isEnabled else {
             return DecodedPhotoSources(sdr: sdr, hdr: nil, hasOpticalHDR: false, legacyGainMap: nil)
-        }
-
-        if isRAW {
-            let hdrRAW = decodeRAWImage(data: data, isProRAW: isProRAW, hdrEDRAmount: hdrMode.rawEDRAmount)
-            return DecodedPhotoSources(
-                sdr: sdr,
-                hdr: hdrRAW,
-                hasOpticalHDR: hdrRAW != nil,
-                legacyGainMap: nil
-            )
         }
 
         let hasGainMap = HDRPipelineHelper.hasEmbeddedGainMap(in: data)
@@ -617,44 +636,91 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         )
     }
 
-    private func decodeRAWImage(
+    private func decodeRAWBranches(
         data: Data,
         isProRAW: Bool,
-        hdrEDRAmount: Float?
-    ) -> CIImage? {
+        hdrMode: PhotoHDRMode,
+        rawDevelopMode: RAWDevelopMode,
+        pipeline: FilmColorPipeline
+    ) -> (sdr: CIImage, hdr: CIImage?)? {
         guard let rawFilter = CIRAWFilter(imageData: data, identifierHint: "com.adobe.raw-image") else {
             return nil
         }
+
+        let iso = Self.extractISO(from: rawFilter.properties)
+        let profile = RAWDecodeProfile.resolve(
+            isProRAW: isProRAW,
+            mode: rawDevelopMode,
+            pipeline: pipeline,
+            iso: iso,
+            hdrMode: hdrMode
+        )
+
         rawFilter.isGamutMappingEnabled = true
-        rawFilter.sharpnessAmount = 0.15
+        if rawFilter.isSharpnessSupported {
+            rawFilter.sharpnessAmount = profile.sharpnessAmount
+        }
+        if rawFilter.isContrastSupported {
+            rawFilter.contrastAmount = profile.contrastAmount
+        }
+        if rawFilter.isDetailSupported {
+            rawFilter.detailAmount = profile.detailAmount
+        }
+        if rawFilter.isLuminanceNoiseReductionSupported {
+            rawFilter.luminanceNoiseReductionAmount = profile.luminanceNoiseReductionAmount
+        }
+        if rawFilter.isColorNoiseReductionSupported {
+            rawFilter.colorNoiseReductionAmount = profile.colorNoiseReductionAmount
+        }
 
         if isProRAW {
-            // Apple ProRAW 依赖内嵌的局部色调映射来维持与取景器一致的曝光宽容度，
-            // 保留适中 0.65（而非粗暴归零），既消除过度 HDR 塑料感又避免暗部塌陷/高光死白
-            rawFilter.localToneMapAmount = hdrEDRAmount != nil ? 0.55 : 0.65
-            rawFilter.luminanceNoiseReductionAmount = 0.15
-            rawFilter.colorNoiseReductionAmount = 0.35
+            if rawFilter.isLocalToneMapSupported {
+                rawFilter.localToneMapAmount = profile.localToneMapAmount
+            }
+            if rawDevelopMode == .pureLinear {
+                rawFilter.boostAmount = profile.boostAmount
+                rawFilter.boostShadowAmount = profile.boostShadowAmount
+            }
         } else {
-            // 纯 Bayer RAW：与 iPhone 实时预览/HEIF 曝光基准对齐，避免 CIRAWFilter 默认过度提亮暗部导致发亮发平
-            rawFilter.boostAmount = 0.72
-            rawFilter.boostShadowAmount = 0.0
-            rawFilter.exposure = -0.18
-            rawFilter.luminanceNoiseReductionAmount = 0.22
-            rawFilter.colorNoiseReductionAmount = 0.45
+            rawFilter.boostAmount = profile.boostAmount
+            rawFilter.boostShadowAmount = profile.boostShadowAmount
         }
+        rawFilter.exposure = profile.exposure
+        rawFilter.extendedDynamicRangeAmount = profile.extendedDynamicRangeAmount
 
-        if let edrAmount = hdrEDRAmount, edrAmount > 0.01 {
-            rawFilter.extendedDynamicRangeAmount = edrAmount
-            return rawFilter.outputImage
+        guard let rawEDR = rawFilter.outputImage else { return nil }
+
+        let sdr = LinearRAWConditionerKernel.applySDRCondition(
+            to: rawEDR,
+            knee: profile.softKneeThreshold,
+            desaturation: profile.highlightDesaturation
+        ).cropped(to: rawEDR.extent)
+
+        let hdr: CIImage? = hdrMode.isEnabled
+            ? LinearRAWConditionerKernel.applyGamutOnly(to: rawEDR).cropped(to: rawEDR.extent)
+            : nil
+
+        return (sdr: sdr, hdr: hdr)
+    }
+
+    private static func extractISO(from properties: [AnyHashable: Any]?) -> Float? {
+        guard let exif = properties?[kCGImagePropertyExifDictionary as String] as? [AnyHashable: Any] else {
+            return nil
         }
-
-        guard let decoded = rawFilter.outputImage else { return nil }
-        // 温和收拢线性 RAW 超过 1.0 的极高光，使之平滑进入 3D LUT 而不硬切
-        let highlightSoft = CIFilter.highlightShadowAdjust()
-        highlightSoft.inputImage = decoded
-        highlightSoft.highlightAmount = isProRAW ? 0.96 : 0.88
-        highlightSoft.shadowAmount = 0.0
-        return highlightSoft.outputImage?.cropped(to: decoded.extent) ?? decoded
+        if let ratings = exif[kCGImagePropertyExifISOSpeedRatings as String] as? [NSNumber],
+           let first = ratings.first {
+            let val = first.floatValue
+            if val.isFinite && val > 0 { return val }
+        }
+        if let single = exif[kCGImagePropertyExifISOSpeedRatings as String] as? NSNumber {
+            let val = single.floatValue
+            if val.isFinite && val > 0 { return val }
+        }
+        if let sensitivity = exif[kCGImagePropertyExifRecommendedExposureIndex as String] as? NSNumber {
+            let val = sensitivity.floatValue
+            if val.isFinite && val > 0 { return val }
+        }
+        return nil
     }
 
     // MARK: - 5. 静态拍摄单遍冲印（一次解码同时生成：无 Alpha 广色域 HEIC/HDR Gain Map 成片 + 副底片 + 缩略图）
@@ -662,6 +728,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         rawOrCompressedData: Data,
         isRAW: Bool,
         isProRAW: Bool = false,
+        rawDevelopMode: RAWDevelopMode = .cleanFilmic,
         preset: FilmPreset,
         store: PresetStore,
         zoomPostProcess: ZoomPostProcessMode = .none,
@@ -676,7 +743,9 @@ public final class FilmRenderPipeline: @unchecked Sendable {
             data: rawOrCompressedData,
             isRAW: isRAW,
             isProRAW: isProRAW,
-            hdrMode: hdrMode
+            hdrMode: hdrMode,
+            rawDevelopMode: rawDevelopMode,
+            pipeline: preset.recipe.pipeline
         ) else {
             return nil
         }
@@ -821,6 +890,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         rawOrCompressedData: Data,
         isRAW: Bool,
         isProRAW: Bool = false,
+        rawDevelopMode: RAWDevelopMode = .cleanFilmic,
         preset: FilmPreset,
         store: PresetStore,
         zoomPostProcess: ZoomPostProcessMode = .none,
@@ -833,6 +903,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
             rawOrCompressedData: rawOrCompressedData,
             isRAW: isRAW,
             isProRAW: isProRAW,
+            rawDevelopMode: rawDevelopMode,
             preset: preset,
             store: store,
             zoomPostProcess: zoomPostProcess,

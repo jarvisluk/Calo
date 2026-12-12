@@ -34,6 +34,14 @@ public struct CameraSettingsSheetView: View {
                         }
                     }
 
+                    if camera.captureConfig.formatMode != .heif {
+                        Picker(L10n.tr("settings.raw_develop"), selection: rawDevelopModeBinding) {
+                            ForEach(RAWDevelopMode.allCases, id: \.self) { mode in
+                                Text(mode.displayTitle).tag(mode)
+                            }
+                        }
+                    }
+
                     Picker(L10n.tr("settings.export_format"), selection: exportFormatBinding) {
                         ForEach(PhotoExportFormat.allCases, id: \.self) { format in
                             Text(format.displayTitle).tag(format)
@@ -249,6 +257,16 @@ public struct CameraSettingsSheetView: View {
                 guard isFormatSupported(mode) else { return }
                 Haptics.tap()
                 camera.setCaptureFormat(mode)
+            }
+        )
+    }
+
+    private var rawDevelopModeBinding: Binding<RAWDevelopMode> {
+        Binding(
+            get: { camera.captureConfig.rawDevelopMode },
+            set: {
+                Haptics.tap()
+                camera.setRAWDevelopMode($0)
             }
         )
     }

@@ -2379,6 +2379,35 @@
         }
       }
     },
+    "settings.raw_develop": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RAW Decode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RAW 底片解码"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RAW 底片解碼"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RAW 現像モード"
+          }
+        }
+      }
+    },
     "settings.quality": {
       "extractionState": "manual",
       "localizations": {

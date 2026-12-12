@@ -86,4 +86,13 @@ public enum FilmColorPipeline: String, Codable, CaseIterable, Identifiable, Send
     public var isInherentMonochrome: Bool {
         self == .ricohHiBW
     }
+
+    public var prefersSceneReferredRAW: Bool {
+        switch self {
+        case .kodakPortraRA4, .kodakKodachromeK14, .fujiClassicNeg:
+            return true
+        case .standard, .ricohPositive, .ricohNegative, .ricohHiBW, .fujiClassicChrome:
+            return false
+        }
+    }
 }

@@ -27,6 +27,32 @@ public enum CaptureFormatMode: String, Codable, CaseIterable, Sendable {
     }
 }
 
+public enum RAWDevelopMode: String, Codable, CaseIterable, Sendable {
+    case cleanFilmic = "CLEAN_FILMIC"
+    case pureLinear = "PURE_LINEAR"
+
+    public var displayTitle: String {
+        switch self {
+        case .cleanFilmic: return CoreL10n.tr("raw_develop.clean_filmic")
+        case .pureLinear: return CoreL10n.tr("raw_develop.pure_linear")
+        }
+    }
+
+    public var shortBadge: String {
+        switch self {
+        case .cleanFilmic: return "Filmic"
+        case .pureLinear: return "Linear"
+        }
+    }
+
+    public var asciiIdentifier: String {
+        switch self {
+        case .cleanFilmic: return "Clean-Filmic"
+        case .pureLinear: return "Pure-Linear"
+        }
+    }
+}
+
 /// 静态抓拍计算摄影优先级（如实对应 AVFoundation `photoQualityPrioritization`）
 public enum PhotoQualityMode: String, Codable, CaseIterable, Sendable {
     /// 单帧高速优先（延迟最低，最少多帧合成涂抹，适合抓拍）
@@ -452,6 +478,7 @@ public struct CapturePipelineConfig: Codable, Equatable, Sendable {
     public var hdrMode: PhotoHDRMode
     public var showHistogram: Bool
     public var histogramMode: HistogramDisplayMode
+    public var rawDevelopMode: RAWDevelopMode
 
     public init(
         formatMode: CaptureFormatMode = .heif,
@@ -463,7 +490,8 @@ public struct CapturePipelineConfig: Codable, Equatable, Sendable {
         embedLocationMetadata: Bool = true,
         hdrMode: PhotoHDRMode = .standard,
         showHistogram: Bool = true,
-        histogramMode: HistogramDisplayMode = .rgbOverlay
+        histogramMode: HistogramDisplayMode = .rgbOverlay,
+        rawDevelopMode: RAWDevelopMode = .cleanFilmic
     ) {
         self.formatMode = formatMode
         self.exportFormat = exportFormat
@@ -475,6 +503,7 @@ public struct CapturePipelineConfig: Codable, Equatable, Sendable {
         self.hdrMode = hdrMode
         self.showHistogram = showHistogram
         self.histogramMode = histogramMode
+        self.rawDevelopMode = rawDevelopMode
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -488,6 +517,7 @@ public struct CapturePipelineConfig: Codable, Equatable, Sendable {
         case hdrMode
         case showHistogram
         case histogramMode
+        case rawDevelopMode
     }
 
     public init(from decoder: Decoder) throws {
@@ -502,6 +532,7 @@ public struct CapturePipelineConfig: Codable, Equatable, Sendable {
         hdrMode = try c.decodeIfPresent(PhotoHDRMode.self, forKey: .hdrMode) ?? .standard
         showHistogram = try c.decodeIfPresent(Bool.self, forKey: .showHistogram) ?? true
         histogramMode = try c.decodeIfPresent(HistogramDisplayMode.self, forKey: .histogramMode) ?? .rgbOverlay
+        rawDevelopMode = try c.decodeIfPresent(RAWDevelopMode.self, forKey: .rawDevelopMode) ?? .cleanFilmic
     }
 }
 

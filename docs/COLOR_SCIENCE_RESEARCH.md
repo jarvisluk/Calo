@@ -74,3 +74,23 @@
 4. **为什么核心渲染用纯原生 Swift + Metal 而不是 Rust / Go**：
    - iOS 相机每帧 `CVPixelBuffer` 位于统一内存的 IOSurface 中，`Metal` 与 `Core Image` 可通过 `CVMetalTextureCache` 零拷贝直接由 Apple GPU 并行处理；若经 FFI 传入 Go（带 GC 运行时停顿）或 CPU 端 Rust，会引入昂贵的像素缓冲拷贝且吞吐远低于 GPU Shader。
    - Swift 6 的 `SIMD`（`simd_float3` / `simd_float3x3`）计算 `33³ = 35,937` 个 LUT 节点在 Release 模式下仅需数毫秒，完全无需外部 FFI 即可获得原生极速响应。
+
+---
+
+## 6. 线性 RAW 单遍 EDR 解码、Pre-LUT 软肩调理与光学 HDR 白心保护
+
+### 6.1 实测审计发现的旧版 RAW 管线缺陷
+在 `extendedLinearDisplayP3` (`RGBAf`) 下对旧版 `decodeRAWImage` 执行 Core Image 实测审计后发现四项可量化问题：
+1. **`CIRAWFilter.boostShadowAmount = 0.0` 误设压黑暗部**：Apple SDK `CIRAWFilter.h` 明确规定 `boostShadowAmount` 范围 `0...2`，`1.0` 为中性、`< 1.0` 会主动压黑暗部；旧版在 Bayer RAW 设为 `0.0` 且叠加 `exposure = -0.18`，导致暗部与中灰被双重压沉。
+2. **`CIHighlightShadowAdjust(0.88 / 0.85)` 反向放大 `> 1.0` 线性高光并偏色**：在 `extendedLinearDisplayP3` 中，`highlightAmount = 0.88` 不仅压暗 `[0.35, 0.90]` 常规亮部与偏移饱和肤色/蓝天色相（如亮肤色 `(0.85, 0.58, 0.42)` 的 B 通道被压至 `0.387`），还会将 `> 1.0` 传感器高光呈多项式放大（`2.0 → 2.337`、`4.0 → 6.852`、`6.0 → 14.532`），进入 `[0, 1]` 3D LUT 后立即硬切。
+3. **双遍 DNG 解码与 ProRAW LTM 错位**：旧版在开启 HDR 时实例化两次 `CIRAWFilter`，且 ProRAW SDR (`0.65`) 与 HDR (`0.55`) 的 `localToneMapAmount` 不一致，使 `HDRReconstructProcessorKernel` 在常规亮部引入伪高光比率。
+4. **重复锐化与 `CubeLUTGenerator` `postMax > 1.0` 阶跃**：旧版开启 `CIRAWFilter.sharpnessAmount = 0.15` 且未归零 `contrastAmount` / `detailAmount`，与 `SpatialOpticalPipeline` 发生双重锐化；同时 `applyLinearHighlightProtection` 在 `postMax > 1.0` 处存在从 `1.0` 跌落至 `0.963` 的非连续跳变。
+
+### 6.2 升级方案与实测收益
+- **单遍 RAW EDR 解码 (`RAWDecodeProfile` + `decodeRAWBranches`)**：全格式归零 `sharpnessAmount / contrastAmount / detailAmount`，修复 `boostShadowAmount = 1.0`，按 EXIF ISO 对数曲线自适应 Bayer 彩噪抑制（ISO 100 `0.22` → ISO 3200+ `0.72`），固定 `extendedDynamicRangeAmount >= 1.0` 仅解码一次 DNG 并同时分叉 SDR 与 HDR，确保 ProRAW LTM 在双路严格一致；新增 `.cleanFilmic`（默认流派自适应洁净胶片解码）与 `.pureLinear`（零苹果全局/局部曲线的纯净线性底片模式）。
+- **Pre-LUT Metal/CPU 线性调理核 (`LinearRAWConditionerKernel`)**：
+  1. `< 0` 超 Display P3 色域沿等亮度射线软回缩至色域边界；
+  2. `[0.0, knee]`（默认 `0.80` 线性 ≈ `0.906` Display P3）100% 比特级直通，零暗部/肤色污染；
+  3. `> knee` 采用 $C^2$ 连续峰值守恒软肩 $M' = t_0 + h \cdot \frac{u}{(1 + u^{1.5})^{2/3}}$ 与过驱胶片白心去饱和，将 `1.0...6.0+` 传感器宽容度平顺带入 3D LUT（`1.0 → 0.9260` 线性 / `0.967` P3，`2.0 → 0.9914`，`4.0 → 0.9979`）；同时替换 `HDRPipelineHelper.toneMapToSDR` 的旧版回退路径。
+- **HDR 光学白心去饱和 (`HDRReconstructProcessorKernel`)**：在 `reconstructOpticalHDR` 与 `reconstructSyntheticHDR`（Metal GPU 与 CPU 回退同步）中，对 `peak > 1.0` 的 XDR 高光核心按 `0.42 * over / (over + 1.25)` 柔向发光白心收敛，消除高 headroom 荧光过饱和，同时保证 `<= 1.0` SDR 与黑白单色零改动。
+- **OKLab 肤色保护 (`CubeLUTGenerator.skinToneProtectionWeight` & `FujifilmPipelines`)**：对 OKLab 自然肤色区间（`h ≈ +40°~+65°`、中低彩度 `C ∈ [0.02, 0.15]`）施加色相偏移与 `colorChromeDensity` 阻尼保护，保持人像面色通透自然而不削弱中性灰或高饱和红/蓝的表现力。

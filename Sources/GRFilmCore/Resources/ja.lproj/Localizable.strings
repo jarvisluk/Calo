@@ -1,6 +1,8 @@
 "format.heif" = "HEIF";
 "format.proraw" = "Apple ProRAW";
 "format.bayer_raw" = "Bayer RAW";
+"raw_develop.clean_filmic" = "クリーンフィルム現像";
+"raw_develop.pure_linear" = "ピュアリニアネガ";
 
 "quality.speed" = "速度優先";
 "quality.balanced" = "バランス";

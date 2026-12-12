@@ -1,6 +1,8 @@
 "format.heif" = "HEIF";
 "format.proraw" = "Apple ProRAW";
 "format.bayer_raw" = "Bayer RAW";
+"raw_develop.clean_filmic" = "潔淨膠片解碼";
+"raw_develop.pure_linear" = "純淨線性底片";
 
 "quality.speed" = "速度";
 "quality.balanced" = "均衡";

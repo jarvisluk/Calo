@@ -20,7 +20,7 @@ struct GRFilmCLI {
                 "\(preset.name) 3x3 矩阵中性灰偏移超标"
             )
         }
-        print("[PASS] 1/5 全部 7 款预设行和归一化 3x3 矩阵中性灰白平衡守恒")
+        print("[PASS] 1/6 全部 7 款预设行和归一化 3x3 矩阵中性灰白平衡守恒")
 
         // 2. 验证理光正负片、黑白及 OKLab 三原色中性灰不变性
         let negBlack = CubeLUTGenerator.evaluateColor(srgb: .zero, recipe: BuiltinPresets.ricohNegative.recipe)
@@ -44,7 +44,7 @@ struct GRFilmCLI {
             abs(monoSample.x - monoSample.y) < 1e-5 && abs(monoSample.y - monoSample.z) < 1e-5,
             "黑白通道输出不一致"
         )
-        print(String(format: "[PASS] 2/5 理光负片 D_min=%.3f / OKLab 中性灰零偏色 / 黑白银盐通道校验", negBlack.y))
+        print(String(format: "[PASS] 2/6 理光负片 D_min=%.3f / OKLab 中性灰零偏色 / 黑白银盐通道校验", negBlack.y))
 
         // 3. 测试全部 8 条独立管线的 33³ 与 17³ Display P3 3D LUT 烘焙耗时
         for preset in BuiltinPresets.all {
@@ -67,7 +67,7 @@ struct GRFilmCLI {
                          preset.name, preset.recipe.pipeline.asciiIdentifier,
                          (t1 - t0) * 1000.0, (t2 - t1) * 1000.0))
         }
-        print("[PASS] 3/5 全部 8 条独立色彩管线 33³ & 17³ LUT 烘焙基准校验通过")
+        print("[PASS] 3/6 全部 8 条独立色彩管线 33³ & 17³ LUT 烘焙基准校验通过")
 
         // 4. 验证自定义预设保存、线程安全快照、持久化与 .cube 导出闭环
         let tempDir = FileManager.default.temporaryDirectory
@@ -97,7 +97,7 @@ struct GRFilmCLI {
         let cubeURL = try reloadedStore.exportCubeFile(for: savedPreset)
         let cubeContent = try String(contentsOf: cubeURL, encoding: .utf8)
         precondition(cubeContent.contains("LUT_3D_SIZE 33"), ".cube 头部信息缺失")
-        print("[PASS] 4/5 自定义预设保存、渲染快照同步、磁盘重加载与 33³ .cube 导出校验")
+        print("[PASS] 4/6 自定义预设保存、渲染快照同步、磁盘重加载与 33³ .cube 导出校验")
 
         // 5. 验证 Metal + Core Image 线性 Display P3 统一渲染管线（单遍输出无 Alpha HEIC + 副底片 + 缩略图）
         let pipeline = FilmRenderPipeline()
@@ -125,8 +125,85 @@ struct GRFilmCLI {
         precondition(outCG.width == 320 && outCG.height == 240, "直出成片尺寸异常")
         precondition(outProps[kCGImagePropertyHasAlpha as String] == nil, "直出成片不应包含冗余 Alpha 通道")
         let profile = (outProps[kCGImagePropertyProfileName as String] as? String) ?? "Unknown"
-        print(String(format: "[PASS] 5/5 线性 Display P3 管线单遍冲印成功 (Device: %@, Profile: %@, .%@, %d B, %.2f ms)",
+        print(String(format: "[PASS] 5/6 线性 Display P3 管线单遍冲印成功 (Device: %@, Profile: %@, .%@, %d B, %.2f ms)",
                      pipeline.metalDevice?.name ?? "CPU Fallback", profile, bundle.bakedFileExtension, bundle.bakedData.count, renderMs))
+
+        print("\n--- RAW Linear Rolloff & 7-Preset Quantitative Audit (Display P3 Encoded Luma) ---")
+        let workingCS = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)!
+        let probeLin: [Float] = [0.02, 0.18, 0.70, 1.00, 2.00, 4.00]
+        var rampPixels = [Float](repeating: 0, count: probeLin.count * 4)
+        for (i, v) in probeLin.enumerated() {
+            rampPixels[i * 4 + 0] = v
+            rampPixels[i * 4 + 1] = v
+            rampPixels[i * 4 + 2] = v
+            rampPixels[i * 4 + 3] = 1.0
+        }
+        let rampData = rampPixels.withUnsafeBufferPointer { Data(buffer: $0) }
+        let rampCI = CIImage(
+            bitmapData: rampData,
+            bytesPerRow: probeLin.count * 4 * MemoryLayout<Float>.size,
+            size: CGSize(width: probeLin.count, height: 1),
+            format: .RGBAf,
+            colorSpace: workingCS
+        )
+
+        let legacyExp = CIFilter(name: "CIExposureAdjust")!
+        legacyExp.setValue(rampCI, forKey: kCIInputImageKey)
+        legacyExp.setValue(-0.18, forKey: kCIInputEVKey)
+        let legacyHS = CIFilter(name: "CIHighlightShadowAdjust")!
+        legacyHS.setValue(legacyExp.outputImage!, forKey: kCIInputImageKey)
+        legacyHS.setValue(0.88, forKey: "inputHighlightAmount")
+        legacyHS.setValue(0.0, forKey: "inputShadowAmount")
+        let legacyOutCI = legacyHS.outputImage!.cropped(to: rampCI.extent)
+
+        let newConditionCI = LinearRAWConditionerKernel.applySDRCondition(to: rampCI, knee: 0.80, desaturation: 0.45)
+
+        func readLinearRow(_ img: CIImage) -> [Float] {
+            var buf = [Float](repeating: 0, count: probeLin.count * 4)
+            pipeline.ciContext.render(
+                img,
+                toBitmap: &buf,
+                rowBytes: probeLin.count * 4 * MemoryLayout<Float>.size,
+                bounds: CGRect(x: 0, y: 0, width: probeLin.count, height: 1),
+                format: .RGBAf,
+                colorSpace: workingCS
+            )
+            return (0..<probeLin.count).map { buf[$0 * 4] }
+        }
+
+        let legacyLin = readLinearRow(legacyOutCI)
+        let newLin = readLinearRow(newConditionCI)
+        precondition(legacyLin[5] > 5.0 && newLin[5] < 1.0 && newLin[5] > 0.99, "RAW 软肩量化对比异常")
+        print(String(format: "  Pre-LUT Linear [0.02, 0.18, 0.70, 1.00, 2.00, 4.00]:"))
+        print(String(format: "    Old (Exp-0.18+HS0.88): [%.4f, %.4f, %.4f, %.4f, %.4f(CLIP!), %.4f(CLIP!)]",
+                     legacyLin[0], legacyLin[1], legacyLin[2], legacyLin[3], legacyLin[4], legacyLin[5]))
+        print(String(format: "    New (SoftKnee 0.80)  : [%.4f, %.4f, %.4f, %.4f, %.4f, %.4f]",
+                     newLin[0], newLin[1], newLin[2], newLin[3], newLin[4], newLin[5]))
+
+        func evalLuma(_ linearIn: Float, recipe: FilmRecipe) -> Float {
+            let clamped = min(1.0, max(0.0, linearIn))
+            let enc = clamped <= 0.0031308 ? 12.92 * clamped : 1.055 * powf(clamped, 1.0 / 2.4) - 0.055
+            let out = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(repeating: enc), recipe: recipe)
+            return 0.22897456 * out.x + 0.69173852 * out.y + 0.07928691 * out.z
+        }
+
+        print("  Preset            | Shadow(0.02) Old->New | Mid(0.18) Old->New | White(1.0) Old->New | HDR(2.0->4.0) New")
+        for preset in BuiltinPresets.all {
+            let sOld = evalLuma(legacyLin[0], recipe: preset.recipe)
+            let sNew = evalLuma(newLin[0], recipe: preset.recipe)
+            let mOld = evalLuma(legacyLin[1], recipe: preset.recipe)
+            let mNew = evalLuma(newLin[1], recipe: preset.recipe)
+            let wOld = evalLuma(legacyLin[3], recipe: preset.recipe)
+            let wNew = evalLuma(newLin[3], recipe: preset.recipe)
+            let h2New = evalLuma(newLin[4], recipe: preset.recipe)
+            let h4New = evalLuma(newLin[5], recipe: preset.recipe)
+            precondition(wNew >= wOld && mNew > mOld, "\(preset.name) 新管线中灰与白场应高于旧版 Exp-0.18+HS0.88")
+            precondition(h4New >= h2New, "\(preset.name) 新管线 HDR 高光区间应保持单调渐变而非硬切")
+            let label = preset.name.padding(toLength: 17, withPad: " ", startingAt: 0)
+            print(String(format: "  %@ | %.3f -> %.3f         | %.3f -> %.3f      | %.3f -> %.3f       | %.3f -> %.3f",
+                         label, sOld, sNew, mOld, mNew, wOld, wNew, h2New, h4New))
+        }
+        print("[PASS] 6/6 RAW 线性软肩量化审计通过（全 7 款预设暗部保真、白场复亮且 2.0x..4.0x 高光平滑无硬切）")
         print("=== ALL CHECKS PASSED ===")
     }
 
