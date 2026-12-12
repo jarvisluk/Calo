@@ -254,10 +254,13 @@ public struct PhotoDetailedInfo: Equatable, Sendable {
     public var formattedHeading: String? {
         guard let deg = headingDegrees, deg.isFinite else { return nil }
         let norm = ((deg.truncatingRemainder(dividingBy: 360.0)) + 360.0).truncatingRemainder(dividingBy: 360.0)
-        let sectors = ["北", "东北", "东", "东南", "南", "西南", "西", "西北"]
+        let sectorKeys = [
+            "compass.n", "compass.ne", "compass.e", "compass.se",
+            "compass.s", "compass.sw", "compass.w", "compass.nw"
+        ]
         let idx = Int(((norm + 22.5) / 45.0).rounded(.down)) % 8
-        let northRef = (headingIsTrueNorth ?? true) ? "真北" : "磁北"
-        return String(format: "%.0f° %@ (%@)", norm, sectors[idx], northRef)
+        let northRef = CoreL10n.tr((headingIsTrueNorth ?? true) ? "compass.true_north" : "compass.mag_north")
+        return String(format: "%.0f° %@ (%@)", norm, CoreL10n.tr(sectorKeys[idx]), northRef)
     }
 
     public var shortColorProfileName: String? {
@@ -273,12 +276,17 @@ public struct PhotoDetailedInfo: Equatable, Sendable {
         return name
     }
 
-    /// 从支持完整 UTF-8 的 IPTC/TIFF Caption 中提取中文变焦超采策略说明（如 `1.5× 48MP→12MP 真超采样`）
+    /// 从支持完整 UTF-8 的 IPTC/TIFF Caption 中提取变焦超采策略说明
     public var zoomStrategyFromCaption: String? {
         guard let caption, !caption.isEmpty else { return nil }
+        let tokens = [
+            "Super", "Native", "Crop", "Standard", "Linear", "MetalFX", "RAW",
+            "超", "原生", "裁切", "标准", "標準", "変焦", "變焦",
+            "ネイティブ", "クロップ", "ズーム", "リニア"
+        ]
         for part in caption.components(separatedBy: " · ") {
             let trimmed = part.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.contains("×") && (trimmed.contains("超") || trimmed.contains("原生") || trimmed.contains("裁切") || trimmed.contains("MetalFX") || trimmed.hasSuffix("×")) {
+            if trimmed.contains("×") && (tokens.contains(where: { trimmed.contains($0) }) || trimmed.hasSuffix("×")) {
                 return trimmed
             }
         }
@@ -454,23 +462,23 @@ public enum PhotoFileInspector {
 
         let wbMode: String? = {
             guard let rawWB = intValue(exif[kCGImagePropertyExifWhiteBalance as String]) else { return nil }
-            return rawWB == 0 ? "自动" : "手动"
+            return CoreL10n.tr(rawWB == 0 ? "exif.wb_auto" : "exif.wb_manual")
         }()
 
         let flashDesc: String? = {
             guard let rawFlash = intValue(exif[kCGImagePropertyExifFlash as String]) else { return nil }
-            return (rawFlash & 0x1) != 0 ? "已闪光" : "未闪光"
+            return CoreL10n.tr((rawFlash & 0x1) != 0 ? "exif.flash_fired" : "exif.flash_off")
         }()
 
         let meteringDesc: String? = {
             guard let mode = intValue(exif[kCGImagePropertyExifMeteringMode as String]) else { return nil }
             switch mode {
-            case 1: return "平均测光"
-            case 2: return "中央重点测光"
-            case 3: return "点测光"
-            case 4: return "多点测光"
-            case 5: return "评价测光"
-            case 6: return "局部测光"
+            case 1: return CoreL10n.tr("exif.metering_average")
+            case 2: return CoreL10n.tr("exif.metering_center")
+            case 3: return CoreL10n.tr("exif.metering_spot")
+            case 4: return CoreL10n.tr("exif.metering_multispot")
+            case 5: return CoreL10n.tr("exif.metering_pattern")
+            case 6: return CoreL10n.tr("exif.metering_partial")
             default: return nil
             }
         }()

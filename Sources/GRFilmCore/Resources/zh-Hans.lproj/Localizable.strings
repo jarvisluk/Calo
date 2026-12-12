@@ -1,0 +1,75 @@
+"format.heif" = "HEIF";
+"format.proraw" = "Apple ProRAW";
+"format.bayer_raw" = "Bayer RAW";
+
+"quality.speed" = "速度";
+"quality.balanced" = "均衡";
+"quality.quality" = "画质";
+
+"vf_stab.off" = "关闭";
+"vf_stab.standard" = "开启";
+
+"supersample.12mp" = "12MP 超采";
+"supersample.crop" = "22MP 裁切";
+
+"zoom.native_1x" = "1× 原生 (12MP)";
+"zoom.bayer_metalfx" = "%@ RAW · MetalFX";
+"zoom.bayer_linear" = "%@ RAW · 线性超分";
+"zoom.bayer_crop" = "%@ RAW 裁切";
+"zoom.standard" = "%@ 标准变焦";
+"zoom.native_2x" = "2× 原生 (12MP)";
+"zoom.48mp_2x_crop" = "2× 48MP 无损裁切";
+"zoom.48mp_center" = "%@ 48MP 超分";
+"zoom.48mp_12mp" = "%@ 48MP→12MP 超采";
+"zoom.48mp_highres" = "%@ 48MP 裁切 (22MP)";
+"zoom.lowlight_metalfx" = "%@ 暗光 MetalFX";
+"zoom.lowlight_linear" = "%@ 暗光超分";
+"zoom.metalfx" = "%@ MetalFX 超分";
+"zoom.linear" = "%@ 线性超分";
+
+"telemetry.ois_auto" = "自动";
+"telemetry.locating" = "定位中…";
+
+"split.neutral" = "中性 0%";
+"split.red" = "暖红";
+"split.amber" = "暖琥珀";
+"split.yellow" = "暖黄";
+"split.green" = "翠绿";
+"split.cyan" = "冷青";
+"split.blue" = "钴蓝";
+"split.violet" = "紫罗兰";
+"split.magenta" = "洋红";
+
+"compass.n" = "北";
+"compass.ne" = "东北";
+"compass.e" = "东";
+"compass.se" = "东南";
+"compass.s" = "南";
+"compass.sw" = "西南";
+"compass.w" = "西";
+"compass.nw" = "西北";
+"compass.true_north" = "真北";
+"compass.mag_north" = "磁北";
+
+"exif.wb_auto" = "自动";
+"exif.wb_manual" = "手动";
+"exif.flash_fired" = "已闪光";
+"exif.flash_off" = "未闪光";
+"exif.metering_average" = "平均测光";
+"exif.metering_center" = "中央重点测光";
+"exif.metering_spot" = "点测光";
+"exif.metering_multispot" = "多点测光";
+"exif.metering_pattern" = "评价测光";
+"exif.metering_partial" = "局部测光";
+
+"preset.neutral.name" = "原色";
+"preset.neutral.subtitle" = "标准 Display P3 原色";
+"preset.ricoh_positive.subtitle" = "理光正片 · 通透高密度";
+"preset.ricoh_negative.subtitle" = "理光负片 · 柔和微暖";
+"preset.ricoh_hibw.subtitle" = "理光高反差黑白";
+"preset.fuji_classic_chrome.subtitle" = "富士经典正片 · 纪实青灰";
+"preset.fuji_classic_neg.subtitle" = "富士经典负片 · 暖铜青翠";
+"preset.kodak_portra400.subtitle" = "柯达人像 · 温润肤色";
+"preset.kodak_kodachrome64.subtitle" = "柯达反转 · 浓郁暖金";
+"preset.custom_subtitle" = "自定义预设";
+"preset.default_name_fmt" = "预设 %d";

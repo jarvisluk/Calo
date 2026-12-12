@@ -242,24 +242,24 @@ public enum SplitToneWheelMapper {
         return SIMD2<Float>(strength * cosf(angle), strength * sinf(angle))
     }
 
-    /// 返回友好的中文色相角度与强度读数（如 "暖金 42%"、"冷青 35%"）
+    /// 返回本地化的色相角度与强度读数（如 "Amber 42%" / "暖琥珀 42%"）
     public static func describe(tint: SIMD3<Float>) -> String {
         let pt = wheelPoint(fromRGBTint: tint)
         let strength = min(1.0, hypotf(pt.x, pt.y))
-        guard strength > 0.02 else { return "中性 0%" }
+        guard strength > 0.02 else { return CoreL10n.tr("split.neutral") }
         var deg = atan2f(pt.y, pt.x) * 180.0 / .pi
         if deg < 0 { deg += 360.0 }
-        let name: String
+        let key: String
         switch deg {
-        case 0..<25, 335...360: name = "暖红"
-        case 25..<65:           name = "暖琥珀"
-        case 65..<105:          name = "暖黄"
-        case 105..<155:         name = "翠绿"
-        case 155..<205:         name = "冷青"
-        case 205..<255:         name = "钴蓝"
-        case 255..<295:         name = "紫罗兰"
-        default:                name = "洋红"
+        case 0..<25, 335...360: key = "split.red"
+        case 25..<65:           key = "split.amber"
+        case 65..<105:          key = "split.yellow"
+        case 105..<155:         key = "split.green"
+        case 155..<205:         key = "split.cyan"
+        case 205..<255:         key = "split.blue"
+        case 255..<295:         key = "split.violet"
+        default:                key = "split.magenta"
         }
-        return String(format: "%@ %.0f%%", name, strength * 100.0)
+        return String(format: "%@ %.0f%%", CoreL10n.tr(key), strength * 100.0)
     }
 }

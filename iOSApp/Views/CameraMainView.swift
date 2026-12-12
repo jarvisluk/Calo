@@ -6,19 +6,33 @@ import UIKit
 import simd
 import GRFilmCore
 
-/// 主界面第一级直调参数项（统一单排圆环拨盘：亮度 / 白点 / 黑点 / 高光 / 暗部 / 对比 / 饱和 / 白平衡 / 分离）
+/// 主界面一级调色参数项（亮度 / 白点 / 黑点 / 高光 / 暗部 / 对比 / 饱和 / 白平衡 / 分离）
 private enum PrimaryCameraControl: String, CaseIterable, Identifiable {
-    case brightness   = "亮度"
-    case whitePoint   = "白点"
-    case blackPoint   = "黑点"
-    case highlights   = "高光"
-    case shadows      = "暗部"
-    case contrast     = "对比"
-    case saturation   = "饱和"
-    case whiteBalance = "白平衡"
-    case splitToning  = "分离"
+    case brightness
+    case whitePoint
+    case blackPoint
+    case highlights
+    case shadows
+    case contrast
+    case saturation
+    case whiteBalance
+    case splitToning
 
     var id: String { rawValue }
+
+    var localizedTitle: String {
+        switch self {
+        case .brightness:   return L10n.tr("ctrl.exposure")
+        case .whitePoint:   return L10n.tr("ctrl.white_point")
+        case .blackPoint:   return L10n.tr("ctrl.black_point")
+        case .highlights:   return L10n.tr("ctrl.highlights")
+        case .shadows:      return L10n.tr("ctrl.shadows")
+        case .contrast:     return L10n.tr("ctrl.contrast")
+        case .saturation:   return L10n.tr("ctrl.saturation")
+        case .whiteBalance: return L10n.tr("ctrl.white_balance")
+        case .splitToning:  return L10n.tr("ctrl.split_tone")
+        }
+    }
 
     var symbol: String {
         switch self {
@@ -29,7 +43,7 @@ private enum PrimaryCameraControl: String, CaseIterable, Identifiable {
         case .shadows:      return "moon"
         case .contrast:     return "circle.lefthalf.filled"
         case .saturation:   return "drop.halffull"
-        case .whiteBalance: return "square.grid.3x3"
+        case .whiteBalance: return "thermometer.medium"
         case .splitToning:  return "circle.hexagongrid"
         }
     }
@@ -39,27 +53,30 @@ private enum PrimaryCameraControl: String, CaseIterable, Identifiable {
     }
 }
 
-/// 原生苹果风格拍摄主界面：
-/// - 顶部纯黑极简居中图标栏（闪光灯 / 格式 / 实时 EV / 九宫格 / 更多设置与超采·GPS·遥测）
-/// - 无遮挡 4:3 取景窗：底层取景手势与上层 HUD 严格分层（点按对焦 + 上下拖动小太阳快调曝光 + 双指捏合无极变焦 + 长按原片对比）
-/// - 焦段区支持 1× / 1.5× / 2× 快捷切档、单手横拖无极变焦刻度尺与 48MP 超分采样一键开关
-/// - 下方纯黑两段式操控：统一一级参数圆环拨盘 + 双击复位精密标尺 -> 单行三列原生快门甲板（圆形相册 | 双环物理快门 | 二级胶片预设）
+/// 现代原生 iOS 相机主界面：
+/// - 顶部原生三区极简工具栏（闪光灯 + EV | 居中融合式格式·分辨率胶囊 | 九宫格 + 独立设置子页面）
+/// - 完整无裁切 4:3 Display P3 实时取景窗（底层手势与上层 HUD 严格分层，支持点按对焦、上下滑曝光、捏合变焦与长按原片对比）
+/// - 紧贴取景窗下方的一级直调区：9 项参数胶囊条 + 内嵌单行精密标尺（1D 参数零遮挡实时滑调；2D 白平衡/分离色调按需在取景窗底缘展开，消除画面与操控区间的大块黑边）
+/// - 二级胶片滤镜预设库：右下角原生滤镜钮一键展开半屏 `PresetPickerSheet`（长按快捷切档）
 public struct CameraMainView: View {
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @Bindable var camera: CameraSessionManager
 
     @ScaledMetric(relativeTo: .subheadline) private var topBarMinHeight: CGFloat = 44
-    @ScaledMetric(relativeTo: .body) private var lowerDeckReserve: CGFloat = 224
-    @ScaledMetric(relativeTo: .subheadline) private var valueReadoutMinWidth: CGFloat = 62
+    @ScaledMetric(relativeTo: .body) private var lowerDeckReserve: CGFloat = 190
+    @ScaledMetric(relativeTo: .subheadline) private var valueReadoutMinWidth: CGFloat = 58
     @ScaledMetric(relativeTo: .title3) private var galleryThumbSize: CGFloat = 48
     @ScaledMetric(relativeTo: .body) private var shutterOuterSize: CGFloat = 74
     @ScaledMetric(relativeTo: .body) private var shutterInnerSize: CGFloat = 60
-    @ScaledMetric(relativeTo: .body) private var wbPadHeight: CGFloat = 136
-    @ScaledMetric(relativeTo: .body) private var splitWheelDiameter: CGFloat = 104
+    @ScaledMetric(relativeTo: .footnote) private var wbRowSideWidth: CGFloat = 52
+    @ScaledMetric(relativeTo: .body) private var splitWheelDiameter: CGFloat = 98
 
     @State private var selectedControl: PrimaryCameraControl = .brightness
     @State private var isTwoDPanelExpanded: Bool = false
+    @State private var isShowingSettings = false
     @State private var isShowingPresetSheet = false
     @State private var isShowingGallery = false
     @State private var isShowingPhotoLabFromPresets = false
@@ -70,6 +87,17 @@ public struct CameraMainView: View {
     @State private var focusReticlePoint: CGPoint?
     @State private var focusAnimationID = UUID()
     @State private var focusDismissTask: Task<Void, Never>?
+    @State private var spotWBReticlePoint: CGPoint?
+    @State private var spotWBReticleLabel: String?
+    @State private var spotWBReticleColor: Color?
+    @State private var spotWBReticleIsWarning: Bool = false
+    @State private var spotWBReticleID = UUID()
+    @State private var spotWBDismissTask: Task<Void, Never>?
+    @State private var isDraggingSpotWB: Bool = false
+    @State private var isSpotWhiteBalanceTapMode: Bool = false
+    @State private var lastSpotWBSampleTime: CFAbsoluteTime = 0
+    @State private var lastSpotWBSamplePoint: CGPoint?
+    @State private var lastSpotWBKelvinBucket: Int?
     @State private var isDraggingViewfinderExposure: Bool = false
     @State private var dragStartExposureBias: Float = 0.0
     @State private var lastExposureTickBucket: Int = 0
@@ -78,14 +106,20 @@ public struct CameraMainView: View {
     @State private var pinchStartZoomFactor: CGFloat = 1.0
     @State private var lastPinchLogBucket: Int = 0
     @State private var lastPinchDetentAnchor: CGFloat?
+    @State private var lastPinchNormT: CGFloat?
     @State private var isZoomRulerVisible: Bool = false
     @State private var isDraggingZoomBar: Bool = false
     @State private var zoomBarDragStartZoom: CGFloat = 1.0
+    @State private var zoomBarDragStartOffsetX: CGFloat = 0.0
     @State private var zoomRulerDismissTask: Task<Void, Never>?
     @State private var shutterFlashOpacity: Double = 0.0
 
     public init(camera: CameraSessionManager) {
         self.camera = camera
+    }
+
+    private var hasNonNeutralPreset: Bool {
+        !camera.presetStore.isUsingNeutralBaseline
     }
 
     private var hasAnyLiveAdjustment: Bool {
@@ -94,15 +128,23 @@ public struct CameraMainView: View {
             || camera.presetStore.hasLiveRecipeModifications
     }
 
-    private var hasNonNeutralPreset: Bool {
-        !camera.presetStore.isUsingNeutralBaseline
+    /// 白平衡双条面板是否正覆盖于取景窗底缘
+    private var isWhiteBalancePanelOpen: Bool {
+        isTwoDPanelExpanded && selectedControl == .whiteBalance
+    }
+
+    /// 是否处于显式「点按/立即拖动取白点」吸管模式（未开启时，单点画面收起白平衡面板，长按拖动画面仍可直接取白点）
+    private var isWhiteBalanceSpotPickerActive: Bool {
+        isWhiteBalancePanelOpen && isSpotWhiteBalanceTapMode
     }
 
     public var body: some View {
         GeometryReader { proxy in
             let viewfinderWidth = proxy.size.width
-            let resolvedTopBarHeight = min(52, max(44, topBarMinHeight))
-            let clampedReserve = min(proxy.size.height * 0.44, max(218, lowerDeckReserve))
+            let resolvedTopBarHeight = min(50, max(44, topBarMinHeight))
+            // 底部操控区（44pt 参数胶囊 + 44pt 标尺 + 74pt 快门 + 紧凑间距 ≈ 186~192pt）
+            // 在 iPhone 16/17 / Pro / Air / Pro Max 全系机型上均可保证 100% 无裁切 4:3 取景窗，同时零黑边空隙
+            let clampedReserve = min(proxy.size.height * 0.36, max(186, lowerDeckReserve))
             let maxAvailableVFHeight = max(240, proxy.size.height - resolvedTopBarHeight - clampedReserve)
             let viewfinderHeight = min(viewfinderWidth * (4.0 / 3.0), maxAvailableVFHeight)
             let viewfinderSize = CGSize(width: viewfinderWidth, height: viewfinderHeight)
@@ -117,15 +159,15 @@ public struct CameraMainView: View {
                 .allowsHitTesting(false)
 
                 VStack(spacing: 0) {
-                    // 1. 顶部纯黑极简工具栏（每项均满足 iOS HIG 44×44pt 最小触控热区）
-                    appleTopBar
+                    // 1. 顶部现代原生极简工具栏（每项严格满足 ≥ 44×44pt 触控热区）
+                    nativeTopBar
                         .frame(minHeight: resolvedTopBarHeight)
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, 10)
                         .padding(.bottom, 4)
 
-                    // 2. 无遮挡 4:3 Display P3 实时取景窗（底层画面手势与上层 HUD 按钮严格分层，绝不互相拦截）
+                    // 2. 完整无裁切 4:3 Display P3 实时取景窗（底层手势与上层 HUD 严格分层）
                     ZStack {
-                        // Layer 0：画面渲染与取景手势捕获层（位于焦段按钮与悬浮面板之下）
+                        // Layer 0：画面渲染与取景手势捕获层
                         ZStack {
                             Color.black
 
@@ -140,9 +182,16 @@ public struct CameraMainView: View {
                                         .onEnded { value in
                                             guard !camera.isHoldingOriginalBypass,
                                                   !isDraggingViewfinderExposure,
-                                                  !isPinchingZoom else { return }
+                                                  !isPinchingZoom,
+                                                  !isDraggingSpotWB,
+                                                  !isWhiteBalanceSpotPickerActive else { return }
+                                            // 点击画面优先收起所有覆盖在取景窗上的浮层面板（白平衡 / 分离色调 / 无极变焦标尺）
+                                            if dismissViewfinderOverlaysIfNeeded() {
+                                                return
+                                            }
                                             triggerTapToFocus(at: value.location, in: viewfinderSize)
-                                        }
+                                        },
+                                    including: isWhiteBalanceSpotPickerActive ? .none : .all
                                 )
                                 .simultaneousGesture(
                                     MagnifyGesture()
@@ -154,20 +203,60 @@ public struct CameraMainView: View {
                                         }
                                 )
                                 .simultaneousGesture(
+                                    DragGesture(minimumDistance: 0)
+                                        .onChanged { drag in
+                                            guard isWhiteBalanceSpotPickerActive, !isPinchingZoom else { return }
+                                            handleSpotWhiteBalanceDragChanged(drag.location, in: viewfinderSize)
+                                        }
+                                        .onEnded { drag in
+                                            guard isDraggingSpotWB else { return }
+                                            handleSpotWhiteBalanceDragEnded(drag.location, in: viewfinderSize)
+                                        },
+                                    including: isWhiteBalanceSpotPickerActive ? .all : .none
+                                )
+                                .simultaneousGesture(
+                                    LongPressGesture(minimumDuration: 0.28, maximumDistance: 14)
+                                        .sequenced(before: DragGesture(minimumDistance: 0))
+                                        .onChanged { value in
+                                            guard isWhiteBalancePanelOpen,
+                                                  !isWhiteBalanceSpotPickerActive,
+                                                  !isPinchingZoom else { return }
+                                            if case .second(true, let drag?) = value {
+                                                handleSpotWhiteBalanceDragChanged(drag.location, in: viewfinderSize)
+                                            }
+                                        }
+                                        .onEnded { value in
+                                            guard isDraggingSpotWB else { return }
+                                            if case .second(true, let drag?) = value {
+                                                handleSpotWhiteBalanceDragEnded(drag.location, in: viewfinderSize)
+                                            } else if let lastPt = spotWBReticlePoint {
+                                                handleSpotWhiteBalanceDragEnded(lastPt, in: viewfinderSize)
+                                            } else {
+                                                isDraggingSpotWB = false
+                                            }
+                                        },
+                                    including: (isWhiteBalancePanelOpen && !isWhiteBalanceSpotPickerActive) ? .all : .none
+                                )
+                                .simultaneousGesture(
                                     DragGesture(minimumDistance: 10)
                                         .onChanged { drag in
-                                            guard !isPinchingZoom else { return }
+                                            guard !isPinchingZoom,
+                                                  !isWhiteBalancePanelOpen,
+                                                  !isDraggingSpotWB else { return }
                                             handleViewfinderDragChanged(drag, in: viewfinderSize)
                                         }
                                         .onEnded { _ in
                                             handleViewfinderDragEnded()
-                                        }
+                                        },
+                                    including: isWhiteBalancePanelOpen ? .none : .all
                                 )
                                 .simultaneousGesture(
                                     LongPressGesture(minimumDuration: 0.35, maximumDistance: 10)
                                         .sequenced(before: DragGesture(minimumDistance: 0))
                                         .onChanged { value in
-                                            guard !isDraggingViewfinderExposure, !isPinchingZoom else { return }
+                                            guard !isDraggingViewfinderExposure,
+                                                  !isPinchingZoom,
+                                                  !isWhiteBalancePanelOpen else { return }
                                             if case .second(true, _) = value {
                                                 if !camera.isHoldingOriginalBypass {
                                                     withAnimation(.easeInOut(duration: 0.14)) {
@@ -184,23 +273,26 @@ public struct CameraMainView: View {
                                                 }
                                                 Haptics.tick()
                                             }
-                                        }
+                                        },
+                                    including: isWhiteBalancePanelOpen ? .none : .all
                                 )
                         }
 
-                        // Layer 1：非交互视觉反馈层（权限提示、九宫格、对焦框 + 原生小太阳曝光轨、快门黑闪）
+                        // Layer 1：非交互视觉反馈层（权限提示、九宫格、对焦框 + 小太阳曝光轨、快门黑闪）
                         if !camera.cameraAuthorized || !camera.hasReceivedFirstFrame {
                             if camera.permissionErrorMessage != nil || !camera.cameraAuthorized {
                                 ContentUnavailableView {
-                                    Label(camera.permissionErrorMessage == nil ? "相机启动中" : "需要相机权限",
-                                          systemImage: "camera.fill")
+                                    Label(
+                                        L10n.tr(camera.permissionErrorMessage == nil ? "camera.starting" : "camera.unavailable"),
+                                        systemImage: "camera.fill"
+                                    )
                                 } description: {
                                     if let message = camera.permissionErrorMessage {
                                         Text(message)
                                     }
                                 } actions: {
-                                    if camera.permissionErrorMessage != nil {
-                                        Button("前往系统设置") {
+                                    if !camera.cameraAuthorized && camera.permissionErrorMessage != nil {
+                                        Button(L10n.tr("common.open_settings")) {
                                             Haptics.tap()
                                             openAppSystemSettings()
                                         }
@@ -236,26 +328,42 @@ public struct CameraMainView: View {
                             .allowsHitTesting(false)
                         }
 
+                        if let wbPt = spotWBReticlePoint {
+                            let labelClampedX = min(viewfinderWidth - 78, max(78, wbPt.x))
+                            SpotWhiteBalanceReticle(
+                                sampledColor: spotWBReticleColor,
+                                statusLabel: spotWBReticleLabel,
+                                isWarning: spotWBReticleIsWarning,
+                                isDragging: isDraggingSpotWB,
+                                labelBelow: wbPt.y < 92,
+                                labelXOffset: labelClampedX - wbPt.x
+                            )
+                            .id(spotWBReticleID)
+                            .position(x: wbPt.x, y: wbPt.y)
+                            .transaction { if isDraggingSpotWB { $0.animation = nil } }
+                            .allowsHitTesting(false)
+                        }
+
                         Color.black
                             .opacity(shutterFlashOpacity)
                             .allowsHitTesting(false)
 
-                        // Layer 2：交互式 HUD 控件层（位于手势层之上，焦段/超采/复位/2D 面板触控 100% 独立响应）
+                        // Layer 2：交互式 HUD 控件层（状态提示 + 焦段切换 / 按需展开的白平衡双条与分离色调双色轮面板）
                         VStack(spacing: 8) {
                             topViewfinderStatusBadges
 
                             Spacer()
 
                             if isTwoDPanelExpanded && selectedControl == .whiteBalance {
-                                floatingWhiteBalanceMatrixPanel
-                                    .padding(.horizontal, 14)
-                                    .padding(.bottom, 10)
-                                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                                floatingWhiteBalanceSurface
+                                    .padding(.horizontal, 12)
+                                    .padding(.bottom, 8)
+                                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                             } else if isTwoDPanelExpanded && selectedControl == .splitToning {
-                                floatingSplitToningPanel
-                                    .padding(.horizontal, 14)
-                                    .padding(.bottom, 10)
-                                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                                floatingSplitToningSurface
+                                    .padding(.horizontal, 12)
+                                    .padding(.bottom, 8)
+                                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
                             } else {
                                 zoomControlSlot
                                     .padding(.bottom, isZoomRulerVisible ? 10 : 12)
@@ -266,19 +374,19 @@ public struct CameraMainView: View {
                     .frame(width: viewfinderWidth, height: viewfinderHeight)
                     .clipped()
 
-                    Spacer(minLength: 8)
+                    // 3. 紧贴 4:3 取景窗下方的一级参数直调区（固定 8pt 间距，彻底消除画面下方大块黑边）
+                    nativePrimaryControlDeck
+                        .padding(.top, 8)
 
-                    // 3. 下方纯黑区第一段：统一一级参数圆环拨盘 + 双击复位精密刻度标尺
-                    applePrimaryControlDeck
-                        .padding(.bottom, 10)
+                    Spacer(minLength: 6)
 
-                    // 4. 下方纯黑区第二段：单行三列原生快门甲板（圆形相册 | 双环物理快门 | 二级胶片预设）
-                    appleBottomShutterDeck
+                    // 4. 底部原生三列快门甲板（圆角方相册 | 原生双环快门 | 二级胶片滤镜预设入口）
+                    nativeBottomShutterDeck
                         .padding(.horizontal, 28)
                         .padding(.bottom, max(6, proxy.safeAreaInsets.bottom > 0 ? 4 : 12))
                 }
             }
-            // 单屏取景 HUD 跟随系统常规字号缩放（xSmall ~ xxxLarge）；二级预设、相册、调色台保持全范围无障碍缩放
+            // 单屏取景 HUD 跟随系统常规字号缩放；二级预设、设置、相册、调色台保持全范围无障碍缩放
             .dynamicTypeSize(.xSmall ... .xxxLarge)
             .animation(.snappy(duration: 0.2), value: camera.saveFeedbackMessage)
             .animation(.snappy(duration: 0.2), value: hasAnyLiveAdjustment)
@@ -291,24 +399,55 @@ public struct CameraMainView: View {
         .statusBarHidden(true)
         .onAppear {
             camera.requestPermissionsAndStart()
+            updateIdleTimer()
         }
         .onDisappear {
             focusDismissTask?.cancel()
+            spotWBDismissTask?.cancel()
             zoomRulerDismissTask?.cancel()
+            UIApplication.shared.isIdleTimerDisabled = false
             camera.stopSession()
         }
+        .onChange(of: isWhiteBalancePanelOpen) { _, open in
+            if !open {
+                spotWBDismissTask?.cancel()
+                isSpotWhiteBalanceTapMode = false
+                isDraggingSpotWB = false
+                lastSpotWBSamplePoint = nil
+                lastSpotWBKelvinBucket = nil
+                spotWBReticlePoint = nil
+            }
+        }
+        .onChange(of: camera.isSessionRunning) { _, _ in
+            updateIdleTimer()
+        }
         .onChange(of: scenePhase) { _, newPhase in
-            let shouldPause = (newPhase != .active) || isShowingGallery || isShowingPhotoLabFromPresets
-            camera.setSessionPaused(shouldPause)
+            syncSessionPauseState(phase: newPhase)
         }
         .onChange(of: isShowingGallery) { _, showing in
-            camera.setSessionPaused(showing || isShowingPhotoLabFromPresets || scenePhase != .active)
+            syncSessionPauseState()
             if !showing {
                 camera.refreshLatestCapturePreviewFromStore()
             }
         }
-        .onChange(of: isShowingPhotoLabFromPresets) { _, showing in
-            camera.setSessionPaused(showing || isShowingGallery || scenePhase != .active)
+        .onChange(of: isShowingPhotoLabFromPresets) { _, _ in
+            syncSessionPauseState()
+        }
+        .onChange(of: isShowingSettings) { _, _ in
+            syncSessionPauseState()
+        }
+        .sheet(isPresented: $isShowingSettings) {
+            CameraSettingsSheetView(
+                camera: camera,
+                showGrid: $showGrid,
+                onOpenPresetLibrary: {
+                    isShowingPresetSheet = true
+                },
+                onOpenPhotoLab: {
+                    isShowingPhotoLabFromPresets = true
+                }
+            )
+            .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $isShowingPresetSheet) {
             PresetPickerSheet(
@@ -341,45 +480,89 @@ public struct CameraMainView: View {
                 initialPresetTitleOverride: camera.presetStore.hasLiveRecipeModifications ? camera.presetStore.activePreset.name : nil
             )
         }
-        .alert("存储为相机直出预设", isPresented: $isShowingQuickSaveAlert) {
-            TextField("预设名称（如：晴天暖调直出）", text: $quickSavePresetName)
-            Button("取消", role: .cancel) {
+        .alert(L10n.tr("camera.save_preset_title"), isPresented: $isShowingQuickSaveAlert) {
+            TextField(L10n.tr("camera.preset_name_placeholder"), text: $quickSavePresetName)
+            Button(L10n.tr("common.cancel"), role: .cancel) {
                 Haptics.tap()
             }
-            Button("存储并启用") {
+            Button(L10n.tr("common.save")) {
                 commitQuickSaveLivePreset()
             }
         } message: {
-            Text("保存后将烘焙为 Display P3 33³ 3D LUT 并设为当前直出预设。")
+            Text(L10n.tr("camera.save_preset_message"))
         }
     }
 
-    // MARK: - 1. 顶部纯黑极简工具栏（闪光灯 · 格式 · 48MP/24MP 超采 · EV · 九宫格 · 更多，每项均 ≥ 44×44pt）
-    private var appleTopBar: some View {
+    // MARK: - 1. 顶部现代原生三区工具栏（左侧：闪光灯 + EV | 中央：严格居中的格式·分辨率胶囊 | 右侧：九宫格 + 更多）
+    private var nativeTopBar: some View {
         let isRaw = camera.captureConfig.formatMode != .heif
         let isEVModified = abs(camera.exposureBias) >= 0.05
+        let isEVSelected = (selectedControl == .brightness && !isTwoDPanelExpanded)
         let superSamplingEnabled = camera.captureConfig.superSamplingZoomEnabled
+        let useCenteredOverlay = dynamicTypeSize <= .xxLarge
 
-        return HStack(spacing: 0) {
-            // 闪光灯
+        let leadingCluster = HStack(spacing: 2) {
             Button {
                 Haptics.tap()
                 camera.cycleFlashMode()
             } label: {
                 Image(systemName: flashSymbolName)
-                    .font(.title3.weight(.medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(camera.flashMode == .off ? .white : Color.appleCameraYellow)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(CameraPressButtonStyle(pressedScale: 0.90))
-            .accessibilityLabel("闪光灯")
+            .accessibilityLabel(L10n.tr("camera.flash"))
+            .accessibilityValue(flashAccessibilityValue)
 
-            Spacer(minLength: 2)
+            Button {
+                Haptics.tap()
+                isZoomRulerVisible = false
+                selectedControl = .brightness
+                isTwoDPanelExpanded = false
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "plusminus")
+                        .font(.subheadline.weight(.medium))
+                    if isEVModified {
+                        Text(String(format: "%+.1f", camera.exposureBias))
+                            .font(.caption.weight(.semibold))
+                            .fontDesign(.rounded)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+                .foregroundStyle((isEVModified || isEVSelected) ? Color.appleCameraYellow : .white)
+                .padding(.horizontal, isEVModified ? 8 : 0)
+                .padding(.vertical, isEVModified ? 5 : 0)
+                .background(
+                    Capsule()
+                        .fill(isEVModified ? Color.appleCameraYellow.opacity(0.16) : Color.clear)
+                )
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(CameraPressButtonStyle(pressedScale: 0.90))
+            .contextMenu {
+                if isEVModified {
+                    Button {
+                        Haptics.detent()
+                        camera.setExposureBias(0.0)
+                    } label: {
+                        Label(L10n.tr("camera.ev_reset_zero"), systemImage: "arrow.counterclockwise")
+                    }
+                }
+            }
+            .accessibilityLabel(L10n.tr("camera.ev"))
+            .accessibilityValue(formattedValue(for: .brightness))
+            .accessibilityAddTraits(isEVSelected ? .isSelected : [])
+        }
 
-            // 采集格式菜单（HEIF / ProRAW / RAW）
+        let centerSpecCapsule = HStack(spacing: 0) {
             Menu {
-                Section("照片采集格式") {
+                Section(L10n.tr("camera.format")) {
                     ForEach(CaptureFormatMode.allCases, id: \.self) { mode in
                         let supported = isFormatSupported(mode)
                         Button {
@@ -387,7 +570,7 @@ public struct CameraMainView: View {
                             camera.setCaptureFormat(mode)
                         } label: {
                             HStack {
-                                Text(supported ? mode.displayTitle : "\(mode.shortBadge)（当前机型不支持）")
+                                Text(supported ? mode.displayTitle : L10n.fmt("camera.format_unsupported_fmt", mode.shortBadge))
                                 if camera.captureConfig.formatMode == mode {
                                     Image(systemName: "checkmark")
                                 }
@@ -398,63 +581,53 @@ public struct CameraMainView: View {
                 }
             } label: {
                 Text(camera.captureConfig.formatMode.shortBadge)
-                    .font(.footnote.weight(.bold))
+                    .font(.caption.weight(.semibold))
                     .fontDesign(.rounded)
                     .lineLimit(1)
                     .fixedSize()
-                    .foregroundStyle(isRaw ? Color.appleCameraYellow : .white)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(
-                                isRaw ? Color.appleCameraYellow.opacity(0.65) : Color.white.opacity(0.32),
-                                lineWidth: 1.0
-                            )
-                    )
+                    .foregroundStyle(isRaw ? Color.appleCameraYellow : .white.opacity(0.92))
+                    .contentTransition(.identity)
+                    .transaction { $0.animation = nil }
+                    .padding(.leading, 12)
+                    .padding(.trailing, 9)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel("照片采集格式")
+            .accessibilityLabel(L10n.tr("camera.format"))
+            .accessibilityValue(camera.captureConfig.formatMode.shortBadge)
 
-            Spacer(minLength: 2)
+            Rectangle()
+                .fill(Color(uiColor: .separator))
+                .frame(width: 0.5, height: 14)
 
-            // 变焦超分采样分辨率开关（48MP 超采 / 24MP 标准；轻点即切，长按可切换输出策略）
             Button {
                 Haptics.tap()
                 camera.toggleSuperSamplingZoom()
             } label: {
                 Text(superSamplingEnabled ? "48MP" : "24MP")
-                    .font(.footnote.weight(.bold))
+                    .font(.caption.weight(.semibold))
                     .fontDesign(.rounded)
                     .monospacedDigit()
                     .lineLimit(1)
                     .fixedSize()
-                    .foregroundStyle(superSamplingEnabled ? Color.appleCameraYellow : .white.opacity(0.84))
+                    .foregroundStyle(superSamplingEnabled ? Color.appleCameraYellow : .white.opacity(0.76))
                     .contentTransition(.identity)
                     .transaction { $0.animation = nil }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(
-                                superSamplingEnabled ? Color.appleCameraYellow.opacity(0.65) : Color.white.opacity(0.30),
-                                lineWidth: 1.0
-                            )
-                    )
+                    .padding(.leading, 9)
+                    .padding(.trailing, 12)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(CameraPressButtonStyle(pressedScale: 0.90))
+            .buttonStyle(CameraPressButtonStyle(pressedScale: 0.92))
             .contextMenu {
-                Section("变焦超分采样（48MP / 24MP）") {
+                Section(L10n.tr("camera.super_res")) {
                     Button {
                         Haptics.tap()
                         camera.setSuperSamplingZoomEnabled(true)
                     } label: {
                         HStack {
-                            Text("48MP 超分采样（开启）")
+                            Text(L10n.tr("camera.super_res_48mp"))
                             if superSamplingEnabled {
                                 Image(systemName: "checkmark")
                             }
@@ -466,7 +639,7 @@ public struct CameraMainView: View {
                         camera.setSuperSamplingZoomEnabled(false)
                     } label: {
                         HStack {
-                            Text("24MP 标准变焦（关闭超采）")
+                            Text(L10n.tr("camera.standard_24mp"))
                             if !superSamplingEnabled {
                                 Image(systemName: "checkmark")
                             }
@@ -474,7 +647,7 @@ public struct CameraMainView: View {
                     }
                 }
 
-                Section("48MP 超采输出模式") {
+                Section(L10n.tr("camera.output_1_5x")) {
                     ForEach(SuperSamplingOutputMode.allCases, id: \.self) { mode in
                         Button {
                             Haptics.tap()
@@ -491,172 +664,72 @@ public struct CameraMainView: View {
                     }
                 }
             }
-            .accessibilityLabel(superSamplingEnabled ? "48MP 超分采样已开启，轻点切换至 24MP" : "24MP 标准模式，轻点开启 48MP 超分采样")
+            .accessibilityLabel(L10n.tr("camera.super_res"))
+            .accessibilityValue(L10n.tr(superSamplingEnabled ? "camera.48mp_on_a11y" : "camera.24mp_a11y"))
+        }
+        .background(
+            Capsule()
+                .fill(Color(uiColor: .tertiarySystemFill))
+                .frame(height: 30)
+        )
 
-            Spacer(minLength: 2)
-
-            // 原生双行 EV 指示器（点击快速切到亮度标尺）
-            Button {
-                Haptics.tap()
-                selectedControl = .brightness
-                isTwoDPanelExpanded = false
-            } label: {
-                VStack(spacing: 0) {
-                    Text(String(format: isEVModified ? "%+.1f" : "0.0", camera.exposureBias))
-                        .font(.footnote.weight(.bold))
-                        .fontDesign(.rounded)
-                        .monospacedDigit()
-                    Text("EV")
-                        .font(.caption2.weight(.semibold))
-                        .fontDesign(.rounded)
-                        .foregroundStyle(isEVModified ? Color.appleCameraYellow : .white.opacity(0.72))
-                }
-                .foregroundStyle(isEVModified ? Color.appleCameraYellow : .white)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(CameraPressButtonStyle(pressedScale: 0.90))
-            .accessibilityLabel("曝光补偿")
-
-            Spacer(minLength: 2)
-
-            // 九宫格开关
+        let trailingCluster = HStack(spacing: 2) {
             Button {
                 Haptics.tap()
                 showGrid.toggle()
             } label: {
                 Image(systemName: "grid")
-                    .font(.title3.weight(.medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(showGrid ? Color.appleCameraYellow : .white)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(CameraPressButtonStyle(pressedScale: 0.90))
-            .accessibilityLabel(showGrid ? "隐藏九宫格" : "显示九宫格")
+            .accessibilityLabel(L10n.tr("camera.grid"))
+            .accessibilityValue(L10n.tr(showGrid ? "common.on" : "common.off"))
+            .accessibilityAddTraits(showGrid ? .isSelected : [])
 
-            Spacer(minLength: 2)
-
-            // 更多拍摄设置菜单（变焦超采 / 画质 / 防抖 / EXIF GPS / 完整硬件遥测）
-            Menu {
-                Section("变焦超分采样（1.5× / 2×）") {
-                    Button {
-                        Haptics.tap()
-                        camera.toggleSuperSamplingZoom()
-                    } label: {
-                        HStack {
-                            Text("开启 48MP 变焦超分采样")
-                            if camera.captureConfig.superSamplingZoomEnabled {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                    }
-
-                    ForEach(SuperSamplingOutputMode.allCases, id: \.self) { mode in
-                        Button {
-                            Haptics.tap()
-                            camera.setSuperSamplingOutputMode(mode)
-                        } label: {
-                            HStack {
-                                Text(mode.displayTitle)
-                                if camera.captureConfig.superSamplingOutputMode == mode {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                        .disabled(!camera.captureConfig.superSamplingZoomEnabled)
-                    }
-                }
-
-                Section("拍摄画质优先级") {
-                    ForEach(PhotoQualityMode.allCases, id: \.self) { mode in
-                        Button {
-                            Haptics.tap()
-                            camera.setPhotoQuality(mode)
-                        } label: {
-                            HStack {
-                                Text(mode.displayTitle)
-                                if camera.captureConfig.qualityMode == mode {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Section("取景器视频流防抖") {
-                    ForEach(ViewfinderStabilizationMode.allCases, id: \.self) { mode in
-                        Button {
-                            Haptics.tap()
-                            camera.setViewfinderStabilization(mode)
-                        } label: {
-                            HStack {
-                                Text(mode.displayTitle)
-                                if camera.captureConfig.viewfinderStabilization == mode {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Section("元数据与位置信息") {
-                    Button {
-                        Haptics.tap()
-                        camera.toggleEmbedLocationMetadata()
-                    } label: {
-                        HStack {
-                            Text("写入拍摄位置（EXIF GPS）")
-                            if camera.captureConfig.embedLocationMetadata {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                    }
-                }
-
-                Section("管线与硬件遥测") {
-                    Text("预设: \(camera.presetStore.activePreset.name)")
-                    Text("色域: \(camera.telemetry.activeColorSpaceDescription)")
-                    Text("分辨率: \(camera.telemetry.activePhotoResolutionDescription)")
-                    Text("48MP / 原生 2×: \(camera.telemetry.supports48MPSensor ? "48MP✓" : "12MP") · \(camera.telemetry.supportsHardware2xNative ? "2×原生✓" : (camera.telemetry.supportsMetalFXSuperRes ? "MetalFX✓" : "软件"))")
-                    Text("变焦管线: \(camera.telemetry.activeZoomStrategyDescription)")
-                    Text("最近采样: \(camera.telemetry.lastCapturedDimensionsDescription)")
-                    Text("地理位置: \(camera.telemetry.locationStatusDescription)")
-                    Text("光学防抖: \(camera.telemetry.lastPhotoOISStatusDescription)")
-                    Text("相册权限: \(camera.photoLibraryAuthorized ? "已授权" : "未授权")")
-                    if camera.captureConfig.embedLocationMetadata && !camera.locationAuthorized {
-                        Button {
-                            Haptics.tap()
-                            openAppSystemSettings()
-                        } label: {
-                            Label("前往设置开启定位权限", systemImage: "location")
-                        }
-                    }
-                    if !camera.photoLibraryAuthorized {
-                        Button {
-                            Haptics.tap()
-                            openAppSystemSettings()
-                        } label: {
-                            Label("前往设置开启相册权限", systemImage: "gear")
-                        }
-                    }
-                }
+            Button {
+                Haptics.tap()
+                isShowingSettings = true
             } label: {
                 Image(systemName: "ellipsis.circle")
-                    .font(.title3.weight(.medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(.white)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("更多拍摄设置")
+            .buttonStyle(CameraPressButtonStyle(pressedScale: 0.90))
+            .accessibilityLabel(L10n.tr("camera.settings"))
+        }
+
+        return Group {
+            if useCenteredOverlay {
+                HStack(spacing: 4) {
+                    leadingCluster
+                    Spacer(minLength: 4)
+                    trailingCluster
+                }
+                .overlay(alignment: .center) {
+                    centerSpecCapsule
+                }
+            } else {
+                HStack(spacing: 4) {
+                    leadingCluster
+                    Spacer(minLength: 4)
+                    centerSpecCapsule
+                    Spacer(minLength: 4)
+                    trailingCluster
+                }
+            }
         }
     }
 
-    // MARK: - 取景窗顶部轻提示（无玻璃态高对比度暗色承托，避免遮挡与泛白）
+    // MARK: - 取景窗顶部轻提示（无预设时保持留白；仅在原片对比、保存反馈或套用滤镜预设时显示）
     @ViewBuilder
     private var topViewfinderStatusBadges: some View {
         if camera.isHoldingOriginalBypass {
-            Text("原片")
+            Text(L10n.tr("common.original"))
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 14)
@@ -678,7 +751,7 @@ public struct CameraMainView: View {
                         Haptics.tap()
                         openAppSystemSettings()
                     } label: {
-                        Text("开启")
+                        Text(L10n.tr("common.enable"))
                             .font(.footnote.weight(.bold))
                             .foregroundStyle(.black)
                             .padding(.horizontal, 10)
@@ -693,13 +766,26 @@ public struct CameraMainView: View {
             .viewfinderScrimSurface(in: Capsule(), opacity: 0.78)
             .frame(minHeight: 44)
             .transition(.move(edge: .top).combined(with: .opacity))
+        } else if isWhiteBalanceSpotPickerActive && !isDraggingSpotWB {
+            HStack(spacing: 6) {
+                Image(systemName: "eyedropper")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.appleCameraYellow)
+                Text(L10n.tr("camera.spot_wb_hint"))
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.white)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .viewfinderScrimSurface(in: Capsule(), opacity: 0.72)
+            .transition(.opacity)
         } else if hasNonNeutralPreset {
             Button {
                 Haptics.tap()
                 isShowingPresetSheet = true
             } label: {
                 HStack(spacing: 6) {
-                    Text(camera.presetStore.activePreset.name)
+                    Text(L10n.presetDisplayName(camera.presetStore.activePreset.name))
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
@@ -707,22 +793,22 @@ public struct CameraMainView: View {
                     if camera.presetStore.hasLiveRecipeModifications {
                         Circle()
                             .fill(Color.appleCameraYellow)
-                            .frame(width: 6, height: 6)
+                            .frame(width: 5, height: 5)
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
                 .viewfinderScrimSurface(in: Capsule(), opacity: 0.68)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(CameraPressButtonStyle(pressedScale: 0.94))
-            .accessibilityLabel("当前胶片预设 \(camera.presetStore.activePreset.name)，轻点切换")
+            .accessibilityLabel(L10n.fmt("camera.preset_current_fmt", L10n.presetDisplayName(camera.presetStore.activePreset.name)))
             .transition(.opacity)
         }
     }
 
-    // MARK: - 2. 持久焦段容器（无玻璃态高对比度暗色胶囊 + 稳定按钮身份防文字消失 + 44pt 触控热区）
+    // MARK: - 2. 取景窗底部焦段控制（收起态显示 1× / 1.5 / 2 胶囊 + 可选全局复位，横拖或捏合展开对数变焦标尺）
     private var zoomControlSlot: some View {
         ZStack {
             if isZoomRulerVisible {
@@ -743,11 +829,18 @@ public struct CameraMainView: View {
                 )
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
-                .viewfinderScrimSurface(in: RoundedRectangle(cornerRadius: 18, style: .continuous), opacity: 0.78)
+                .viewfinderScrimSurface(in: RoundedRectangle(cornerRadius: 18, style: .continuous), opacity: 0.80)
                 .padding(.horizontal, 16)
                 .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .bottom)))
             } else {
                 HStack(spacing: 8) {
+                    // 对称占位，确保出现右侧全局复位按钮时，焦段胶囊仍严格锁定画面中轴
+                    if hasAnyLiveAdjustment {
+                        Color.clear
+                            .frame(width: 44, height: 1)
+                            .allowsHitTesting(false)
+                    }
+
                     minimalZoomSwitcher
 
                     if hasAnyLiveAdjustment {
@@ -764,29 +857,34 @@ public struct CameraMainView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(CameraPressButtonStyle(pressedScale: 0.92))
-                        .accessibilityLabel("复位全部现场参数")
+                        .accessibilityLabel(L10n.tr("camera.reset_all"))
                         .transition(.opacity.combined(with: .scale(scale: 0.9)))
                     }
                 }
                 .transition(.opacity)
             }
         }
-        // 在收起态焦段栏上左右横拖时由持久外层接管，提高阈值避免轻点焦段误触发拖尺
+        // 在收起态焦段栏上左右横拖时展开连续变焦标尺（使用 .global 坐标系避免展开展宽导致位移瞬间跳变）
         .simultaneousGesture(
-            DragGesture(minimumDistance: 16)
+            DragGesture(minimumDistance: 10, coordinateSpace: .global)
                 .onChanged { drag in
                     if !isDraggingZoomBar {
                         guard !isZoomRulerVisible,
-                              abs(drag.translation.width) > abs(drag.translation.height) * 1.4 else { return }
+                              abs(drag.translation.width) > abs(drag.translation.height) * 1.35 else { return }
                         isDraggingZoomBar = true
                         zoomBarDragStartZoom = camera.currentZoomFactor
-                        lastPinchLogBucket = Int((log(Double(max(0.5, camera.currentZoomFactor))) * 18.0).rounded())
-                        lastPinchDetentAnchor = nil
+                        zoomBarDragStartOffsetX = drag.translation.width
+                        let startT = normalizedZoomProgress(for: camera.currentZoomFactor)
+                        lastPinchNormT = startT
+                        lastPinchLogBucket = Int((startT * 40.0).rounded())
+                        lastPinchDetentAnchor = nearestZoomAnchor(forNormalizedT: startT, radius: 0.026)
                         zoomRulerDismissTask?.cancel()
                         isZoomRulerVisible = true
+                        Haptics.prepareZoomDial()
                         Haptics.soft()
                     }
-                    let ratio = Double(drag.translation.width / 220.0)
+                    let effectiveDx = drag.translation.width - zoomBarDragStartOffsetX
+                    let ratio = Double(effectiveDx / 250.0)
                     let minZ = camera.minZoomFactor
                     let maxZ = camera.maxZoomFactor
                     let spanRatio = Double(max(minZ + 0.01, maxZ) / max(0.5, minZ))
@@ -797,7 +895,8 @@ public struct CameraMainView: View {
                     guard isDraggingZoomBar else { return }
                     isDraggingZoomBar = false
                     lastPinchDetentAnchor = nil
-                    scheduleZoomRulerDismiss(afterSeconds: 1.5)
+                    lastPinchNormT = nil
+                    scheduleZoomRulerDismiss(afterSeconds: 1.6)
                 }
         )
     }
@@ -812,10 +911,16 @@ public struct CameraMainView: View {
                     let shortNum = opt.label.replacingOccurrences(of: "×", with: "")
                     let displayText = isSelected ? opt.label : shortNum
 
-                    // 单一稳定 Button 身份（杜绝 if/else 拆建按钮 + 玻璃态导致的切换文字消失）
+                    // 单一稳定 Button 身份 + 关闭文字过渡动画，杜绝快速切档时文字闪烁或消失；再次轻点当前焦段可直接展开无极变焦标尺
                     Button {
-                        Haptics.tap()
-                        camera.setZoomFactor(opt.zoomFactor, animated: true)
+                        if isSelected {
+                            Haptics.soft()
+                            isZoomRulerVisible = true
+                            scheduleZoomRulerDismiss(afterSeconds: 3.0)
+                        } else {
+                            Haptics.tap()
+                            camera.setZoomFactor(opt.zoomFactor, animated: true)
+                        }
                     } label: {
                         Text(displayText)
                             .font(isSelected ? .subheadline.weight(.bold) : .footnote.weight(.semibold))
@@ -826,24 +931,17 @@ public struct CameraMainView: View {
                             .foregroundStyle(isSelected ? Color.appleCameraYellow : Color.white.opacity(0.92))
                             .contentTransition(.identity)
                             .transaction { $0.animation = nil }
-                            .frame(minWidth: 42, minHeight: 38)
+                            .frame(minWidth: 40, minHeight: 36)
                             .padding(.horizontal, isSelected ? 4 : 0)
                             .background(
                                 Capsule()
                                     .fill(isSelected ? Color(white: 0.22, opacity: 0.94) : Color.clear)
                             )
-                            .overlay(
-                                Capsule()
-                                    .strokeBorder(
-                                        isSelected ? Color.appleCameraYellow.opacity(0.45) : Color.clear,
-                                        lineWidth: 0.75
-                                    )
-                            )
                             .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(CameraPressButtonStyle(pressedScale: 0.92))
-                    .accessibilityLabel("切换倍率 \(opt.label)")
+                    .accessibilityLabel(L10n.fmt("camera.zoom_switch_fmt", opt.label))
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
@@ -851,12 +949,12 @@ public struct CameraMainView: View {
             .background(
                 Capsule()
                     .fill(Color.black.opacity(0.58))
-                    .frame(height: 44)
+                    .frame(height: 42)
             )
             .overlay(
                 Capsule()
-                    .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5)
-                    .frame(height: 44)
+                    .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
+                    .frame(height: 42)
             )
 
             if matchedPreset == nil {
@@ -876,157 +974,148 @@ public struct CameraMainView: View {
                         .transaction { $0.animation = nil }
                         .padding(.horizontal, 12)
                         .frame(minWidth: 44, minHeight: 38)
-                        .viewfinderScrimSurface(in: Capsule(), opacity: 0.72, borderOpacity: 0.24)
+                        .viewfinderScrimSurface(in: Capsule(), opacity: 0.72, borderOpacity: 0.22)
                         .frame(minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(CameraPressButtonStyle(pressedScale: 0.94))
-                .accessibilityLabel("当前倍率 \(ZoomSuperSamplingPlan.formatZoomLabel(camera.currentZoomFactor))，轻点展开变焦标尺")
+                .accessibilityLabel(L10n.fmt("camera.zoom_ruler_a11y_fmt", ZoomSuperSamplingPlan.formatZoomLabel(camera.currentZoomFactor)))
             }
         }
     }
 
-    // MARK: - 3. 临时悬浮的 2D 白平衡矩阵面板（无玻璃态中性暗房底，杜绝画面色彩折射干扰判断）
-    private var floatingWhiteBalanceMatrixPanel: some View {
-        VStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Text("白平衡")
-                    .font(.headline)
-                    .foregroundStyle(.white)
+    // MARK: - 3. 浮现于取景窗底缘的扩展操控面板（白平衡双条：色温 + 色调 / 分离色调双色轮）
+    private var floatingWhiteBalanceSurface: some View {
+        let sideWidth = min(72, max(50, wbRowSideWidth))
+        let isManualWB = !camera.isAutoWhiteBalance
+        let isTempModified = isManualWB && abs(camera.whiteBalanceTemperature - 5200.0) >= 50.0
+        let isTintModified = isManualWB && abs(camera.whiteBalanceTint) >= 1.0
 
-                Text(wbSummaryString)
-                    .font(.subheadline.weight(.medium))
-                    .fontDesign(.rounded)
-                    .monospacedDigit()
-                    .foregroundStyle(camera.isAutoWhiteBalance ? .white.opacity(0.76) : Color.appleCameraYellow)
+        return VStack(spacing: 4) {
+            HStack(spacing: 10) {
+                Text(L10n.tr("camera.wb_temp"))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.86))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .frame(width: sideWidth, alignment: .leading)
 
-                Spacer()
+                PrecisionRulerSlider(
+                    value: Binding(
+                        get: { camera.whiteBalanceTemperature },
+                        set: { nextTemp in
+                            clearSpotWhiteBalanceReticle()
+                            camera.setManualWhiteBalance(temperature: nextTemp)
+                        }
+                    ),
+                    range: 2500.0...8500.0,
+                    baseline: 5200.0,
+                    accentGradient: [
+                        Color(red: 0.34, green: 0.68, blue: 1.0).opacity(0.85),
+                        Color.white.opacity(0.55),
+                        Color(red: 1.0, green: 0.72, blue: 0.28).opacity(0.88)
+                    ],
+                    showsActiveHighlight: isManualWB,
+                    onDoubleTapReset: {
+                        clearSpotWhiteBalanceReticle()
+                        camera.setManualWhiteBalance(temperature: 5200.0)
+                    }
+                )
+                .accessibilityLabel(L10n.tr("camera.wb_temp"))
+                .accessibilityValue(wbTemperatureLabel)
 
                 Button {
-                    Haptics.tap()
-                    if camera.isAutoWhiteBalance {
-                        camera.setManualWhiteBalance(
-                            temperature: camera.whiteBalanceTemperature,
-                            tint: camera.whiteBalanceTint
-                        )
-                    } else {
-                        camera.setAutoWhiteBalance()
-                    }
+                    Haptics.detent()
+                    clearSpotWhiteBalanceReticle()
+                    camera.setManualWhiteBalance(temperature: 5200.0)
                 } label: {
-                    Text("自动")
+                    Text(wbTemperatureLabel)
                         .font(.footnote.weight(.semibold))
-                        .foregroundStyle(camera.isAutoWhiteBalance ? Color.black : Color.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(
-                            Capsule()
-                                .fill(camera.isAutoWhiteBalance ? Color.appleCameraYellow : Color.white.opacity(0.16))
-                        )
-                        .frame(minHeight: 44)
+                        .fontDesign(.rounded)
+                        .monospacedDigit()
+                        .foregroundStyle(isTempModified ? Color.appleCameraYellow : .white.opacity(0.78))
+                        .lineLimit(1)
+                        .frame(width: sideWidth, height: 44, alignment: .trailing)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(CameraPressButtonStyle(pressedScale: 0.94))
+                .accessibilityLabel(L10n.tr("camera.wb_reset_temp"))
+                .accessibilityValue(wbTemperatureLabel)
+            }
+            .frame(height: 44)
+
+            HStack(spacing: 10) {
+                Text(L10n.tr("camera.wb_tint"))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.86))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .frame(width: sideWidth, alignment: .leading)
+
+                PrecisionRulerSlider(
+                    value: Binding(
+                        get: { camera.whiteBalanceTint },
+                        set: { nextTint in
+                            clearSpotWhiteBalanceReticle()
+                            camera.setManualWhiteBalance(tint: nextTint)
+                        }
+                    ),
+                    range: -100.0...100.0,
+                    baseline: 0.0,
+                    accentGradient: [
+                        Color(red: 0.30, green: 0.84, blue: 0.50).opacity(0.85),
+                        Color.white.opacity(0.55),
+                        Color(red: 0.96, green: 0.40, blue: 0.78).opacity(0.85)
+                    ],
+                    showsActiveHighlight: isManualWB,
+                    onDoubleTapReset: {
+                        clearSpotWhiteBalanceReticle()
+                        camera.setManualWhiteBalance(tint: 0.0)
+                    }
+                )
+                .accessibilityLabel(L10n.tr("camera.wb_tint"))
+                .accessibilityValue(wbTintLabel)
 
                 Button {
-                    Haptics.soft()
-                    isTwoDPanelExpanded = false
+                    Haptics.detent()
+                    clearSpotWhiteBalanceReticle()
+                    camera.setManualWhiteBalance(tint: 0.0)
                 } label: {
-                    Image(systemName: "xmark")
-                        .font(.footnote.weight(.bold))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .frame(width: 34, height: 34)
-                        .background(Color.white.opacity(0.14), in: Circle())
-                        .frame(minWidth: 44, minHeight: 44)
+                    Text(wbTintLabel)
+                        .font(.footnote.weight(.semibold))
+                        .fontDesign(.rounded)
+                        .monospacedDigit()
+                        .foregroundStyle(isTintModified ? Color.appleCameraYellow : .white.opacity(0.78))
+                        .lineLimit(1)
+                        .frame(width: sideWidth, height: 44, alignment: .trailing)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(CameraPressButtonStyle(pressedScale: 0.92))
-                .accessibilityLabel("收起白平衡矩阵")
+                .buttonStyle(CameraPressButtonStyle(pressedScale: 0.94))
+                .accessibilityLabel(L10n.tr("camera.wb_reset_tint"))
+                .accessibilityValue(wbTintLabel)
             }
-
-            WhiteBalanceMatrixPad(
-                xValue: Binding(
-                    get: { camera.whiteBalanceTemperature },
-                    set: { camera.setManualWhiteBalance(temperature: $0) }
-                ),
-                yValue: Binding(
-                    get: { camera.whiteBalanceTint },
-                    set: { camera.setManualWhiteBalance(tint: $0) }
-                ),
-                xRange: 2500.0...8500.0,
-                yRange: -100.0...100.0,
-                baselineX: 5200.0,
-                baselineY: 0.0,
-                yTopIsMin: true,
-                isAutoIndicator: camera.isAutoWhiteBalance,
-                onDoubleTapReset: {
-                    camera.setAutoWhiteBalance()
-                }
-            )
-            .frame(height: min(172, max(116, wbPadHeight)))
+            .frame(height: 44)
         }
         .padding(.horizontal, 14)
-        .padding(.top, 8)
-        .padding(.bottom, 14)
-        .background(Color(white: 0.08, opacity: 0.90), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(.vertical, 8)
+        .background(Color(white: 0.08, opacity: 0.92), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5)
+                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
         )
     }
 
-    // MARK: - 4. 临时悬浮的 2D 色调分离双色轮面板（无玻璃态中性暗房底）
-    private var floatingSplitToningPanel: some View {
-        let clampedWheel = min(124, max(90, splitWheelDiameter))
+    private var floatingSplitToningSurface: some View {
+        let clampedWheel = min(116, max(86, splitWheelDiameter))
 
-        return VStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Text("色调分离")
-                    .font(.headline)
-                    .foregroundStyle(.white)
-
-                Spacer()
-
-                if isSplitToningModified {
-                    Button {
-                        Haptics.detent()
-                        resetSingleControl(.splitToning)
-                    } label: {
-                        Text("复位")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(Color.appleCameraYellow)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(Color.appleCameraYellow.opacity(0.16), in: Capsule())
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(CameraPressButtonStyle(pressedScale: 0.94))
-                }
-
-                Button {
-                    Haptics.soft()
-                    isTwoDPanelExpanded = false
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.footnote.weight(.bold))
-                        .foregroundStyle(.white.opacity(0.92))
-                        .frame(width: 34, height: 34)
-                        .background(Color.white.opacity(0.14), in: Circle())
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(CameraPressButtonStyle(pressedScale: 0.92))
-                .accessibilityLabel("收起色调分离")
-            }
-
+        return VStack(spacing: 8) {
             HStack(spacing: 24) {
                 ColorGradingWheel(
                     rgbTint: Binding(
                         get: { camera.presetStore.liveRecipe.shadowTint },
                         set: { val in camera.presetStore.updateLiveRecipe { $0.shadowTint = val } }
                     ),
-                    title: "暗部",
+                    title: L10n.tr("ctrl.shadows"),
                     diameter: clampedWheel
                 )
 
@@ -1035,13 +1124,13 @@ public struct CameraMainView: View {
                         get: { camera.presetStore.liveRecipe.highlightTint },
                         set: { val in camera.presetStore.updateLiveRecipe { $0.highlightTint = val } }
                     ),
-                    title: "高光",
+                    title: L10n.tr("ctrl.highlights"),
                     diameter: clampedWheel
                 )
             }
 
             HStack(spacing: 10) {
-                Text("平衡")
+                Text(L10n.tr("camera.split_balance"))
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(.white.opacity(0.76))
                     .fixedSize()
@@ -1054,40 +1143,42 @@ public struct CameraMainView: View {
                     range: 0.15...0.85,
                     baseline: camera.presetStore.activePreset.recipe.splitBalance
                 )
+                .accessibilityLabel(L10n.tr("camera.split_balance_a11y"))
 
-                Text(String(format: "%+.0f", (camera.presetStore.liveRecipe.splitBalance - 0.5) / 0.35 * 100.0))
+                Text(formattedPercent((camera.presetStore.liveRecipe.splitBalance - 0.5) / 0.35 * 100.0))
                     .font(.footnote.weight(.semibold))
                     .fontDesign(.rounded)
                     .monospacedDigit()
-                    .foregroundStyle(abs(camera.presetStore.liveRecipe.splitBalance - camera.presetStore.activePreset.recipe.splitBalance) > 0.01 ? Color.appleCameraYellow : .white.opacity(0.72))
-                    .fixedSize()
+                    .foregroundStyle(
+                        abs(camera.presetStore.liveRecipe.splitBalance - camera.presetStore.activePreset.recipe.splitBalance) > 0.01
+                            ? Color.appleCameraYellow
+                            : .white.opacity(0.72)
+                    )
+                    .frame(width: 38, alignment: .trailing)
             }
         }
         .padding(.horizontal, 14)
-        .padding(.top, 8)
-        .padding(.bottom, 12)
-        .background(Color(white: 0.08, opacity: 0.90), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(.vertical, 12)
+        .background(Color(white: 0.08, opacity: 0.92), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.16), lineWidth: 0.5)
+                .strokeBorder(Color.white.opacity(0.14), lineWidth: 0.5)
         )
     }
 
-    // MARK: - 5. 统一一级主操控台（纯黑区排布，永不挡住 4:3 取景窗）
-    private var applePrimaryControlDeck: some View {
-        VStack(spacing: 8) {
+    // MARK: - 4. 紧贴 4:3 取景窗下方的一级直调区（参数胶囊条 + 内嵌 44pt 标尺 / 2D 快捷操控行）
+    private var nativePrimaryControlDeck: some View {
+        VStack(spacing: 4) {
             ScrollViewReader { dialProxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(PrimaryCameraControl.allCases) { control in
-                            AppleCircularDialButton(
-                                title: control.rawValue,
-                                symbol: control.symbol,
-                                isSelected: selectedControl == control,
-                                isModified: isControlModified(control),
-                                normalizedDelta: normalizedDialDelta(for: control)
-                            ) {
+                            let isSelected = (selectedControl == control)
+                            let isModified = isControlModified(control)
+
+                            Button {
                                 Haptics.tap()
+                                isZoomRulerVisible = false
                                 if control.usesTwoDimensionalPanel {
                                     if selectedControl == control {
                                         isTwoDPanelExpanded.toggle()
@@ -1102,100 +1193,201 @@ public struct CameraMainView: View {
                                 withAnimation(.snappy(duration: 0.22)) {
                                     dialProxy.scrollTo(control, anchor: .center)
                                 }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: control.symbol)
+                                        .font(.footnote.weight(isSelected ? .semibold : .regular))
+                                        .symbolRenderingMode(.hierarchical)
+
+                                    Text(control.localizedTitle)
+                                        .font(.footnote.weight(isSelected ? .semibold : .medium))
+                                        .lineLimit(1)
+                                        .fixedSize()
+
+                                    if isModified {
+                                        Circle()
+                                            .fill(Color.appleCameraYellow)
+                                            .frame(width: 5, height: 5)
+                                    }
+                                }
+                                .foregroundStyle(
+                                    isSelected
+                                        ? Color.appleCameraYellow
+                                        : (isModified ? .white : .white.opacity(0.82))
+                                )
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(
+                                    Capsule()
+                                        .fill(isSelected ? Color.appleCameraYellow.opacity(0.18) : Color(uiColor: .tertiarySystemFill))
+                                )
+                                .overlay(
+                                    Capsule()
+                                        .strokeBorder(
+                                            isSelected
+                                                ? Color.appleCameraYellow.opacity(0.55)
+                                                : (isModified ? Color.white.opacity(0.24) : Color.white.opacity(0.08)),
+                                            lineWidth: isSelected ? 1.0 : 0.5
+                                        )
+                                )
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(CameraPressButtonStyle(pressedScale: 0.94))
+                            .contextMenu {
+                                if isModified {
+                                    Button(role: .destructive) {
+                                        Haptics.detent()
+                                        resetSingleControl(control)
+                                    } label: {
+                                        Label(L10n.fmt("camera.reset_single_fmt", control.localizedTitle), systemImage: "arrow.uturn.backward")
+                                    }
+                                }
+                                if camera.presetStore.hasLiveRecipeModifications {
+                                    Button {
+                                        Haptics.tap()
+                                        prepareQuickSaveAlert()
+                                    } label: {
+                                        Label(L10n.tr("camera.save_preset_ellipsis"), systemImage: "plus.circle")
+                                    }
+                                }
+                                if hasAnyLiveAdjustment {
+                                    Button(role: .destructive) {
+                                        Haptics.detent()
+                                        resetAllLiveAdjustments()
+                                    } label: {
+                                        Label(L10n.tr("camera.reset_all"), systemImage: "arrow.counterclockwise")
+                                    }
+                                }
+                            }
+                            .accessibilityLabel(control.localizedTitle)
+                            .accessibilityValue(accessibilityValue(for: control))
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
                             .id(control)
                         }
                     }
                     .padding(.horizontal, 14)
                 }
-            }
-
-            if selectedControl == .whiteBalance {
-                whiteBalanceQuickBar
-                    .padding(.horizontal, 16)
-            } else if selectedControl == .splitToning {
-                splitToningQuickBar
-                    .padding(.horizontal, 16)
-            } else {
-                HStack(spacing: 12) {
-                    Button {
-                        Haptics.detent()
-                        resetSingleControl(selectedControl)
-                    } label: {
-                        Text(formattedValue(for: selectedControl))
-                            .font(.subheadline.weight(.semibold))
-                            .fontDesign(.rounded)
-                            .monospacedDigit()
-                            .foregroundStyle(isControlModified(selectedControl) ? Color.appleCameraYellow : .white.opacity(0.82))
-                            .frame(minWidth: valueReadoutMinWidth, minHeight: 44, alignment: .leading)
-                            .contentShape(Rectangle())
-                            .fixedSize(horizontal: true, vertical: false)
-                    }
-                    .buttonStyle(CameraPressButtonStyle(pressedScale: 0.94))
-                    .accessibilityLabel("轻点复位\(selectedControl.rawValue)")
-
-                    PrecisionRulerSlider(
-                        value: binding(for: selectedControl),
-                        range: range(for: selectedControl),
-                        baseline: baselineValue(for: selectedControl)
-                    )
-                    .id(selectedControl)
-
-                    if camera.presetStore.hasLiveRecipeModifications {
-                        Button {
-                            Haptics.tap()
-                            prepareQuickSaveAlert()
-                        } label: {
-                            Text("存储")
-                                .font(.footnote.weight(.bold))
-                                .foregroundStyle(.black)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .background(Color.appleCameraYellow, in: Capsule())
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(CameraPressButtonStyle(pressedScale: 0.94))
-                    } else {
-                        Text(selectedControl.rawValue)
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(.white.opacity(0.68))
-                            .fixedSize()
+                .onChange(of: selectedControl) { _, newControl in
+                    withAnimation(.snappy(duration: 0.22)) {
+                        dialProxy.scrollTo(newControl, anchor: .center)
                     }
                 }
-                .padding(.horizontal, 16)
+            }
+            .frame(height: 44)
+
+            // 第二行（固定 44pt）：1D 精密刻度标尺（永不遮挡取景画面）或 2D 白平衡/分离色调快捷操作行
+            if selectedControl == .whiteBalance {
+                whiteBalanceInlineBar
+                    .padding(.horizontal, 16)
+            } else if selectedControl == .splitToning {
+                splitToningInlineBar
+                    .padding(.horizontal, 16)
+            } else {
+                oneDimensionalRulerRow
+                    .padding(.horizontal, 16)
             }
         }
     }
 
-    private var whiteBalanceQuickBar: some View {
-        HStack(spacing: 10) {
+    private var oneDimensionalRulerRow: some View {
+        let currentModified = isControlModified(selectedControl)
+        return HStack(spacing: 10) {
+            Button {
+                Haptics.detent()
+                resetSingleControl(selectedControl)
+            } label: {
+                Text(formattedValue(for: selectedControl))
+                    .font(.subheadline.weight(.semibold))
+                    .fontDesign(.rounded)
+                    .monospacedDigit()
+                    .foregroundStyle(currentModified ? Color.appleCameraYellow : .white.opacity(0.78))
+                    .frame(width: valueReadoutMinWidth, height: 44, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(CameraPressButtonStyle(pressedScale: 0.94))
+            .accessibilityLabel(L10n.fmt("camera.reset_single_fmt", selectedControl.localizedTitle))
+            .accessibilityValue(formattedValue(for: selectedControl))
+
+            PrecisionRulerSlider(
+                value: binding(for: selectedControl),
+                range: range(for: selectedControl),
+                baseline: baselineValue(for: selectedControl)
+            )
+            .id(selectedControl)
+            .accessibilityLabel(selectedControl.localizedTitle)
+            .accessibilityValue(formattedValue(for: selectedControl))
+
+            // 对称定宽留白：保证标尺宽度恒定不随数值变化伸缩，同时使零点刻度与快门严格居中对齐
+            Color.clear
+                .frame(width: valueReadoutMinWidth, height: 44)
+                .allowsHitTesting(false)
+        }
+        .frame(height: 44)
+    }
+
+    private var whiteBalanceInlineBar: some View {
+        HStack(spacing: 8) {
             Button {
                 Haptics.tap()
                 isTwoDPanelExpanded.toggle()
             } label: {
                 Label(
-                    isTwoDPanelExpanded ? "收起矩阵" : "白平衡矩阵",
-                    systemImage: isTwoDPanelExpanded ? "chevron.down" : "square.grid.3x3"
+                    L10n.tr(isTwoDPanelExpanded ? "common.hide" : "camera.wb_summary_temp_tint"),
+                    systemImage: isTwoDPanelExpanded ? "chevron.down" : "thermometer.medium"
                 )
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Color.white.opacity(0.14), in: Capsule())
+                .padding(.vertical, 7)
+                .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(CameraPressButtonStyle(pressedScale: 0.94))
+            .accessibilityLabel(L10n.tr("camera.wb_panel_toggle"))
 
             Text(wbSummaryString)
                 .font(.footnote.weight(.medium))
                 .fontDesign(.rounded)
                 .monospacedDigit()
-                .foregroundStyle(camera.isAutoWhiteBalance ? .white.opacity(0.76) : Color.appleCameraYellow)
+                .foregroundStyle(camera.isAutoWhiteBalance ? .white.opacity(0.72) : Color.appleCameraYellow)
                 .lineLimit(1)
+                .minimumScaleFactor(0.85)
 
             Spacer(minLength: 4)
+
+            Button {
+                Haptics.tap()
+                if !isTwoDPanelExpanded {
+                    isTwoDPanelExpanded = true
+                    isSpotWhiteBalanceTapMode = true
+                } else {
+                    isSpotWhiteBalanceTapMode.toggle()
+                }
+            } label: {
+                Image(systemName: "eyedropper")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(isWhiteBalanceSpotPickerActive ? Color.appleCameraYellow : .white.opacity(0.88))
+                    .frame(width: 34, height: 30)
+                    .background(
+                        Capsule()
+                            .fill(isWhiteBalanceSpotPickerActive ? Color.appleCameraYellow.opacity(0.18) : Color(uiColor: .tertiarySystemFill))
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(
+                                isWhiteBalanceSpotPickerActive ? Color.appleCameraYellow.opacity(0.55) : Color.clear,
+                                lineWidth: 0.75
+                            )
+                    )
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(CameraPressButtonStyle(pressedScale: 0.94))
+            .accessibilityLabel(L10n.tr("camera.spot_wb_toggle"))
+            .accessibilityValue(L10n.tr(isWhiteBalanceSpotPickerActive ? "common.on" : "common.off"))
+            .accessibilityAddTraits(isWhiteBalanceSpotPickerActive ? .isSelected : [])
 
             Button {
                 Haptics.tap()
@@ -1208,77 +1400,63 @@ public struct CameraMainView: View {
                     camera.setAutoWhiteBalance()
                 }
             } label: {
-                Text("自动")
+                Text(L10n.tr("common.auto"))
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(camera.isAutoWhiteBalance ? Color.black : Color.white)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
+                    .foregroundStyle(camera.isAutoWhiteBalance ? Color.appleCameraYellow : .white.opacity(0.88))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
                     .background(
                         Capsule()
-                            .fill(camera.isAutoWhiteBalance ? Color.appleCameraYellow : Color.white.opacity(0.14))
+                            .fill(camera.isAutoWhiteBalance ? Color.appleCameraYellow.opacity(0.18) : Color(uiColor: .tertiarySystemFill))
                     )
-                    .frame(minHeight: 44)
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(
+                                camera.isAutoWhiteBalance ? Color.appleCameraYellow.opacity(0.55) : Color.clear,
+                                lineWidth: 0.75
+                            )
+                    )
+                    .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
             .buttonStyle(CameraPressButtonStyle(pressedScale: 0.94))
         }
+        .frame(height: 44)
     }
 
-    private var splitToningQuickBar: some View {
-        HStack(spacing: 10) {
+    private var splitToningInlineBar: some View {
+        HStack(spacing: 8) {
             Button {
                 Haptics.tap()
                 isTwoDPanelExpanded.toggle()
             } label: {
                 Label(
-                    isTwoDPanelExpanded ? "收起色轮" : "色调分离",
+                    L10n.tr(isTwoDPanelExpanded ? "common.hide" : "ctrl.split_tone"),
                     systemImage: isTwoDPanelExpanded ? "chevron.down" : "circle.hexagongrid"
                 )
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.white)
                 .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Color.white.opacity(0.14), in: Capsule())
+                .padding(.vertical, 7)
+                .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(CameraPressButtonStyle(pressedScale: 0.94))
 
-            Text("暗 \(SplitToneWheelMapper.describe(tint: camera.presetStore.liveRecipe.shadowTint)) · 亮 \(SplitToneWheelMapper.describe(tint: camera.presetStore.liveRecipe.highlightTint))")
-                .font(.footnote.weight(.medium))
-                .fontDesign(.rounded)
-                .foregroundStyle(isSplitToningModified ? Color.appleCameraYellow : .white.opacity(0.74))
-                .lineLimit(1)
-
             Spacer(minLength: 4)
-
-            if camera.presetStore.hasLiveRecipeModifications {
-                Button {
-                    Haptics.tap()
-                    prepareQuickSaveAlert()
-                } label: {
-                    Text("存储")
-                        .font(.footnote.weight(.bold))
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(Color.appleCameraYellow, in: Capsule())
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(CameraPressButtonStyle(pressedScale: 0.94))
-            }
         }
+        .frame(height: 44)
     }
 
-    // MARK: - 6. 单行三列原生快门甲板（左右 48pt 等径圆形按钮 | 中央 74pt 双环物理快门）
-    private var appleBottomShutterDeck: some View {
+    // MARK: - 5. 底部原生三列快门甲板（圆角方相册 | 原生双环物理快门 | 二级胶片滤镜预设入口）
+    private var nativeBottomShutterDeck: some View {
         let thumbSize = min(56, max(48, galleryThumbSize))
         let outerRing = min(84, max(68, shutterOuterSize))
         let innerDisc = min(68, max(54, shutterInnerSize))
 
         return HStack {
-            // 左侧：圆形相册入口（点击看图与对已拍照片调色重冲）
+            // 左侧：原生圆角方形相册缩略图入口
             ZStack {
                 Button {
                     Haptics.tap()
@@ -1291,90 +1469,301 @@ public struct CameraMainView: View {
                                 .scaledToFill()
                         } else {
                             ZStack {
-                                Circle()
-                                    .fill(Color(white: 0.14))
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .fill(Color(uiColor: .secondarySystemFill))
                                 Image(systemName: "photo")
                                     .font(.title3.weight(.medium))
-                                    .foregroundStyle(.white.opacity(0.90))
+                                    .foregroundStyle(.white.opacity(0.88))
                             }
                         }
                     }
                     .frame(width: thumbSize, height: thumbSize)
-                    .clipShape(Circle())
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay(
-                        Circle()
-                            .strokeBorder(.white.opacity(0.22), lineWidth: 0.75)
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(.white.opacity(0.20), lineWidth: 0.75)
                     )
                 }
                 .buttonStyle(CameraPressButtonStyle(pressedScale: 0.92))
-                .accessibilityLabel(camera.lastGradedThumbnail == nil ? "打开相机胶卷" : "查看已拍照片")
+                .accessibilityLabel(L10n.tr(camera.lastGradedThumbnail == nil ? "camera.open_gallery" : "camera.view_photos"))
 
                 if camera.developingPhotoCount > 0 {
                     ProgressView()
                         .tint(.white)
                         .scaleEffect(0.75)
                         .frame(width: thumbSize, height: thumbSize)
-                        .background(.black.opacity(0.45), in: Circle())
+                        .background(.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .allowsHitTesting(false)
                 }
             }
 
             Spacer()
 
-            // 中央：原生双环纯白物理快门
+            // 中央：原生 Apple Camera 双环纯白快门（按下瞬间内圆阻尼微缩，外环稳固不动）
             Button {
                 triggerShutter()
             } label: {
-                ZStack {
-                    Circle()
-                        .fill(Color.white.opacity(0.14))
-                        .frame(width: outerRing, height: outerRing)
-                        .overlay(
-                            Circle()
-                                .strokeBorder(Color.white.opacity(0.35), lineWidth: 1.5)
-                        )
-
-                    Circle()
-                        .fill(Color.white)
-                        .frame(width: innerDisc, height: innerDisc)
-                        .scaleEffect(camera.isCapturingPhoto ? 0.86 : 1.0)
-                        .animation(.spring(duration: 0.16, bounce: 0.2), value: camera.isCapturingPhoto)
-                }
+                EmptyView()
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(
+                NativeShutterButtonStyle(
+                    outerSize: outerRing,
+                    innerSize: innerDisc,
+                    isCapturing: camera.isCapturingPhoto
+                )
+            )
             .disabled(!camera.isSessionRunning || camera.isCapturingPhoto)
             .opacity(camera.isSessionRunning ? 1.0 : 0.45)
-            .accessibilityLabel("拍照")
+            .accessibilityLabel(L10n.tr("camera.take_photo"))
 
             Spacer()
 
-            // 右侧：与左侧严格等径（48×48pt）的圆形胶片预设入口
+            // 右侧：二级胶片滤镜与预设库入口（轻点展开半屏抽屉，长按快捷直切）
             Button {
                 Haptics.tap()
                 isShowingPresetSheet = true
             } label: {
-                ZStack {
-                    Circle()
-                        .fill(Color(white: 0.14))
-                    Image(systemName: "camera.filters")
-                        .font(.title3.weight(.medium))
-                        .foregroundStyle(hasNonNeutralPreset ? Color.appleCameraYellow : Color.white.opacity(0.92))
+                ZStack(alignment: .topTrailing) {
+                    ZStack {
+                        Circle()
+                            .fill(Color(uiColor: .secondarySystemFill))
+                        Image(systemName: "camera.filters")
+                            .font(.title3.weight(.medium))
+                            .foregroundStyle(hasNonNeutralPreset ? Color.appleCameraYellow : Color.white.opacity(0.92))
+                    }
+                    .frame(width: thumbSize, height: thumbSize)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(
+                                hasNonNeutralPreset ? Color.appleCameraYellow.opacity(0.55) : Color.white.opacity(0.16),
+                                lineWidth: hasNonNeutralPreset ? 1.0 : 0.75
+                            )
+                    )
+
+                    if camera.presetStore.hasLiveRecipeModifications {
+                        Circle()
+                            .fill(Color.appleCameraYellow)
+                            .frame(width: 9, height: 9)
+                            .overlay(Circle().strokeBorder(Color.black, lineWidth: 1.5))
+                            .offset(x: -2, y: 2)
+                    }
                 }
-                .frame(width: thumbSize, height: thumbSize)
-                .overlay(
-                    Circle()
-                        .strokeBorder(
-                            hasNonNeutralPreset ? Color.appleCameraYellow.opacity(0.50) : Color.white.opacity(0.22),
-                            lineWidth: hasNonNeutralPreset ? 1.0 : 0.75
-                        )
-                )
             }
             .buttonStyle(CameraPressButtonStyle(pressedScale: 0.92))
-            .accessibilityLabel("选择胶片预设")
+            .contextMenu {
+                Section(L10n.tr("camera.preset_menu_title")) {
+                    Button {
+                        Haptics.tap()
+                        camera.presetStore.applyNeutralLook()
+                    } label: {
+                        HStack {
+                            Text(BuiltinPresets.neutral.name)
+                            if camera.presetStore.activePresetID == BuiltinPresets.neutralID {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+
+                    ForEach(camera.presetStore.userPresets) { preset in
+                        Button {
+                            Haptics.tap()
+                            camera.presetStore.activePresetID = preset.id
+                        } label: {
+                            HStack {
+                                Text(L10n.presetDisplayName(preset.name))
+                                if camera.presetStore.activePresetID == preset.id {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+
+                    ForEach(BuiltinPresets.filmPresets) { preset in
+                        Button {
+                            Haptics.tap()
+                            camera.presetStore.activePresetID = preset.id
+                        } label: {
+                            HStack {
+                                Text(preset.name)
+                                if camera.presetStore.activePresetID == preset.id {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Section {
+                    if camera.presetStore.hasLiveRecipeModifications {
+                        Button {
+                            Haptics.tap()
+                            prepareQuickSaveAlert()
+                        } label: {
+                            Label(L10n.tr("camera.save_preset_ellipsis"), systemImage: "plus.circle")
+                        }
+                    }
+
+                    Button {
+                        Haptics.tap()
+                        isShowingPhotoLabFromPresets = true
+                    } label: {
+                        Label(L10n.tr("camera.open_lab"), systemImage: "slider.horizontal.3")
+                    }
+                }
+            }
+            .accessibilityLabel(L10n.tr("camera.presets_button"))
+            .accessibilityValue(L10n.presetDisplayName(camera.presetStore.activePreset.name))
         }
     }
 
-    // MARK: - 取景窗对焦与上下拖动快调曝光（Apple Camera 小太阳手势）
+    // MARK: - 白平衡面板展开时：点按或按住拖动画面实时取白点
+    private func handleSpotWhiteBalanceDragChanged(_ location: CGPoint, in size: CGSize) {
+        guard size.width > 0, size.height > 0 else { return }
+        let clampedPoint = CGPoint(
+            x: min(size.width - 16, max(16, location.x)),
+            y: min(size.height - 16, max(16, location.y))
+        )
+
+        if !isDraggingSpotWB {
+            isDraggingSpotWB = true
+            focusDismissTask?.cancel()
+            focusReticlePoint = nil
+            spotWBDismissTask?.cancel()
+            spotWBReticleID = UUID()
+            spotWBReticleColor = nil
+            spotWBReticleLabel = nil
+            spotWBReticleIsWarning = false
+            lastSpotWBSamplePoint = nil
+            lastSpotWBKelvinBucket = nil
+            lastSpotWBSampleTime = 0
+            Haptics.soft()
+        }
+
+        spotWBReticlePoint = clampedPoint
+
+        let now = CFAbsoluteTimeGetCurrent()
+        let movedDist: CGFloat = {
+            guard let prev = lastSpotWBSamplePoint else { return .greatestFiniteMagnitude }
+            return hypot(clampedPoint.x - prev.x, clampedPoint.y - prev.y)
+        }()
+
+        // 首次落点立即采样，持续拖动时按位移/时间节流，并由底层 syncTime 帧同步防震荡
+        if lastSpotWBSamplePoint == nil || (now - lastSpotWBSampleTime >= 0.14 && movedDist >= 6.0) {
+            lastSpotWBSampleTime = now
+            lastSpotWBSamplePoint = clampedPoint
+            requestSpotWhiteBalanceSample(at: clampedPoint, in: size, isContinuousDrag: true)
+        }
+    }
+
+    private func handleSpotWhiteBalanceDragEnded(_ location: CGPoint, in size: CGSize) {
+        guard isDraggingSpotWB, size.width > 0, size.height > 0 else { return }
+        let clampedPoint = CGPoint(
+            x: min(size.width - 16, max(16, location.x)),
+            y: min(size.height - 16, max(16, location.y))
+        )
+        isDraggingSpotWB = false
+        lastSpotWBSamplePoint = nil
+        spotWBReticlePoint = clampedPoint
+        requestSpotWhiteBalanceSample(at: clampedPoint, in: size, isContinuousDrag: false)
+    }
+
+    private func requestSpotWhiteBalanceSample(at point: CGPoint, in size: CGSize, isContinuousDrag: Bool) {
+        let token = spotWBReticleID
+        let norm = CGPoint(x: point.x / size.width, y: point.y / size.height)
+        camera.sampleWhiteBalance(at: norm, viewfinderSize: size, isContinuousDrag: isContinuousDrag) { result in
+            guard spotWBReticleID == token else { return }
+            switch result {
+            case .applied(let temp, let tint, let previewRGB):
+                let k = Int((temp / 50.0).rounded() * 50.0)
+                let t = Int(tint.rounded())
+                let tintText = t == 0 ? "0" : (t < 0 ? "G\(abs(t))" : "M\(t)")
+                spotWBReticleColor = Color(
+                    red: Double(previewRGB.x),
+                    green: Double(previewRGB.y),
+                    blue: Double(previewRGB.z)
+                )
+                spotWBReticleLabel = "\(k)K · \(tintText)"
+                spotWBReticleIsWarning = false
+
+                if isContinuousDrag {
+                    let bucket = k / 150
+                    if lastSpotWBKelvinBucket != bucket {
+                        lastSpotWBKelvinBucket = bucket
+                        Haptics.tick()
+                    }
+                } else {
+                    Haptics.detent()
+                    scheduleSpotWBReticleDismiss(afterSeconds: 1.8, token: token)
+                }
+
+            case .tooDark:
+                spotWBReticleColor = nil
+                spotWBReticleLabel = L10n.tr("camera.spot_wb_too_dark")
+                spotWBReticleIsWarning = true
+                if !isContinuousDrag {
+                    Haptics.warning()
+                    scheduleSpotWBReticleDismiss(afterSeconds: 1.6, token: token)
+                }
+
+            case .clippedHighlights:
+                spotWBReticleColor = nil
+                spotWBReticleLabel = L10n.tr("camera.spot_wb_clipped")
+                spotWBReticleIsWarning = true
+                if !isContinuousDrag {
+                    Haptics.warning()
+                    scheduleSpotWBReticleDismiss(afterSeconds: 1.6, token: token)
+                }
+
+            case .unavailable:
+                spotWBReticleColor = nil
+                spotWBReticleLabel = L10n.tr("camera.spot_wb_unavailable")
+                spotWBReticleIsWarning = true
+                if !isContinuousDrag {
+                    Haptics.warning()
+                    scheduleSpotWBReticleDismiss(afterSeconds: 1.4, token: token)
+                }
+            }
+        }
+    }
+
+    private func scheduleSpotWBReticleDismiss(afterSeconds seconds: Double, token: UUID) {
+        spotWBDismissTask?.cancel()
+        spotWBDismissTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled, !isDraggingSpotWB, spotWBReticleID == token else { return }
+            withAnimation(.easeOut(duration: 0.25)) {
+                spotWBReticlePoint = nil
+            }
+        }
+    }
+
+    private func clearSpotWhiteBalanceReticle() {
+        spotWBDismissTask?.cancel()
+        if spotWBReticlePoint != nil {
+            spotWBReticlePoint = nil
+        }
+    }
+
+    // MARK: - 取景窗浮层统一收起 + 对焦与上下拖动快调曝光（Apple Camera 小太阳手势）
+    @discardableResult
+    private func dismissViewfinderOverlaysIfNeeded() -> Bool {
+        var dismissed = false
+        if isZoomRulerVisible {
+            zoomRulerDismissTask?.cancel()
+            isZoomRulerVisible = false
+            dismissed = true
+        }
+        if isTwoDPanelExpanded {
+            isTwoDPanelExpanded = false
+            isSpotWhiteBalanceTapMode = false
+            dismissed = true
+        }
+        if dismissed {
+            Haptics.soft()
+        }
+        return dismissed
+    }
+
     private func triggerTapToFocus(at point: CGPoint, in size: CGSize) {
         guard size.width > 0, size.height > 0 else { return }
         Haptics.tap()
@@ -1391,6 +1780,7 @@ public struct CameraMainView: View {
 
         if !isDraggingViewfinderExposure {
             guard abs(drag.translation.height) >= abs(drag.translation.width) * 1.1 else { return }
+            dismissViewfinderOverlaysIfNeeded()
             isDraggingViewfinderExposure = true
             dragStartExposureBias = camera.exposureBias
             lastExposureTickBucket = Int((camera.exposureBias * 10.0).rounded())
@@ -1446,16 +1836,44 @@ public struct CameraMainView: View {
     }
 
     // MARK: - 双指捏合无极变焦 + 刻度尺自动显隐
+    private func normalizedZoomProgress(for zoom: CGFloat) -> CGFloat {
+        let safeMin = max(0.5, camera.minZoomFactor)
+        let safeMax = max(safeMin + 0.01, camera.maxZoomFactor)
+        let clamped = min(safeMax, max(safeMin, zoom))
+        return CGFloat(log(Double(clamped / safeMin)) / log(Double(safeMax / safeMin)))
+    }
+
+    private var classicZoomAnchors: [CGFloat] {
+        [1.0, 1.5, 2.0, 5.0, 10.0].filter {
+            $0 >= camera.minZoomFactor - 0.01 && $0 <= camera.maxZoomFactor + 0.01
+        }
+    }
+
+    private func nearestZoomAnchor(forNormalizedT t: CGFloat, radius: CGFloat) -> CGFloat? {
+        for anchor in classicZoomAnchors {
+            let anchorT = normalizedZoomProgress(for: anchor)
+            if abs(t - anchorT) < radius {
+                return anchor
+            }
+        }
+        return nil
+    }
+
     private func handlePinchZoomChanged(_ magnification: CGFloat) {
         if !isPinchingZoom {
             isPinchingZoom = true
             isDraggingViewfinderExposure = false
             pinchStartZoomFactor = camera.currentZoomFactor
-            lastPinchLogBucket = Int((log(Double(max(1.0, camera.currentZoomFactor))) * 18.0).rounded())
-            lastPinchDetentAnchor = nil
+            let startT = normalizedZoomProgress(for: camera.currentZoomFactor)
+            lastPinchNormT = startT
+            lastPinchLogBucket = Int((startT * 40.0).rounded())
+            lastPinchDetentAnchor = nearestZoomAnchor(forNormalizedT: startT, radius: 0.026)
             zoomRulerDismissTask?.cancel()
+            isDraggingSpotWB = false
+            spotWBReticlePoint = nil
             isTwoDPanelExpanded = false
             isZoomRulerVisible = true
+            Haptics.prepareZoomDial()
             if camera.isHoldingOriginalBypass {
                 camera.isHoldingOriginalBypass = false
             }
@@ -1471,29 +1889,59 @@ public struct CameraMainView: View {
         let minZ = camera.minZoomFactor
         let maxZ = camera.maxZoomFactor
         var target = min(maxZ, max(minZ, rawZoom))
+        let t = normalizedZoomProgress(for: target)
+        let prevT = lastPinchNormT
+        lastPinchNormT = t
 
-        // 跨越 1× / 1.5× / 2× 经典超采焦段档位给予轻微触觉顿挫吸附
-        let classicAnchors: [CGFloat] = [1.0, 1.5, 2.0]
+        // 对数空间滞回磁吸（1× / 1.5× / 2× / 5× / 10× 均具有一致的物理阻尼卡位手感）
+        let enterRadius: CGFloat = 0.026
+        let exitRadius: CGFloat = 0.042
+
         var hitAnchor: CGFloat? = nil
-        for anchor in classicAnchors where anchor >= minZ && anchor <= maxZ {
-            if abs(target - anchor) < 0.032 {
-                hitAnchor = anchor
-                target = anchor
-                break
+        if let currentAnchor = lastPinchDetentAnchor {
+            let currentAnchorT = normalizedZoomProgress(for: currentAnchor)
+            if abs(t - currentAnchorT) < exitRadius {
+                hitAnchor = currentAnchor
+                target = currentAnchor
+            }
+        }
+
+        if hitAnchor == nil {
+            if let entered = nearestZoomAnchor(forNormalizedT: t, radius: enterRadius) {
+                hitAnchor = entered
+                target = entered
             }
         }
 
         if let hitAnchor {
             if lastPinchDetentAnchor != hitAnchor {
                 lastPinchDetentAnchor = hitAnchor
-                Haptics.detent()
+                lastPinchLogBucket = Int((normalizedZoomProgress(for: hitAnchor) * 40.0).rounded())
+                Haptics.zoomDetent()
             }
         } else {
+            // 若高速捏合/拖动单帧跨过经典焦段，补发一次清脆卡位震动
+            let crossedAnchor: CGFloat? = {
+                guard let prevT else { return nil }
+                let low = min(prevT, t)
+                let high = max(prevT, t)
+                for anchor in classicZoomAnchors {
+                    let at = normalizedZoomProgress(for: anchor)
+                    if at > low && at < high && lastPinchDetentAnchor != anchor {
+                        return anchor
+                    }
+                }
+                return nil
+            }()
+
             lastPinchDetentAnchor = nil
-            let logBucket = Int((log(Double(max(0.5, target))) * 18.0).rounded())
-            if logBucket != lastPinchLogBucket {
+            let logBucket = Int((t * 40.0).rounded())
+            if crossedAnchor != nil {
                 lastPinchLogBucket = logBucket
-                Haptics.tick()
+                Haptics.zoomDetent()
+            } else if logBucket != lastPinchLogBucket {
+                lastPinchLogBucket = logBucket
+                Haptics.zoomTick()
             }
         }
 
@@ -1504,7 +1952,8 @@ public struct CameraMainView: View {
         guard isPinchingZoom else { return }
         isPinchingZoom = false
         lastPinchDetentAnchor = nil
-        scheduleZoomRulerDismiss(afterSeconds: 1.4)
+        lastPinchNormT = nil
+        scheduleZoomRulerDismiss(afterSeconds: 1.5)
     }
 
     private func scheduleZoomRulerDismiss(afterSeconds seconds: Double) {
@@ -1518,7 +1967,7 @@ public struct CameraMainView: View {
         }
     }
 
-    // MARK: - 参数绑定、圆环进度映射与复位
+    // MARK: - 参数绑定、状态判断与复位
     private func binding(for control: PrimaryCameraControl) -> Binding<Float> {
         switch control {
         case .brightness:
@@ -1602,26 +2051,6 @@ public struct CameraMainView: View {
         }
     }
 
-    private func normalizedDialDelta(for control: PrimaryCameraControl) -> Float {
-        switch control {
-        case .whiteBalance:
-            guard !camera.isAutoWhiteBalance else { return 0 }
-            let dx = (camera.whiteBalanceTemperature - 5200.0) / 3000.0
-            let dy = camera.whiteBalanceTint / 100.0
-            let mag = min(1.0, hypotf(dx, dy))
-            return dx >= 0 ? mag : -mag
-        case .splitToning:
-            guard isSplitToningModified else { return 0 }
-            let s = SplitToneWheelMapper.wheelPoint(fromRGBTint: camera.presetStore.liveRecipe.shadowTint)
-            let h = SplitToneWheelMapper.wheelPoint(fromRGBTint: camera.presetStore.liveRecipe.highlightTint)
-            return min(1.0, max(hypotf(s.x, s.y), hypotf(h.x, h.y), abs(camera.presetStore.liveRecipe.splitBalance - 0.5) * 2.0))
-        default:
-            let r = range(for: control)
-            let halfSpan = max(1e-4, (r.upperBound - r.lowerBound) * 0.5)
-            return min(1.0, max(-1.0, (currentValue(for: control) - baselineValue(for: control)) / halfSpan))
-        }
-    }
-
     private var isSplitToningModified: Bool {
         let live = camera.presetStore.liveRecipe
         let base = camera.presetStore.activePreset.recipe
@@ -1643,25 +2072,80 @@ public struct CameraMainView: View {
         }
     }
 
-    private var wbSummaryString: String {
+    private var wbTemperatureLabel: String {
         let k = Int((camera.whiteBalanceTemperature / 50.0).rounded() * 50.0)
+        return "\(k)K"
+    }
+
+    private var wbTintLabel: String {
         let t = Int(camera.whiteBalanceTint.rounded())
-        let tintLabel = t == 0 ? "0" : (t < 0 ? "G\(abs(t))" : "M\(t)")
-        return camera.isAutoWhiteBalance ? "自动 \(k)K · \(tintLabel)" : "\(k)K · \(tintLabel)"
+        return t == 0 ? "0" : (t < 0 ? "G\(abs(t))" : "M\(t)")
+    }
+
+    private var wbSummaryString: String {
+        return camera.isAutoWhiteBalance
+            ? L10n.fmt("camera.wb_summary_auto_fmt", wbTemperatureLabel, wbTintLabel)
+            : "\(wbTemperatureLabel) · \(wbTintLabel)"
+    }
+
+    private func formattedPercent(_ raw: Float) -> String {
+        let rounded = Int(raw.rounded())
+        if rounded == 0 { return "0" }
+        return String(format: "%+d", rounded)
     }
 
     private func formattedValue(for control: PrimaryCameraControl) -> String {
         let v = currentValue(for: control)
         switch control {
-        case .brightness:  return String(format: "%+.1f EV", v)
-        case .whitePoint:  return String(format: "%+.0f", (v / 0.25) * 100.0)
-        case .blackPoint:  return String(format: "%+.0f", (v / 0.12) * 100.0)
-        case .highlights:  return String(format: "%+.0f", (v / 0.85) * 100.0)
-        case .shadows:     return String(format: "%+.0f", (v / 0.50) * 100.0)
-        case .contrast:    return String(format: "%+.0f", v * 100.0)
-        case .saturation:  return String(format: "%.0f%%", v * 100.0)
-        case .whiteBalance, .splitToning: return ""
+        case .brightness:
+            return abs(v) < 0.05 ? "0.0 EV" : String(format: "%+.1f EV", v)
+        case .whitePoint:
+            return formattedPercent((v / 0.25) * 100.0)
+        case .blackPoint:
+            return formattedPercent((v / 0.12) * 100.0)
+        case .highlights:
+            return formattedPercent((v / 0.85) * 100.0)
+        case .shadows:
+            return formattedPercent((v / 0.50) * 100.0)
+        case .contrast:
+            return formattedPercent(v * 100.0)
+        case .saturation:
+            return String(format: "%.0f%%", v * 100.0)
+        case .whiteBalance, .splitToning:
+            return ""
         }
+    }
+
+    private func accessibilityValue(for control: PrimaryCameraControl) -> String {
+        switch control {
+        case .whiteBalance:
+            return wbSummaryString
+        case .splitToning:
+            return L10n.tr(isSplitToningModified ? "common.modified" : "common.default")
+        default:
+            return formattedValue(for: control)
+        }
+    }
+
+    private func syncSessionPauseState(phase: ScenePhase? = nil) {
+        let resolvedPhase = phase ?? scenePhase
+        let shouldPause = (resolvedPhase != .active)
+            || isShowingGallery
+            || isShowingPhotoLabFromPresets
+            || isShowingSettings
+        camera.setSessionPaused(shouldPause)
+        updateIdleTimer(phase: resolvedPhase)
+    }
+
+    /// 仅在相机实时取景处于前台运行态时禁用系统自动休眠，进入相册/调色台/设置或退后台时立即恢复
+    private func updateIdleTimer(phase: ScenePhase? = nil) {
+        let resolvedPhase = phase ?? scenePhase
+        let shouldKeepScreenAwake = (resolvedPhase == .active)
+            && !isShowingGallery
+            && !isShowingPhotoLabFromPresets
+            && !isShowingSettings
+            && camera.isSessionRunning
+        UIApplication.shared.isIdleTimerDisabled = shouldKeepScreenAwake
     }
 
     private func resetSingleControl(_ control: PrimaryCameraControl) {
@@ -1701,9 +2185,11 @@ public struct CameraMainView: View {
     private func prepareQuickSaveAlert() {
         let active = camera.presetStore.activePreset
         if active.id == BuiltinPresets.neutralID {
-            quickSavePresetName = "自定义直出 \(camera.presetStore.userPresets.count + 1)"
+            quickSavePresetName = L10n.fmt("camera.custom_preset_numbered_fmt", camera.presetStore.userPresets.count + 1)
         } else {
-            quickSavePresetName = active.isBuiltIn ? "\(active.name) 自调" : "\(active.name) 新版"
+            quickSavePresetName = active.isBuiltIn
+                ? L10n.fmt("camera.preset_tweak_fmt", active.name)
+                : L10n.fmt("camera.preset_new_fmt", active.name)
         }
         isShowingQuickSaveAlert = true
     }
@@ -1713,7 +2199,7 @@ public struct CameraMainView: View {
         do {
             _ = try camera.presetStore.saveUserPresetFromPhotoGrade(
                 name: quickSavePresetName,
-                subtitle: "一级面板现场调色直出预设",
+                subtitle: L10n.tr("camera.live_preset_subtitle"),
                 recipe: recipeToSave,
                 referencePhotoFilename: camera.lastCaptureFilename,
                 existingPresetID: nil,
@@ -1731,6 +2217,15 @@ public struct CameraMainView: View {
         case .auto: return "bolt.badge.automatic.fill"
         case .on: return "bolt.fill"
         @unknown default: return "bolt.slash.fill"
+        }
+    }
+
+    private var flashAccessibilityValue: String {
+        switch camera.flashMode {
+        case .off: return L10n.tr("common.off")
+        case .auto: return L10n.tr("common.auto")
+        case .on: return L10n.tr("common.on")
+        @unknown default: return L10n.tr("common.off")
         }
     }
 
@@ -1761,6 +2256,29 @@ public struct CameraMainView: View {
         if let url = URL(string: UIApplication.openSettingsURLString) {
             UIApplication.shared.open(url)
         }
+    }
+}
+
+/// 原生 Apple Camera 双环实体快门样式（手指触碰瞬间内圆阻尼微缩，外环稳固不漂移）
+private struct NativeShutterButtonStyle: ButtonStyle {
+    let outerSize: CGFloat
+    let innerSize: CGFloat
+    let isCapturing: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        let compressed = configuration.isPressed || isCapturing
+        return ZStack {
+            Circle()
+                .strokeBorder(Color.white, lineWidth: 3.5)
+                .frame(width: outerSize, height: outerSize)
+
+            Circle()
+                .fill(Color.white)
+                .frame(width: innerSize, height: innerSize)
+                .scaleEffect(compressed ? 0.86 : 1.0)
+                .animation(.spring(duration: 0.16, bounce: 0.2), value: compressed)
+        }
+        .contentShape(Circle())
     }
 }
 
@@ -1798,8 +2316,96 @@ private struct HardwareShutterListenerView: UIViewRepresentable {
     }
 }
 
+/// 原生点测白平衡（取白点）吸管取样准星与色温反馈胶囊（拖动时略微放大并展示十字靶心，方便手指精准瞄准）
+private struct SpotWhiteBalanceReticle: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    let sampledColor: Color?
+    let statusLabel: String?
+    let isWarning: Bool
+    let isDragging: Bool
+    let labelBelow: Bool
+    let labelXOffset: CGFloat
+
+    @State private var appeared = false
+
+    var body: some View {
+        let ringColor: Color = isWarning ? Color.orange : Color.appleCameraYellow
+        let ringSize: CGFloat = isDragging ? 64 : 52
+
+        ZStack {
+            ZStack {
+                Circle()
+                    .strokeBorder(ringColor, lineWidth: isDragging ? 2.0 : 1.5)
+                    .frame(width: ringSize, height: ringSize)
+                    .background(
+                        Circle()
+                            .fill(Color.black.opacity(0.22))
+                    )
+
+                // 拖动时附带外缘 4 向细刻度，避免指尖遮挡视线
+                if isDragging {
+                    VStack {
+                        Rectangle().fill(ringColor).frame(width: 1.2, height: 7)
+                        Spacer()
+                        Rectangle().fill(ringColor).frame(width: 1.2, height: 7)
+                    }
+                    .frame(height: ringSize + 8)
+
+                    HStack {
+                        Rectangle().fill(ringColor).frame(width: 7, height: 1.2)
+                        Spacer()
+                        Rectangle().fill(ringColor).frame(width: 7, height: 1.2)
+                    }
+                    .frame(width: ringSize + 8)
+                }
+            }
+            .scaleEffect((appeared || reduceMotion) ? 1.0 : 1.24)
+            .animation(.snappy(duration: 0.16), value: isDragging)
+
+            if let sampledColor {
+                Circle()
+                    .fill(sampledColor)
+                    .frame(width: 14, height: 14)
+                    .overlay(Circle().strokeBorder(.white.opacity(0.85), lineWidth: 1.0))
+            } else {
+                Image(systemName: "eyedropper")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(ringColor)
+            }
+
+            if let statusLabel {
+                Text(statusLabel)
+                    .font(.caption.weight(.semibold))
+                    .fontDesign(.rounded)
+                    .monospacedDigit()
+                    .foregroundStyle(isWarning ? .white : Color.appleCameraYellow)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .viewfinderScrimSurface(in: Capsule(), opacity: 0.78)
+                    .offset(
+                        x: labelXOffset,
+                        y: labelBelow
+                            ? (ringSize * 0.5 + (isDragging ? 24 : 20))
+                            : -(ringSize * 0.5 + (isDragging ? 24 : 20))
+                    )
+            }
+        }
+        .opacity(appeared ? 0.96 : 0.35)
+        .onAppear {
+            withAnimation(reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.22, bounce: 0.15)) {
+                appeared = true
+            }
+        }
+    }
+}
+
 /// 原生 Apple Camera 风格对焦框 + 侧边小太阳纵向曝光轨道
 private struct NativeFocusExposureReticle: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     let exposureBias: Float
     let minExposure: Float
     let maxExposure: Float
@@ -1842,7 +2448,7 @@ private struct NativeFocusExposureReticle: View {
                 }
                 .frame(width: 76, height: 76)
             }
-            .scaleEffect(appeared ? 1.0 : 1.32)
+            .scaleEffect((appeared || reduceMotion) ? 1.0 : 1.32)
 
             ZStack {
                 if showTrack {
@@ -1861,7 +2467,7 @@ private struct NativeFocusExposureReticle: View {
             .offset(x: sunOnLeft ? -52 : 52)
 
             if isAdjustingExposure {
-                Text(String(format: "%+.1f EV", exposureBias))
+                Text(abs(exposureBias) < 0.05 ? "0.0 EV" : String(format: "%+.1f EV", exposureBias))
                     .font(.footnote.weight(.semibold))
                     .fontDesign(.rounded)
                     .monospacedDigit()
@@ -1874,7 +2480,7 @@ private struct NativeFocusExposureReticle: View {
         }
         .opacity(appeared ? 0.94 : 0.35)
         .onAppear {
-            withAnimation(.spring(duration: 0.22, bounce: 0.15)) {
+            withAnimation(reduceMotion ? .easeOut(duration: 0.14) : .spring(duration: 0.22, bounce: 0.15)) {
                 appeared = true
             }
         }

@@ -16,6 +16,8 @@ public struct CapturedPhotoItem: Identifiable, Codable, Equatable, Sendable {
     public let masterFilename: String
     public var revision: Int
     public var lastEditedAt: Date?
+    /// 照片定向后宽高比（width / height），供瀑布流无跳动精准排布（旧版清单缺失时自动由图像头补齐）
+    public var aspectRatio: Double?
 
     public init(
         id: UUID = UUID(),
@@ -26,7 +28,8 @@ public struct CapturedPhotoItem: Identifiable, Codable, Equatable, Sendable {
         bakedFilename: String,
         masterFilename: String,
         revision: Int = 0,
-        lastEditedAt: Date? = nil
+        lastEditedAt: Date? = nil,
+        aspectRatio: Double? = nil
     ) {
         self.id = id
         self.capturedAt = capturedAt
@@ -37,6 +40,7 @@ public struct CapturedPhotoItem: Identifiable, Codable, Equatable, Sendable {
         self.masterFilename = masterFilename
         self.revision = revision
         self.lastEditedAt = lastEditedAt
+        self.aspectRatio = aspectRatio
     }
 
     public init(from decoder: Decoder) throws {
@@ -50,6 +54,7 @@ public struct CapturedPhotoItem: Identifiable, Codable, Equatable, Sendable {
         masterFilename = try c.decode(String.self, forKey: .masterFilename)
         revision = try c.decodeIfPresent(Int.self, forKey: .revision) ?? 0
         lastEditedAt = try c.decodeIfPresent(Date.self, forKey: .lastEditedAt)
+        aspectRatio = try c.decodeIfPresent(Double.self, forKey: .aspectRatio)
     }
 }
 
@@ -80,8 +85,8 @@ public final class CapturedPhotoStore {
             self.directoryURL = docs.appendingPathComponent("GRFilmCaptures", isDirectory: true)
         }
 
-        imageCache.countLimit = 48
-        imageCache.totalCostLimit = 96 * 1024 * 1024 // 96 MB 软上限，防止相册 OOM
+        imageCache.countLimit = 180
+        imageCache.totalCostLimit = 120 * 1024 * 1024 // 120 MB 软上限，支撑百张瀑布流丝滑滚动且防 OOM
 
         try? FileManager.default.createDirectory(at: self.directoryURL, withIntermediateDirectories: true)
         var excludeValues = URLResourceValues()
@@ -98,6 +103,46 @@ public final class CapturedPhotoStore {
 
     public func masterImageURL(for item: CapturedPhotoItem) -> URL {
         directoryURL.appendingPathComponent(item.masterFilename)
+    }
+
+    /// 返回单张照片经 EXIF 方向校正后的宽高比（缺失时安全默认 3:4 竖拍，并在后台一次性仅读文件头补齐持久化）
+    public func aspectRatio(for item: CapturedPhotoItem) -> CGFloat {
+        if let stored = item.aspectRatio, stored.isFinite, stored > 0.25, stored < 4.0 {
+            return CGFloat(stored)
+        }
+        return 3.0 / 4.0
+    }
+
+    /// 为旧版清单中缺少 `aspectRatio` 字段的既有照片批量读取 EXIF 图像头补全宽高比（零像素解码，单张耗时 < 0.2ms）
+    public func backfillMissingAspectRatiosIfNeeded() async {
+        let missing: [(id: UUID, url: URL)] = items.compactMap { item in
+            guard item.aspectRatio == nil else { return nil }
+            return (item.id, bakedImageURL(for: item))
+        }
+        guard !missing.isEmpty else { return }
+
+        let resolved: [UUID: Double] = await Task.detached(priority: .utility) {
+            var map: [UUID: Double] = [:]
+            map.reserveCapacity(missing.count)
+            for entry in missing {
+                if let ratio = Self.probeOrientedAspectRatio(at: entry.url) {
+                    map[entry.id] = ratio
+                }
+            }
+            return map
+        }.value
+
+        guard !resolved.isEmpty else { return }
+        var changed = false
+        for idx in items.indices {
+            if items[idx].aspectRatio == nil, let ratio = resolved[items[idx].id] {
+                items[idx].aspectRatio = ratio
+                changed = true
+            }
+        }
+        if changed {
+            persistManifestAsync()
+        }
     }
 
     /// 内存缓存命中查询（O(1) 无磁盘 I/O，可安全用于 SwiftUI 视图初始化）
@@ -179,6 +224,8 @@ public final class CapturedPhotoStore {
             return nil
         }
 
+        let probedRatio = probeOrientedAspectRatio(from: bakedData)
+
         return CapturedPhotoItem(
             id: id,
             capturedAt: Date(),
@@ -186,7 +233,8 @@ public final class CapturedPhotoStore {
             recipeAtCapture: preset.recipe,
             oisStatusAtCapture: oisStatus,
             bakedFilename: bakedName,
-            masterFilename: masterName
+            masterFilename: masterName,
+            aspectRatio: probedRatio
         )
     }
 
@@ -213,19 +261,37 @@ public final class CapturedPhotoStore {
         items[idx].recipeAtCapture = newRecipe
         items[idx].revision &+= 1
         items[idx].lastEditedAt = Date()
+        if let probed = Self.probeOrientedAspectRatio(from: newBakedData) {
+            items[idx].aspectRatio = probed
+        }
         imageCache.removeAllObjects()
         persistManifestAsync()
     }
 
     public func deleteCapture(id: UUID) {
-        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
-        let removed = items.remove(at: idx)
-        let bakedURL = bakedImageURL(for: removed)
-        let masterURL = masterImageURL(for: removed)
+        deleteCaptures(ids: [id])
+    }
+
+    /// 批量删除多张已拍照片（单次原子写入清单 + 后台清理磁盘成片与数字底片）
+    public func deleteCaptures(ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        var urlsToRemove: [URL] = []
+        urlsToRemove.reserveCapacity(ids.count * 2)
+        items.removeAll { item in
+            if ids.contains(item.id) {
+                urlsToRemove.append(bakedImageURL(for: item))
+                urlsToRemove.append(masterImageURL(for: item))
+                return true
+            }
+            return false
+        }
+        guard !urlsToRemove.isEmpty else { return }
+        let pendingRemovals = urlsToRemove
         imageCache.removeAllObjects()
         diskQueue.async {
-            try? FileManager.default.removeItem(at: bakedURL)
-            try? FileManager.default.removeItem(at: masterURL)
+            for url in pendingRemovals {
+                try? FileManager.default.removeItem(at: url)
+            }
         }
         persistManifestAsync()
     }
@@ -266,6 +332,35 @@ public final class CapturedPhotoStore {
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
         ]
         return CGImageSourceCreateThumbnailAtIndex(src, 0, options as CFDictionary)
+    }
+
+    private nonisolated static func probeOrientedAspectRatio(at url: URL) -> Double? {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+            return nil
+        }
+        return probeOrientedAspectRatio(from: src)
+    }
+
+    private nonisolated static func probeOrientedAspectRatio(from data: Data) -> Double? {
+        guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else {
+            return nil
+        }
+        return probeOrientedAspectRatio(from: src)
+    }
+
+    private nonisolated static func probeOrientedAspectRatio(from src: CGImageSource) -> Double? {
+        guard let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+              let pw = (props[kCGImagePropertyPixelWidth] as? NSNumber)?.doubleValue,
+              let ph = (props[kCGImagePropertyPixelHeight] as? NSNumber)?.doubleValue,
+              pw > 0, ph > 0 else {
+            return nil
+        }
+        let orientation = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
+        let swapped = (orientation >= 5 && orientation <= 8)
+        let w = swapped ? ph : pw
+        let h = swapped ? pw : ph
+        let ratio = w / h
+        return (ratio.isFinite && ratio > 0.25 && ratio < 4.0) ? ratio : nil
     }
 
     private nonisolated static func loadManifest(from url: URL) -> [CapturedPhotoItem] {

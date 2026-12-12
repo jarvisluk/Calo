@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
-	<string>zh_CN</string>
+	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
 	<string>GR Film Cam</string>
 	<key>CFBundleExecutable</key>
@@ -23,13 +23,13 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>用于实时预览胶片滤镜并直接采集传感器 RAW/HEIF 直出照片。</string>
+	<string>Preview film filters live and capture RAW or HEIF photos.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>用于在拍摄照片的 EXIF 元数据中写入拍摄地理位置（GPS 坐标、海拔与朝向），可在拍摄设置中随时关闭。</string>
+	<string>Save GPS coordinates and heading to photo EXIF metadata.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
-	<string>用于将套用您自定义胶片预设直出的照片保存至系统相册。</string>
+	<string>Save captured film photos to your photo library.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>用于选择参考照片进行色彩微调并保存为相机直出预设。</string>
+	<string>Import reference photos to create and customize film presets.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

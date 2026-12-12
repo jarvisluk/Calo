@@ -42,24 +42,24 @@ public final class CameraLocationManager: NSObject {
 
     public var statusDescription: String {
         if !isEnabled {
-            return "已关闭（不写入 GPS）"
+            return L10n.tr("loc.off")
         }
         switch locationManager.authorizationStatus {
         case .authorizedWhenInUse, .authorizedAlways:
             if let loc = stateLock.withLock({ $0.latestLocation }),
                abs(loc.timestamp.timeIntervalSinceNow) <= 900 {
                 if let acc = loc.horizontalAccuracy {
-                    return String(format: "已定位 (±%.0fm)", max(1.0, acc))
+                    return L10n.fmt("loc.active_acc_fmt", max(1.0, acc))
                 }
-                return "已定位"
+                return L10n.tr("loc.active")
             }
-            return "定位中…"
+            return L10n.tr("loc.locating")
         case .notDetermined:
-            return "待授权"
+            return L10n.tr("loc.not_determined")
         case .denied, .restricted:
-            return "未授权（点下方开启）"
+            return L10n.tr("loc.denied")
         @unknown default:
-            return "不可用"
+            return L10n.tr("loc.unavailable")
         }
     }
 

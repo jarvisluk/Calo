@@ -1,0 +1,75 @@
+"format.heif" = "HEIF";
+"format.proraw" = "Apple ProRAW";
+"format.bayer_raw" = "Bayer RAW";
+
+"quality.speed" = "速度優先";
+"quality.balanced" = "バランス";
+"quality.quality" = "画質優先";
+
+"vf_stab.off" = "オフ";
+"vf_stab.standard" = "オン";
+
+"supersample.12mp" = "12MP 超解像";
+"supersample.crop" = "22MP クロップ";
+
+"zoom.native_1x" = "1× ネイティブ (12MP)";
+"zoom.bayer_metalfx" = "%@ RAW · MetalFX";
+"zoom.bayer_linear" = "%@ RAW · リニア超解像";
+"zoom.bayer_crop" = "%@ RAW クロップ";
+"zoom.standard" = "%@ 標準ズーム";
+"zoom.native_2x" = "2× ネイティブ (12MP)";
+"zoom.48mp_2x_crop" = "2× 48MP クロップ (12MP)";
+"zoom.48mp_center" = "%@ 48MP 超解像";
+"zoom.48mp_12mp" = "%@ 48MP→12MP 超解像";
+"zoom.48mp_highres" = "%@ 48MP クロップ (22MP)";
+"zoom.lowlight_metalfx" = "%@ 暗所 MetalFX";
+"zoom.lowlight_linear" = "%@ 暗所超解像";
+"zoom.metalfx" = "%@ MetalFX 超解像";
+"zoom.linear" = "%@ リニア超解像";
+
+"telemetry.ois_auto" = "自動";
+"telemetry.locating" = "測位中…";
+
+"split.neutral" = "ニュートラル 0%";
+"split.red" = "レッド";
+"split.amber" = "アンバー";
+"split.yellow" = "イエロー";
+"split.green" = "グリーン";
+"split.cyan" = "シアン";
+"split.blue" = "ブルー";
+"split.violet" = "バイオレット";
+"split.magenta" = "マゼンタ";
+
+"compass.n" = "北";
+"compass.ne" = "北東";
+"compass.e" = "東";
+"compass.se" = "南東";
+"compass.s" = "南";
+"compass.sw" = "南西";
+"compass.w" = "西";
+"compass.nw" = "北西";
+"compass.true_north" = "真北";
+"compass.mag_north" = "磁北";
+
+"exif.wb_auto" = "オート";
+"exif.wb_manual" = "マニュアル";
+"exif.flash_fired" = "発光";
+"exif.flash_off" = "非発光";
+"exif.metering_average" = "平均測光";
+"exif.metering_center" = "中央部重点測光";
+"exif.metering_spot" = "スポット測光";
+"exif.metering_multispot" = "マルチスポット";
+"exif.metering_pattern" = "評価測光";
+"exif.metering_partial" = "部分測光";
+
+"preset.neutral.name" = "オリジナル";
+"preset.neutral.subtitle" = "標準 Display P3 カラー";
+"preset.ricoh_positive.subtitle" = "高コントラスト・リバーサル";
+"preset.ricoh_negative.subtitle" = "柔らかな階調と暖色トーン";
+"preset.ricoh_hibw.subtitle" = "硬調モノクローム";
+"preset.fuji_classic_chrome.subtitle" = "低彩度・シアン基調の記録色";
+"preset.fuji_classic_neg.subtitle" = "カッパー中間調と青緑の陰影";
+"preset.kodak_portra400.subtitle" = "自然な肌色と滑らかなハイライト";
+"preset.kodak_kodachrome64.subtitle" = "引き締まった黒と重厚な発色";
+"preset.custom_subtitle" = "カスタムプリセット";
+"preset.default_name_fmt" = "プリセット %d";

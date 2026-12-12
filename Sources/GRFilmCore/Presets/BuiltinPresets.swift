@@ -12,23 +12,26 @@ public enum BuiltinPresets {
     public static let kodakKodachrome64ID = UUID(uuidString: "10000000-0000-0000-0000-000000000007")!
 
     /// 默认无预设：纯净 Display P3 传感器标准原色（不施加任何风格模板）
-    public static let neutral = FilmPreset(
-        id: neutralID,
-        name: "无预设",
-        subtitle: "标准原色 · 还原 Display P3 传感器本色",
-        inspiration: .customUser,
-        isBuiltIn: true,
-        recipe: .neutral
-    )
+    public static var neutral: FilmPreset {
+        FilmPreset(
+            id: neutralID,
+            name: CoreL10n.tr("preset.neutral.name"),
+            subtitle: CoreL10n.tr("preset.neutral.subtitle"),
+            inspiration: .customUser,
+            isBuiltIn: true,
+            recipe: .neutral
+        )
+    }
 
     /// 理光 GR 正片 (POSI)：通透深邃反差、清爽干净白场、青蓝天空 + 暖黄绿树叶 + 理光中间调高密度饱和
-    public static let ricohPositive = FilmPreset(
-        id: ricohPositiveID,
-        name: "GR Positive",
-        subtitle: "理光正片 · 通透高密度反转片",
-        inspiration: .ricohGR,
-        isBuiltIn: true,
-        recipe: FilmRecipe(
+    public static var ricohPositive: FilmPreset {
+        FilmPreset(
+            id: ricohPositiveID,
+            name: "GR Positive",
+            subtitle: CoreL10n.tr("preset.ricoh_positive.subtitle"),
+            inspiration: .ricohGR,
+            isBuiltIn: true,
+            recipe: FilmRecipe(
             exposureEV: -0.08,
             wbTemperatureShift: 0.03,
             wbTintShift: -0.01,
@@ -52,16 +55,18 @@ public enum BuiltinPresets {
             highlightTint: SIMD3<Float>(0.012, 0.006, -0.008),
             splitBalance: 0.48
         )
-    )
+        )
+    }
 
     /// 理光 GR 负片 (Negative)：克制柔和反差、干净微柔黑位 (D_min≈0.02)、暖调日常耐看直出
-    public static let ricohNegative = FilmPreset(
-        id: ricohNegativeID,
-        name: "GR Negative",
-        subtitle: "理光负片 · 柔和宽容度与微暖相纸",
-        inspiration: .ricohGR,
-        isBuiltIn: true,
-        recipe: FilmRecipe(
+    public static var ricohNegative: FilmPreset {
+        FilmPreset(
+            id: ricohNegativeID,
+            name: "GR Negative",
+            subtitle: CoreL10n.tr("preset.ricoh_negative.subtitle"),
+            inspiration: .ricohGR,
+            isBuiltIn: true,
+            recipe: FilmRecipe(
             exposureEV: 0.06,
             wbTemperatureShift: 0.07,
             wbTintShift: 0.01,
@@ -85,16 +90,18 @@ public enum BuiltinPresets {
             highlightTint: SIMD3<Float>(0.014, 0.008, -0.007),
             splitBalance: 0.52
         )
-    )
+        )
+    }
 
     /// 理光高反差黑白 (Hi-BW)：线性红橙光学滤镜压暗天空，扎实暗部反差与纯净高光阶调
-    public static let ricohMoriyamaBW = FilmPreset(
-        id: ricohMoriyamaBWID,
-        name: "GR Hi-BW",
-        subtitle: "理光高反差黑白 · 纯净浓黑街头",
-        inspiration: .ricohGR,
-        isBuiltIn: true,
-        recipe: FilmRecipe(
+    public static var ricohMoriyamaBW: FilmPreset {
+        FilmPreset(
+            id: ricohMoriyamaBWID,
+            name: "GR Hi-BW",
+            subtitle: CoreL10n.tr("preset.ricoh_hibw.subtitle"),
+            inspiration: .ricohGR,
+            isBuiltIn: true,
+            recipe: FilmRecipe(
             exposureEV: -0.05,
             contrast: 0.58,
             blackFloorLift: -0.014,
@@ -104,16 +111,18 @@ public enum BuiltinPresets {
             isMonochrome: true,
             monoChannelWeights: SIMD3<Float>(0.54, 0.34, 0.12)
         )
-    )
+        )
+    }
 
     /// 富士 Classic Chrome：纪实杂志感，收敛红色饱和度、深邃明度层次与青灰天空
-    public static let fujiClassicChrome = FilmPreset(
-        id: fujiClassicChromeID,
-        name: "Classic Chrome",
-        subtitle: "富士经典正片 · 纪实青灰低饱和",
-        inspiration: .fujifilm,
-        isBuiltIn: true,
-        recipe: FilmRecipe(
+    public static var fujiClassicChrome: FilmPreset {
+        FilmPreset(
+            id: fujiClassicChromeID,
+            name: "Classic Chrome",
+            subtitle: CoreL10n.tr("preset.fuji_classic_chrome.subtitle"),
+            inspiration: .fujifilm,
+            isBuiltIn: true,
+            recipe: FilmRecipe(
             exposureEV: -0.04,
             wbTemperatureShift: -0.02,
             wbTintShift: -0.02,
@@ -137,16 +146,18 @@ public enum BuiltinPresets {
             highlightTint: SIMD3<Float>(0.010, 0.007, -0.005),
             splitBalance: 0.46
         )
-    )
+        )
+    }
 
     /// 富士 Classic Neg.：街头冷暖碰撞，暖铜红中间调与冷翠青暗部对比，肤色通透不蜡黄
-    public static let fujiClassicNeg = FilmPreset(
-        id: fujiClassicNegID,
-        name: "Classic Neg.",
-        subtitle: "富士经典负片 · 暖铜中间调与青翠暗部",
-        inspiration: .fujifilm,
-        isBuiltIn: true,
-        recipe: FilmRecipe(
+    public static var fujiClassicNeg: FilmPreset {
+        FilmPreset(
+            id: fujiClassicNegID,
+            name: "Classic Neg.",
+            subtitle: CoreL10n.tr("preset.fuji_classic_neg.subtitle"),
+            inspiration: .fujifilm,
+            isBuiltIn: true,
+            recipe: FilmRecipe(
             exposureEV: -0.02,
             wbTemperatureShift: 0.04,
             wbTintShift: 0.02,
@@ -170,16 +181,18 @@ public enum BuiltinPresets {
             highlightTint: SIMD3<Float>(0.020, 0.008, -0.012),
             splitBalance: 0.50
         )
-    )
+        )
+    }
 
     /// 柯达 Portra 400：通透温润人像负片，平滑高光肩部、自然红润肤色与清爽蓝天
-    public static let kodakPortra400 = FilmPreset(
-        id: kodakPortra400ID,
-        name: "Portra 400",
-        subtitle: "柯达人像负片 · 温润肤色与清透层次",
-        inspiration: .kodak,
-        isBuiltIn: true,
-        recipe: FilmRecipe(
+    public static var kodakPortra400: FilmPreset {
+        FilmPreset(
+            id: kodakPortra400ID,
+            name: "Portra 400",
+            subtitle: CoreL10n.tr("preset.kodak_portra400.subtitle"),
+            inspiration: .kodak,
+            isBuiltIn: true,
+            recipe: FilmRecipe(
             exposureEV: 0.06,
             wbTemperatureShift: 0.07,
             wbTintShift: 0.01,
@@ -203,16 +216,18 @@ public enum BuiltinPresets {
             highlightTint: SIMD3<Float>(0.014, 0.009, -0.006),
             splitBalance: 0.54
         )
-    )
+        )
+    }
 
     /// 柯达 Kodachrome 64：经典高密度反转片，扎实暗部与浓郁暖金红蓝表现
-    public static let kodakKodachrome64 = FilmPreset(
-        id: kodakKodachrome64ID,
-        name: "Kodachrome 64",
-        subtitle: "柯达传奇反转片 · 纯黑底座与浓郁暖金",
-        inspiration: .kodak,
-        isBuiltIn: true,
-        recipe: FilmRecipe(
+    public static var kodakKodachrome64: FilmPreset {
+        FilmPreset(
+            id: kodakKodachrome64ID,
+            name: "Kodachrome 64",
+            subtitle: CoreL10n.tr("preset.kodak_kodachrome64.subtitle"),
+            inspiration: .kodak,
+            isBuiltIn: true,
+            recipe: FilmRecipe(
             exposureEV: -0.06,
             wbTemperatureShift: 0.09,
             wbTintShift: 0.01,
@@ -236,18 +251,21 @@ public enum BuiltinPresets {
             highlightTint: SIMD3<Float>(0.016, 0.008, -0.010),
             splitBalance: 0.48
         )
-    )
+        )
+    }
 
-    /// 全部内置胶片风格预设（不含默认「无预设」）
-    public static let filmPresets: [FilmPreset] = [
-        ricohPositive,
-        ricohNegative,
-        ricohMoriyamaBW,
-        fujiClassicChrome,
-        fujiClassicNeg,
-        kodakPortra400,
-        kodakKodachrome64
-    ]
+    /// 全部内置胶片风格预设（不含默认「原色」）
+    public static var filmPresets: [FilmPreset] {
+        [
+            ricohPositive,
+            ricohNegative,
+            ricohMoriyamaBW,
+            fujiClassicChrome,
+            fujiClassicNeg,
+            kodakPortra400,
+            kodakKodachrome64
+        ]
+    }
 
-    public static let all: [FilmPreset] = [neutral] + filmPresets
+    public static var all: [FilmPreset] { [neutral] + filmPresets }
 }

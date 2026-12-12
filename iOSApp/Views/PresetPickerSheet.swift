@@ -52,11 +52,11 @@ public struct PresetPickerSheet: View {
 
                 // 1. 用户自定义直出预设
                 if !presetStore.userPresets.isEmpty {
-                    Section("我的直出预设") {
+                    Section(L10n.tr("presets.my_presets")) {
                         ForEach(presetStore.userPresets) { preset in
                             presetRow(preset)
                                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                    Button("删除", role: .destructive) {
+                                    Button(L10n.tr("common.delete"), role: .destructive) {
                                         Haptics.warning()
                                         try? presetStore.deleteUserPreset(id: preset.id)
                                     }
@@ -65,26 +65,26 @@ public struct PresetPickerSheet: View {
                     }
                 }
 
-                // 2. 内置胶片预设库（按品牌分组，主动点选才套用模板）
-                Section("理光 GR") {
+                // 2. 内置胶片预设库
+                Section(L10n.tr("presets.ricoh_gr")) {
                     ForEach(BuiltinPresets.filmPresets.filter { $0.inspiration == .ricohGR }) { preset in
                         presetRow(preset)
                     }
                 }
 
-                Section("富士 Fujifilm") {
+                Section(L10n.tr("presets.fujifilm")) {
                     ForEach(BuiltinPresets.filmPresets.filter { $0.inspiration == .fujifilm }) { preset in
                         presetRow(preset)
                     }
                 }
 
-                Section("柯达 Kodak") {
+                Section(L10n.tr("presets.kodak")) {
                     ForEach(BuiltinPresets.filmPresets.filter { $0.inspiration == .kodak }) { preset in
                         presetRow(preset)
                     }
                 }
 
-                // 3. 深度调色台入口（保留 List 原生按压高亮）
+                // 3. 深度调色台入口
                 Section {
                     Button {
                         Haptics.tap()
@@ -101,10 +101,10 @@ public struct PresetPickerSheet: View {
                                 .frame(width: leadingSlotWidth)
 
                             VStack(alignment: .leading, spacing: 3) {
-                                Text("以样张制作自定义预设")
+                                Text(L10n.tr("presets.lab_title"))
                                     .font(.body.weight(.medium))
                                     .foregroundStyle(.primary)
-                                Text("从相册或样张精调三原色、质感与导出 .cube")
+                                Text(L10n.tr("presets.lab_subtitle"))
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)
                             }
@@ -119,11 +119,11 @@ public struct PresetPickerSheet: View {
                 }
             }
             .listStyle(.insetGrouped)
-            .navigationTitle("胶片预设")
+            .navigationTitle(L10n.tr("presets.title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") {
+                    Button(L10n.tr("common.done")) {
                         Haptics.tap()
                         dismiss()
                     }
@@ -141,7 +141,7 @@ public struct PresetPickerSheet: View {
             dismiss()
             onQuickSaveLivePreset()
         } label: {
-            Label("将当前微调存为新预设", systemImage: "plus.circle.fill")
+            Label(L10n.tr("presets.save_live"), systemImage: "plus.circle.fill")
                 .font(.subheadline.weight(.semibold))
                 .frame(maxWidth: .infinity)
         }
@@ -156,7 +156,7 @@ public struct PresetPickerSheet: View {
             Haptics.detent()
             presetStore.resetLiveRecipeToActivePreset()
         } label: {
-            Text("复位微调")
+            Text(L10n.tr("common.reset"))
                 .font(.subheadline.weight(.medium))
         }
         .buttonStyle(.bordered)
@@ -179,7 +179,7 @@ public struct PresetPickerSheet: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text("无预设（标准原色）")
+                        Text(BuiltinPresets.neutral.name)
                             .font(.body.weight(isSelected ? .semibold : .regular))
                             .foregroundStyle(isSelected ? Color.appleCameraYellow : .primary)
 
@@ -188,7 +188,7 @@ public struct PresetPickerSheet: View {
                         }
                     }
 
-                    Text("不套用模板，还原 Display P3 传感器本色")
+                    Text(L10n.tr("presets.original_desc"))
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
@@ -218,7 +218,7 @@ public struct PresetPickerSheet: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text(preset.name)
+                        Text(L10n.presetDisplayName(preset.name))
                             .font(.body.weight(isSelected ? .semibold : .regular))
                             .foregroundStyle(isSelected ? Color.appleCameraYellow : .primary)
 
@@ -249,7 +249,7 @@ public struct PresetPickerSheet: View {
     }
 
     private var modifiedBadge: some View {
-        Text("已微调")
+        Text(L10n.tr("presets.edited_badge"))
             .font(.caption2.weight(.semibold))
             .foregroundStyle(Color.appleCameraYellow)
             .padding(.horizontal, 6)

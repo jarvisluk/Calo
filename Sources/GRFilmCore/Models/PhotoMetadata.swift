@@ -400,13 +400,14 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
         if normalized.unicodeScalars.allSatisfy(\.isASCII) {
             return normalized
         }
-        if normalized.contains("真超采样") { return "48MP->12MP SuperSample" }
-        if normalized.contains("高像素裁切") { return "48MP HighRes Crop" }
-        if normalized.contains("无损裁切") { return "48MP Center Crop 12MP" }
-        if normalized.contains("传感器原生") { return "Native 12MP 1:1" }
+        if normalized.contains("真超采样") || normalized.contains("48MP->12MP") { return "48MP->12MP SuperSample" }
+        if normalized.contains("高像素裁切") || normalized.contains("22MP") { return "48MP HighRes Crop" }
+        if normalized.contains("无损裁切") || normalized.contains("無損裁切") { return "48MP Center Crop 12MP" }
+        if normalized.contains("原生") || normalized.contains("ネイティブ") { return "Native 12MP" }
         if normalized.contains("MetalFX") { return "MetalFX Spatial Upscale" }
-        if normalized.contains("超分") { return "Lanczos Upscale" }
-        if normalized.contains("原生广角") { return "Native Wide" }
+        if normalized.contains("超分") || normalized.contains("超解像") { return "Lanczos Upscale" }
+        if normalized.contains("裁切") || normalized.contains("クロップ") { return "Sensor Crop" }
+        if normalized.contains("标准") || normalized.contains("標準") || normalized.contains("標準ズーム") { return "Standard Zoom" }
         return ""
     }
 
@@ -414,9 +415,11 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
         if text.unicodeScalars.allSatisfy(\.isASCII) {
             return text
         }
-        if text.contains("已生效") || text.contains("开启") || text.contains("工作") { return "Active" }
-        if text.contains("关闭") { return "Off" }
-        if text.contains("托管") || text.contains("自动") { return "Auto" }
+        if text.contains("已生效") || text.contains("开启") || text.contains("開啟") || text.contains("工作") || text.contains("有効") || text.contains("オン") {
+            return "Active"
+        }
+        if text.contains("关闭") || text.contains("關閉") || text.contains("オフ") { return "Off" }
+        if text.contains("托管") || text.contains("自动") || text.contains("自動") { return "Auto" }
         return "Hardware"
     }
 }

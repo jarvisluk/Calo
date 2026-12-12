@@ -57,9 +57,16 @@ public struct PhotoLabEditorView: View {
     @State private var presetThumbTask: Task<Void, Never>?
 
     private enum ColorToneSubmode: String, CaseIterable, Identifiable {
-        case wbMatrix   = "2D 白平衡"
-        case splitTone  = "360° 分离色调"
+        case wbMatrix
+        case splitTone
         var id: String { rawValue }
+
+        var localizedTitle: String {
+            switch self {
+            case .wbMatrix:  return L10n.tr("lab.submode.wb")
+            case .splitTone: return L10n.tr("lab.submode.split")
+            }
+        }
     }
 
     private var isPhotoEditMode: Bool {
@@ -101,20 +108,21 @@ public struct PhotoLabEditorView: View {
         let baseRecipe = initialRecipeOverride ?? active.recipe
         let resolvedBaseName: String = {
             if let custom = initialPresetTitleOverride, !custom.isEmpty {
-                return custom
+                return L10n.presetDisplayName(custom)
             }
             return active.name
         }()
         let baseDraftTitle: String = {
             if let customTitle = initialPresetTitleOverride,
                !customTitle.isEmpty,
-               customTitle != BuiltinPresets.neutral.name {
+               customTitle != BuiltinPresets.neutral.name,
+               customTitle != "无预设" {
                 return Self.cleanedMicroTweakTitle(from: customTitle)
             }
             if active.id == BuiltinPresets.neutralID {
-                return "自定义直出"
+                return L10n.tr("lab.custom_preset")
             }
-            return active.isBuiltIn ? "\(active.name) 自调" : active.name
+            return active.isBuiltIn ? L10n.fmt("camera.preset_tweak_fmt", active.name) : active.name
         }()
 
         self.initialRecipe = baseRecipe
@@ -154,7 +162,7 @@ public struct PhotoLabEditorView: View {
                         ProgressView()
                             .tint(.appleCameraYellow)
                             .scaleEffect(1.15)
-                        Text("正在全分辨率冲印保存…")
+                        Text(L10n.tr("lab.saving"))
                             .font(.footnote.weight(.medium))
                             .foregroundStyle(.white)
                     }
@@ -174,25 +182,25 @@ public struct PhotoLabEditorView: View {
         .onChange(of: currentSelectedDial) { _, _ in
             Haptics.tick()
         }
-        .confirmationDialog("放弃此次调色更改？", isPresented: $isShowingDiscardConfirm, titleVisibility: .visible) {
-            Button("放弃更改", role: .destructive) {
+        .confirmationDialog(L10n.tr("lab.discard_title"), isPresented: $isShowingDiscardConfirm, titleVisibility: .visible) {
+            Button(L10n.tr("lab.discard_action"), role: .destructive) {
                 Haptics.warning()
                 dismiss()
             }
-            Button("继续编辑", role: .cancel) {
+            Button(L10n.tr("lab.keep_editing"), role: .cancel) {
                 Haptics.tap()
             }
         }
-        .alert("存储为相机直出预设", isPresented: $isShowingSaveAlert) {
-            TextField("预设名称（如：理光街拍直出）", text: $draftPresetName)
-            Button("取消", role: .cancel) {
+        .alert(L10n.tr("presets.save_live"), isPresented: $isShowingSaveAlert) {
+            TextField(L10n.tr("lab.preset_placeholder"), text: $draftPresetName)
+            Button(L10n.tr("common.cancel"), role: .cancel) {
                 Haptics.tap()
             }
-            Button("存储并启用直出") {
+            Button(L10n.tr("lab.save_and_enable")) {
                 commitSavePreset()
             }
         } message: {
-            Text("保存后将烘焙为 Display P3 33³ 3D LUT 并设为当前相机预设，后续取景与快门成片均按此色彩直出。")
+            Text(L10n.tr("lab.save_message"))
         }
         .task {
             await prepareMasterImageAndInitialRender()
@@ -234,7 +242,7 @@ public struct PhotoLabEditorView: View {
                     dismiss()
                 }
             } label: {
-                Text("取消")
+                Text(L10n.tr("common.cancel"))
                     .font(.body.weight(.medium))
                     .foregroundStyle(.white.opacity(0.92))
                     .padding(.horizontal, 4)
@@ -260,7 +268,7 @@ public struct PhotoLabEditorView: View {
                     HStack(spacing: 4) {
                         Image(systemName: isShowingOriginal ? "eye.fill" : "eye")
                             .font(.footnote.weight(.semibold))
-                        Text("原片")
+                        Text(L10n.tr("common.original"))
                             .font(.footnote.weight(.semibold))
                     }
                     .foregroundStyle(isShowingOriginal ? .black : .white.opacity(0.90))
@@ -274,7 +282,7 @@ public struct PhotoLabEditorView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(CameraPressButtonStyle(pressedScale: 0.94))
-                .accessibilityLabel(isShowingOriginal ? "正在查看原片，轻点回到调色效果" : "对比原片")
+                .accessibilityLabel(L10n.tr(isShowingOriginal ? "lab.original_toggle_on" : "lab.original_toggle_off"))
             }
 
             Spacer(minLength: 4)
@@ -290,7 +298,7 @@ public struct PhotoLabEditorView: View {
                             .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
-                    .accessibilityLabel("更换参考照片")
+                    .accessibilityLabel(L10n.tr("lab.import_photo_a11y"))
                 }
 
                 moreActionsMenu
@@ -312,19 +320,19 @@ public struct PhotoLabEditorView: View {
                     workingRecipe = initialRecipe
                     activePresetBaseName = initialPresetBaseName
                 } label: {
-                    Label("恢复打开时状态", systemImage: "arrow.uturn.backward")
+                    Label(L10n.tr("lab.restore_initial"), systemImage: "arrow.uturn.backward")
                 }
                 Button(role: .destructive) {
                     Haptics.detent()
                     workingRecipe = .neutral
                     activePresetBaseName = BuiltinPresets.neutral.name
                     editingExistingUserPresetID = nil
-                    draftPresetName = "自定义直出"
+                    draftPresetName = L10n.tr("lab.custom_preset")
                 } label: {
-                    Label("还原为无滤镜原色", systemImage: "circle.slash")
+                    Label(L10n.tr("lab.reset_to_original"), systemImage: "circle.slash")
                 }
             } label: {
-                Text("复原")
+                Text(L10n.tr("common.revert"))
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.red)
                     .padding(.horizontal, 12)
@@ -343,10 +351,10 @@ public struct PhotoLabEditorView: View {
                     workingRecipe = .neutral
                     activePresetBaseName = BuiltinPresets.neutral.name
                     editingExistingUserPresetID = nil
-                    draftPresetName = "自定义直出"
+                    draftPresetName = L10n.tr("lab.custom_preset")
                 }
             } label: {
-                Text("复原")
+                Text(L10n.tr("common.revert"))
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.red)
                     .padding(.horizontal, 12)
@@ -361,14 +369,14 @@ public struct PhotoLabEditorView: View {
 
     private var moreActionsMenu: some View {
         Menu {
-            Section("相机直出预设") {
+            Section(L10n.tr("lab.section.preset")) {
                 if editingExistingUserPresetID != nil {
                     Button {
                         Haptics.tap()
                         saveOverwritesCurrent = true
                         commitSavePreset()
                     } label: {
-                        Label("更新“\(draftPresetName)”并设为直出", systemImage: "arrow.triangle.2.circlepath")
+                        Label(L10n.fmt("lab.update_preset_fmt", draftPresetName), systemImage: "arrow.triangle.2.circlepath")
                     }
                 }
                 Button {
@@ -377,26 +385,26 @@ public struct PhotoLabEditorView: View {
                     prepareDraftPresetNameForSave()
                     isShowingSaveAlert = true
                 } label: {
-                    Label("将当前调色存为直出预设…", systemImage: "plus.circle")
+                    Label(L10n.tr("lab.save_as_preset_ellipsis"), systemImage: "plus.circle")
                 }
             }
 
             if let cubeURL = exportedCubeURL {
-                Section("3D LUT 导出") {
+                Section(L10n.tr("lab.section.lut")) {
                     ShareLink(item: cubeURL) {
-                        Label("导出当前配方 33³ .cube", systemImage: "square.and.arrow.up")
+                        Label(L10n.tr("lab.export_cube"), systemImage: "square.and.arrow.up")
                     }
                 }
             }
 
-            Section("复位") {
+            Section(L10n.tr("common.reset")) {
                 if hasRecipeChangedFromInitial {
                     Button {
                         Haptics.detent()
                         workingRecipe = initialRecipe
                         activePresetBaseName = initialPresetBaseName
                     } label: {
-                        Label("恢复打开时状态", systemImage: "arrow.uturn.backward")
+                        Label(L10n.tr("lab.restore_initial"), systemImage: "arrow.uturn.backward")
                     }
                 }
                 Button {
@@ -404,9 +412,9 @@ public struct PhotoLabEditorView: View {
                     workingRecipe = .neutral
                     activePresetBaseName = BuiltinPresets.neutral.name
                     editingExistingUserPresetID = nil
-                    draftPresetName = "自定义直出"
+                    draftPresetName = L10n.tr("lab.custom_preset")
                 } label: {
-                    Label("还原无滤镜标准色", systemImage: "circle.slash")
+                    Label(L10n.tr("lab.reset_to_original"), systemImage: "circle.slash")
                 }
             }
         } label: {
@@ -416,7 +424,7 @@ public struct PhotoLabEditorView: View {
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
         }
-        .accessibilityLabel("更多调色选项")
+        .accessibilityLabel(L10n.tr("lab.more_options_a11y"))
     }
 
     @ViewBuilder
@@ -430,7 +438,7 @@ public struct PhotoLabEditorView: View {
                     dismiss()
                 }
             } label: {
-                Text("完成")
+                Text(L10n.tr("common.done"))
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(.black)
                     .padding(.horizontal, 14)
@@ -448,7 +456,7 @@ public struct PhotoLabEditorView: View {
                     saveOverwritesCurrent = true
                     commitSavePreset()
                 } label: {
-                    Label("更新“\(draftPresetName)”并设为直出", systemImage: "arrow.triangle.2.circlepath")
+                    Label(L10n.fmt("lab.update_preset_fmt", draftPresetName), systemImage: "arrow.triangle.2.circlepath")
                 }
 
                 Button {
@@ -456,10 +464,10 @@ public struct PhotoLabEditorView: View {
                     saveOverwritesCurrent = false
                     isShowingSaveAlert = true
                 } label: {
-                    Label("另存为新直出预设…", systemImage: "plus.circle")
+                    Label(L10n.tr("lab.save_as_new_ellipsis"), systemImage: "plus.circle")
                 }
             } label: {
-                Text("存储预设")
+                Text(L10n.tr("presets.save_live"))
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(.black)
                     .padding(.horizontal, 14)
@@ -475,7 +483,7 @@ public struct PhotoLabEditorView: View {
                 prepareDraftPresetNameForSave()
                 isShowingSaveAlert = true
             } label: {
-                Text("存储预设")
+                Text(L10n.tr("presets.save_live"))
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(.black)
                     .padding(.horizontal, 14)
@@ -521,7 +529,7 @@ public struct PhotoLabEditorView: View {
 
             VStack {
                 if isShowingOriginal {
-                    Text("原片")
+                    Text(L10n.tr("common.original"))
                         .font(.footnote.weight(.bold))
                         .foregroundStyle(.black)
                         .padding(.horizontal, 14)
@@ -581,7 +589,7 @@ public struct PhotoLabEditorView: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
-                    Text("轻点套用胶片色彩基底 · 长按自定义预设可管理")
+                    Text(L10n.tr("lab.preset_strip_hint"))
                         .font(.system(size: 10))
                         .foregroundStyle(.white.opacity(0.5))
                         .lineLimit(1)
@@ -596,7 +604,7 @@ public struct PhotoLabEditorView: View {
                         prepareDraftPresetNameForSave()
                         isShowingSaveAlert = true
                     } label: {
-                        Label("存为预设", systemImage: "plus")
+                        Label(L10n.tr("presets.save_live"), systemImage: "plus")
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(Color.appleCameraYellow)
                             .padding(.horizontal, 9)
@@ -619,7 +627,9 @@ public struct PhotoLabEditorView: View {
                             activePresetBaseName = preset.name
                             if preset.isBuiltIn {
                                 editingExistingUserPresetID = nil
-                                draftPresetName = preset.id == BuiltinPresets.neutralID ? "自定义直出" : "\(preset.name) 自调"
+                                draftPresetName = preset.id == BuiltinPresets.neutralID
+                                    ? L10n.tr("lab.custom_preset")
+                                    : L10n.fmt("camera.preset_tweak_fmt", preset.name)
                             } else {
                                 editingExistingUserPresetID = preset.id
                                 draftPresetName = preset.name
@@ -674,7 +684,7 @@ public struct PhotoLabEditorView: View {
                                         editingExistingUserPresetID = nil
                                     }
                                 } label: {
-                                    Label("删除预设“\(preset.name)”", systemImage: "trash")
+                                    Label(L10n.fmt("lab.delete_preset_fmt", preset.name), systemImage: "trash")
                                 }
                             }
                         }
@@ -705,7 +715,7 @@ public struct PhotoLabEditorView: View {
                                 activeColorToneSubmode = mode
                             }
                         } label: {
-                            Text(mode.rawValue)
+                            Text(mode.localizedTitle)
                                 .font(.system(size: 11, weight: selected ? .bold : .medium))
                                 .foregroundStyle(selected ? .black : .white.opacity(0.80))
                                 .padding(.horizontal, 10)
@@ -729,7 +739,7 @@ public struct PhotoLabEditorView: View {
                         .foregroundStyle(isWBModified ? Color.appleCameraYellow : .white.opacity(0.55))
 
                     if isWBModified {
-                        Button("复位") {
+                        Button(L10n.tr("common.reset")) {
                             Haptics.detent()
                             withAnimation(.snappy(duration: 0.16)) {
                                 workingRecipe.wbTemperatureShift = 0.0
@@ -741,7 +751,7 @@ public struct PhotoLabEditorView: View {
                         .buttonStyle(.plain)
                     }
                 } else if isSplitModified {
-                    Button("复位分离") {
+                    Button(L10n.tr("lab.reset_split")) {
                         Haptics.detent()
                         withAnimation(.snappy(duration: 0.16)) {
                             workingRecipe.shadowTint = .zero
@@ -776,20 +786,20 @@ public struct PhotoLabEditorView: View {
                         Spacer()
                         ColorGradingWheel(
                             rgbTint: $workingRecipe.shadowTint,
-                            title: "暗部色调",
+                            title: L10n.tr("ctrl.shadows"),
                             diameter: 96
                         )
                         Spacer()
                         ColorGradingWheel(
                             rgbTint: $workingRecipe.highlightTint,
-                            title: "高光色调",
+                            title: L10n.tr("ctrl.highlights"),
                             diameter: 96
                         )
                         Spacer()
                     }
 
                     HStack(spacing: 10) {
-                        Text("分离平衡")
+                        Text(L10n.tr("camera.split_balance"))
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.white.opacity(0.75))
 
@@ -908,7 +918,7 @@ public struct PhotoLabEditorView: View {
                         )
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("轻点复位\(activeDial.shortTitle)")
+                    .accessibilityLabel(L10n.fmt("camera.reset_single_fmt", activeDial.shortTitle))
                 }
                 .padding(.horizontal, 18)
 
@@ -957,7 +967,7 @@ public struct PhotoLabEditorView: View {
                             }
                         }
 
-                        Text(tab.rawValue)
+                        Text(tab.localizedTitle)
                             .font(.caption2.weight(isSelected ? .bold : .medium))
                             .foregroundStyle(isSelected ? Color.appleCameraYellow : Color.white.opacity(0.68))
                             .lineLimit(1)
@@ -1202,9 +1212,9 @@ public struct PhotoLabEditorView: View {
     private func prepareDraftPresetNameForSave() {
         if let matched = ([BuiltinPresets.neutral] + presetStore.allPresets).first(where: { $0.recipe == workingRecipe }) {
             if matched.id == BuiltinPresets.neutralID {
-                draftPresetName = "自定义直出 \(presetStore.userPresets.count + 1)"
+                draftPresetName = L10n.fmt("camera.custom_preset_numbered_fmt", presetStore.userPresets.count + 1)
             } else if matched.isBuiltIn {
-                draftPresetName = "\(matched.name) 自调"
+                draftPresetName = L10n.fmt("camera.preset_tweak_fmt", matched.name)
             } else {
                 draftPresetName = matched.name
             }
@@ -1218,8 +1228,8 @@ public struct PhotoLabEditorView: View {
         if let exact = allCandidates.first(where: { $0.recipe == workingRecipe }) {
             return exact.name
         }
-        if activePresetBaseName == BuiltinPresets.neutral.name || activePresetBaseName.isEmpty {
-            return "自定义调色"
+        if activePresetBaseName == BuiltinPresets.neutral.name || activePresetBaseName == "无预设" || activePresetBaseName.isEmpty {
+            return L10n.tr("lab.custom_grade")
         }
         return Self.cleanedMicroTweakTitle(from: activePresetBaseName)
     }
@@ -1228,7 +1238,7 @@ public struct PhotoLabEditorView: View {
         do {
             let saved = try presetStore.saveUserPresetFromPhotoGrade(
                 name: draftPresetName,
-                subtitle: "实拍样张调色直出预设",
+                subtitle: L10n.tr("camera.live_preset_subtitle"),
                 recipe: workingRecipe,
                 referencePhotoFilename: initialReferenceFilename,
                 existingPresetID: saveOverwritesCurrent ? editingExistingUserPresetID : nil,
@@ -1238,7 +1248,7 @@ public struct PhotoLabEditorView: View {
             draftPresetName = saved.name
             activePresetBaseName = saved.name
             Haptics.success()
-            showTransientBanner("已启用“\(saved.name)”直出")
+            showTransientBanner(L10n.fmt("lab.enabled_preset_fmt", saved.name))
 
             if let master = masterCGImage {
                 schedulePresetThumbnailGeneration(for: master)
@@ -1302,7 +1312,7 @@ public struct PhotoLabEditorView: View {
                 dismiss()
             } else {
                 Haptics.error()
-                showTransientBanner("重冲保存失败，请重试")
+                showTransientBanner(L10n.tr("lab.save_failed"))
             }
         }
     }
@@ -1323,10 +1333,16 @@ public struct PhotoLabEditorView: View {
 
     private static func cleanedMicroTweakTitle(from base: String) -> String {
         let trimmed = base.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.hasSuffix("微调") || trimmed.hasSuffix("自调") {
+        if trimmed.hasSuffix("微调")
+            || trimmed.hasSuffix("微調")
+            || trimmed.hasSuffix("自调")
+            || trimmed.hasSuffix("自調")
+            || trimmed.hasSuffix("Edited")
+            || trimmed.hasSuffix("Custom")
+            || trimmed.hasSuffix("調整") {
             return trimmed
         }
-        return "\(trimmed) 微调"
+        return L10n.fmt("lab.custom_tweak_suffix_fmt", trimmed)
     }
 
     private nonisolated static func downsampleIfNeeded(_ image: CGImage, maxEdge: Int) -> CGImage {
@@ -1393,14 +1409,25 @@ public struct PhotoLabEditorView: View {
 
 // MARK: - 编辑模式分类枚举
 private enum EditorModeTab: String, CaseIterable, Identifiable, Hashable {
-    case presets      = "预设"
-    case tone         = "影调"
-    case color        = "色彩"
-    case whiteBalance = "色调"
-    case calibration  = "三原色"
-    case character    = "质感"
+    case presets
+    case tone
+    case color
+    case whiteBalance
+    case calibration
+    case character
 
     var id: String { rawValue }
+
+    var localizedTitle: String {
+        switch self {
+        case .presets:      return L10n.tr("lab.tab.presets")
+        case .tone:         return L10n.tr("lab.tab.tone")
+        case .color:        return L10n.tr("lab.tab.color")
+        case .whiteBalance: return L10n.tr("lab.tab.wb")
+        case .calibration:  return L10n.tr("lab.tab.rgb")
+        case .character:    return L10n.tr("lab.tab.film")
+        }
+    }
 
     var symbol: String {
         switch self {
@@ -1444,49 +1471,49 @@ private enum AdjustmentDialID: String, Identifiable, Hashable {
 
     var shortTitle: String {
         switch self {
-        case .exposure:    return "曝光"
-        case .contrast:    return "对比"
-        case .highlights:  return "高光"
-        case .shadows:     return "暗部"
-        case .whitePoint:  return "白点"
-        case .blackPoint:  return "黑点"
-        case .monochrome:  return "黑白"
-        case .monoRed:     return "红滤镜"
-        case .monoGreen:   return "绿滤镜"
-        case .saturation:  return "饱和"
-        case .midtoneSat:  return "中调饱和"
-        case .dirPurity:   return "纯净度"
-        case .colorChrome: return "色彩密度"
-        case .redHue:      return "红相"
-        case .greenHue:    return "绿相"
-        case .blueHue:     return "蓝相"
-        case .vignette:    return "暗角"
-        case .grain:       return "颗粒"
-        case .halation:    return "红晕"
+        case .exposure:    return L10n.tr("ctrl.exposure")
+        case .contrast:    return L10n.tr("ctrl.contrast")
+        case .highlights:  return L10n.tr("ctrl.highlights")
+        case .shadows:     return L10n.tr("ctrl.shadows")
+        case .whitePoint:  return L10n.tr("ctrl.white_point")
+        case .blackPoint:  return L10n.tr("ctrl.black_point")
+        case .monochrome:  return L10n.tr("lab.mono_off")
+        case .monoRed:     return L10n.tr("lab.dial.mono_red")
+        case .monoGreen:   return L10n.tr("lab.dial.mono_green")
+        case .saturation:  return L10n.tr("ctrl.saturation")
+        case .midtoneSat:  return L10n.tr("info.midtone_sat")
+        case .dirPurity:   return L10n.tr("info.purity")
+        case .colorChrome: return L10n.tr("info.color_chrome")
+        case .redHue:      return L10n.tr("info.red_hue")
+        case .greenHue:    return L10n.tr("info.green_hue")
+        case .blueHue:     return L10n.tr("info.blue_hue")
+        case .vignette:    return L10n.tr("info.vignette")
+        case .grain:       return L10n.tr("info.grain")
+        case .halation:    return L10n.tr("info.halation")
         }
     }
 
     var detailTitle: String {
         switch self {
-        case .exposure:    return "曝光补偿"
-        case .contrast:    return "对比度曲线"
-        case .highlights:  return "高光（左压暗 ↔ 右提亮）"
-        case .shadows:     return "暗部（左压暗 ↔ 右提亮）"
-        case .whitePoint:  return "白点（纸白 ↔ 通透纯白）"
-        case .blackPoint:  return "黑点（压实黑场 ↔ 胶片柔黑）"
-        case .monochrome:  return "黑白胶片模式"
-        case .monoRed:     return "红色滤镜权重（压暗蓝天）"
-        case .monoGreen:   return "绿色滤镜权重（肤色亮度）"
-        case .saturation:  return "基础饱和度"
-        case .midtoneSat:  return "中间调饱和增益（理光耦合）"
-        case .dirPurity:   return "色彩纯净度（DIR 耦合）"
-        case .colorChrome: return "高饱和色彩密度（Color Chrome）"
-        case .redHue:      return "红色色相（品红 ↔ 暖橙红）"
-        case .greenHue:    return "绿色色相（翠青 ↔ 暖黄绿）"
-        case .blueHue:     return "蓝色色相（深钴蓝 ↔ 理光青蓝）"
-        case .vignette:    return "镜头光学暗角"
-        case .grain:       return "单色银盐颗粒"
-        case .halation:    return "高光红晕（Halation）"
+        case .exposure:    return L10n.tr("lab.detail.exposure")
+        case .contrast:    return L10n.tr("lab.detail.contrast")
+        case .highlights:  return L10n.tr("lab.detail.highlights")
+        case .shadows:     return L10n.tr("lab.detail.shadows")
+        case .whitePoint:  return L10n.tr("lab.detail.white_point")
+        case .blackPoint:  return L10n.tr("lab.detail.black_point")
+        case .monochrome:  return L10n.tr("lab.detail.monochrome")
+        case .monoRed:     return L10n.tr("lab.detail.mono_red")
+        case .monoGreen:   return L10n.tr("lab.detail.mono_green")
+        case .saturation:  return L10n.tr("lab.detail.saturation")
+        case .midtoneSat:  return L10n.tr("lab.detail.midtone_sat")
+        case .dirPurity:   return L10n.tr("lab.detail.purity")
+        case .colorChrome: return L10n.tr("lab.detail.color_chrome")
+        case .redHue:      return L10n.tr("lab.detail.red_hue")
+        case .greenHue:    return L10n.tr("lab.detail.green_hue")
+        case .blueHue:     return L10n.tr("lab.detail.blue_hue")
+        case .vignette:    return L10n.tr("lab.detail.vignette")
+        case .grain:       return L10n.tr("lab.detail.grain")
+        case .halation:    return L10n.tr("lab.detail.halation")
         }
     }
 
@@ -1714,7 +1741,7 @@ private struct MonochromeDialButton: View {
                         .foregroundStyle(isMonochromeOn ? .black : .white.opacity(0.84))
                 }
 
-                Text(isMonochromeOn ? "黑白开" : "黑白")
+                Text(L10n.tr(isMonochromeOn ? "lab.mono_on" : "lab.mono_off"))
                     .font(.system(size: 10, weight: isMonochromeOn ? .bold : .medium))
                     .foregroundStyle(isMonochromeOn ? Color.appleCameraYellow : Color.white.opacity(0.56))
                     .lineLimit(1)

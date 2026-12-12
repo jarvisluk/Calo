@@ -774,9 +774,9 @@ struct GRFilmCoreTests {
         #expect(info.formattedFocalLength35mm == "36 mm")
         #expect(info.formattedFocalLengthPhysical == "6.76 mm")
         #expect(info.formattedExposureBias == "-0.3 EV")
-        #expect(info.whiteBalanceMode == "手动")
-        #expect(info.flashDescription == "未闪光")
-        #expect(info.meteringModeDescription == "评价测光")
+        #expect(["Manual", "手动", "手動", "マニュアル"].contains(info.whiteBalanceMode ?? ""))
+        #expect(["Off", "未闪光", "未閃光", "非発光"].contains(info.flashDescription ?? ""))
+        #expect(["Multi", "评价测光", "評價測光", "評価測光"].contains(info.meteringModeDescription ?? ""))
         #expect(info.timeZoneOffset == "+09:00")
         #expect(info.hasValidLocation == true)
         #expect(abs((info.latitude ?? 0) - 35.6595) < 1e-3)
@@ -784,7 +784,9 @@ struct GRFilmCoreTests {
         #expect(info.formattedCoordinates == "35.6595° N, 139.7004° E")
         #expect(info.formattedAltitude == "42.5 m")
         #expect(info.formattedAccuracy == "±6.2 m")
-        #expect(info.formattedHeading?.contains("东南") == true)
+        let headingText = info.formattedHeading ?? ""
+        #expect(headingText.contains("128°"))
+        #expect(["SE", "东南", "東南", "南東"].contains(where: { headingText.contains($0) }))
         #expect(info.caption?.contains("GR Positive") == true)
         #expect(info.zoomStrategyFromCaption == "1.5× 48MP→12MP 真超采样")
         #expect(info.userCommentField(named: "WB")?.contains("5600K") == true)
@@ -842,6 +844,74 @@ struct GRFilmCoreTests {
         #expect(broken.formatBadge == "HEIC")
         #expect(broken.dateTimeOriginal == fallbackDate)
         #expect(!broken.hasValidLocation)
+    }
+
+    @Test("点测白平衡解算器准确中和偏色、满足中性灰不动点并过滤过暗/过曝区域与坐标翻转")
+    func spotWhiteBalanceSolverPhysicsAndGeometry() {
+        // 1. 暖黄偏色白纸（R 高 B 低）→ 应降低 R 增益、抬升 B 增益进行冷补偿
+        let baseGains = SIMD3<Float>(2.0, 1.0, 1.6)
+        let warmOutcome = WhiteBalanceSpotSolver.solveNeutralizingGains(
+            currentGains: baseGains,
+            sampledLinearRGB: SIMD3<Float>(0.72, 0.48, 0.24),
+            maxGain: 4.0
+        )
+        guard case .resolved(let warmGains) = warmOutcome else {
+            Issue.record("预期正常解算暖偏白点，实际返回 \(warmOutcome)")
+            return
+        }
+        #expect(warmGains.x < baseGains.x)
+        #expect(warmGains.z > baseGains.z)
+        #expect(abs(min(warmGains.x, min(warmGains.y, warmGains.z)) - 1.0) < 1e-4)
+        #expect(max(warmGains.x, max(warmGains.y, warmGains.z)) <= 4.0 + 1e-4)
+
+        // 2. 绿偏荧光灯（G 偏高）→ R 与 B 相对 G 同向抬升（洋红补偿）
+        let greenOutcome = WhiteBalanceSpotSolver.solveNeutralizingGains(
+            currentGains: baseGains,
+            sampledLinearRGB: SIMD3<Float>(0.45, 0.60, 0.45),
+            maxGain: 4.0
+        )
+        guard case .resolved(let greenGains) = greenOutcome else {
+            Issue.record("预期正常解算偏绿白点")
+            return
+        }
+        #expect(greenGains.x / greenGains.y > baseGains.x / baseGains.y)
+        #expect(greenGains.z / greenGains.y > baseGains.z / baseGains.y)
+
+        // 3. 中性灰/纯白不动点：再次点测已中和区域应保持增益零漂移
+        let neutralOutcome = WhiteBalanceSpotSolver.solveNeutralizingGains(
+            currentGains: baseGains,
+            sampledLinearRGB: SIMD3<Float>(0.50, 0.50, 0.50),
+            maxGain: 4.0
+        )
+        guard case .resolved(let neutralGains) = neutralOutcome else {
+            Issue.record("预期中性灰为不动点")
+            return
+        }
+        #expect(simd_distance(neutralGains, baseGains) < 1e-4)
+
+        // 4. 极暗噪点与高光截断保护
+        #expect(WhiteBalanceSpotSolver.solveNeutralizingGains(
+            currentGains: baseGains,
+            sampledLinearRGB: SIMD3<Float>(0.005, 0.008, 0.004),
+            maxGain: 4.0
+        ) == .tooDark)
+        #expect(WhiteBalanceSpotSolver.solveNeutralizingGains(
+            currentGains: baseGains,
+            sampledLinearRGB: SIMD3<Float>(0.99, 0.98, 0.99),
+            maxGain: 4.0
+        ) == .clippedHighlights)
+
+        // 5. Core Image 坐标系 Y 轴翻转映射：点击取景窗顶部(vy=0.1)应映射到图像高 Y 区域
+        let extent = CGRect(x: 0, y: 0, width: 1200, height: 1600)
+        let viewSize = CGSize(width: 420, height: 560)
+        let topRect = WhiteBalanceSpotSolver.sampleRectInCIImage(
+            normalizedViewPoint: CGPoint(x: 0.25, y: 0.10),
+            viewfinderSize: viewSize,
+            imageExtent: extent
+        )
+        #expect(abs(topRect.midX - 300) < 2)
+        #expect(abs(topRect.midY - 1440) < 2)
+        #expect(extent.contains(topRect))
     }
 }
 #endif
