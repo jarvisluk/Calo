@@ -913,5 +913,215 @@ struct GRFilmCoreTests {
         #expect(abs(topRect.midY - 1440) < 2)
         #expect(extent.contains(topRect))
     }
+
+    @Test("全部 8 条独立色彩管线在完全相同的中性滑块下产生本质不同的输出，且均满足灰阶单调与亮白守恒")
+    func allEightPipelinesProduceDistinctOutputsWithIdenticalNeutralSliders() {
+        let probeSwatches: [SIMD3<Float>] = [
+            SIMD3<Float>(0.18, 0.18, 0.18), // 深暗灰
+            SIMD3<Float>(0.50, 0.50, 0.50), // 中灰
+            SIMD3<Float>(0.82, 0.82, 0.82), // 高光灰
+            SIMD3<Float>(0.78, 0.22, 0.20), // 高饱和红
+            SIMD3<Float>(0.20, 0.42, 0.22), // 暗部树叶绿
+            SIMD3<Float>(0.52, 0.78, 0.44), // 亮部树叶绿
+            SIMD3<Float>(0.22, 0.48, 0.86), // 蓝天
+            SIMD3<Float>(0.82, 0.62, 0.50)  // 暖肤色
+        ]
+
+        var signatures: [(FilmColorPipeline, [SIMD3<Float>])] = []
+
+        for engine in FilmColorPipeline.allCases {
+            var recipe = FilmRecipe.neutral
+            recipe.pipeline = engine
+
+            // 1. 校验 101 级灰阶严格单调递增与清亮白场
+            var prevL: Float = -1.0
+            for i in 0...100 {
+                let v = Float(i) / 100.0
+                let out = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(repeating: v), recipe: recipe)
+                let luma = 0.229 * out.x + 0.692 * out.y + 0.079 * out.z
+                #expect(luma >= prevL - 1e-5, "\(engine.asciiIdentifier) 灰阶在 v=\(v) 非单调")
+                prevL = luma
+            }
+            let whiteOut = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(repeating: 1.0), recipe: recipe)
+            let whiteLuma = 0.229 * whiteOut.x + 0.692 * whiteOut.y + 0.079 * whiteOut.z
+            #expect(whiteLuma > 0.98, "\(engine.asciiIdentifier) 中性滑块下纯白发灰: \(whiteLuma)")
+
+            let outs = probeSwatches.map { CubeLUTGenerator.evaluateColor(srgb: $0, recipe: recipe) }
+            signatures.append((engine, outs))
+        }
+
+        // 2. 任意两条不同管线在完全相同的中性参数下都必须有显著可测的色彩/影调结构差异
+        for i in 0..<signatures.count {
+            for j in (i + 1)..<signatures.count {
+                let (eA, outA) = signatures[i]
+                let (eB, outB) = signatures[j]
+                let maxDiff = zip(outA, outB).map { simd_distance($0, $1) }.max() ?? 0
+                #expect(maxDiff > 0.015, "管线 \(eA.asciiIdentifier) 与 \(eB.asciiIdentifier) 在相同中性参数下差异过小: \(maxDiff)")
+            }
+        }
+    }
+
+    @Test("校验各品牌专属色彩物理机制：富士二维明度色相扭转、红压制与FX Blue、理光三次亮度曲线、柯达RA-4与K-14减色透射")
+    func brandPipelineSpecificColorPhysicsSignatures() {
+        var stdRecipe = FilmRecipe.neutral
+        stdRecipe.pipeline = .standard
+
+        // 1. 富士 Classic Neg.：暗部绿向冷翠青（更强 B/G 偏青）的扭转显著强于亮部树叶绿
+        var cnRecipe = FilmRecipe.neutral
+        cnRecipe.pipeline = .fujiClassicNeg
+        let darkGreenIn = SIMD3<Float>(0.14, 0.34, 0.16)
+        let brightGreenIn = SIMD3<Float>(0.56, 0.84, 0.50)
+        let darkGreenStd = CubeLUTGenerator.evaluateColor(srgb: darkGreenIn, recipe: stdRecipe)
+        let darkGreenCN = CubeLUTGenerator.evaluateColor(srgb: darkGreenIn, recipe: cnRecipe)
+        let brightGreenStd = CubeLUTGenerator.evaluateColor(srgb: brightGreenIn, recipe: stdRecipe)
+        let brightGreenCN = CubeLUTGenerator.evaluateColor(srgb: brightGreenIn, recipe: cnRecipe)
+        let darkCyanShift = (darkGreenCN.z - darkGreenCN.x) - (darkGreenStd.z - darkGreenStd.x)
+        let brightCyanShift = (brightGreenCN.z - brightGreenCN.x) - (brightGreenStd.z - brightGreenStd.x)
+        #expect(darkCyanShift > brightCyanShift + 0.015, "Classic Neg. 暗部绿冷翠偏移(\(darkCyanShift))应显著强于亮部绿(\(brightCyanShift))")
+
+        // 2. 富士 Classic Chrome：选择性压制高饱和红色纯度 + Color Chrome FX Blue 压深蓝天明度
+        var ccRecipe = FilmRecipe.neutral
+        ccRecipe.pipeline = .fujiClassicChrome
+        let vividRed = SIMD3<Float>(0.84, 0.22, 0.20)
+        let redStd = CubeLUTGenerator.evaluateColor(srgb: vividRed, recipe: stdRecipe)
+        let redCC = CubeLUTGenerator.evaluateColor(srgb: vividRed, recipe: ccRecipe)
+        let redSpreadStd = redStd.x - max(redStd.y, redStd.z)
+        let redSpreadCC = redCC.x - max(redCC.y, redCC.z)
+        #expect(redSpreadCC < redSpreadStd - 0.04, "Classic Chrome 应选择性收敛红轴饱和度")
+
+        let vividBlue = SIMD3<Float>(0.14, 0.44, 0.88)
+        let blueStd = CubeLUTGenerator.evaluateColor(srgb: vividBlue, recipe: stdRecipe)
+        let blueCC = CubeLUTGenerator.evaluateColor(srgb: vividBlue, recipe: ccRecipe)
+        let blueLumaStd = 0.229 * blueStd.x + 0.692 * blueStd.y + 0.079 * blueStd.z
+        let blueLumaCC = 0.229 * blueCC.x + 0.692 * blueCC.y + 0.079 * blueCC.z
+        #expect(blueLumaCC < blueLumaStd - 0.025, "Classic Chrome FX Blue 应压深高饱和蓝天明度")
+
+        // 3. 理光正片 ISP：三次多项式曲线(pivot=0.44)压紧暗部同时提亮中亮通透度
+        var grPosRecipe = FilmRecipe.neutral
+        grPosRecipe.pipeline = .ricohPositive
+        let grShadow = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(repeating: 0.22), recipe: grPosRecipe).y
+        let grUpper = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(repeating: 0.72), recipe: grPosRecipe).y
+        #expect(grShadow < 0.21, "GR Positive 暗部应低于线性基准: \(grShadow)")
+        #expect(grUpper > 0.73, "GR Positive 中亮部应高于线性基准: \(grUpper)")
+
+        // 4. 柯达 Portra 400 (E-4050 + Endura RA-4) vs Kodachrome 64 (E-88 K-14 反转片)：
+        //    两者在 18% 中灰均严格锚定在 ~0.46 附近；而在暗部 (0.20) 与亮部 (0.80)，Portra 负片印相保留更多暗部与柔顺高光宽容度，
+        //    Kodachrome 64 反转片在暗部下潜更深、且高饱和红/蓝经 K-14 减色染料吸收后呈现更深邃的光学密度（更低明度）
+        var portraRecipe = FilmRecipe.neutral
+        portraRecipe.pipeline = .kodakPortraRA4
+        var k14Recipe = FilmRecipe.neutral
+        k14Recipe.pipeline = .kodakKodachromeK14
+
+        let portraMid = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(repeating: 0.46), recipe: portraRecipe).y
+        let k14Mid = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(repeating: 0.46), recipe: k14Recipe).y
+        #expect(abs(portraMid - 0.46) < 0.03, "Portra 400 中灰锚定偏离: \(portraMid)")
+        #expect(abs(k14Mid - 0.46) < 0.03, "Kodachrome 64 中灰锚定偏离: \(k14Mid)")
+
+        let portraShadow = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(repeating: 0.20), recipe: portraRecipe).y
+        let k14Shadow = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(repeating: 0.20), recipe: k14Recipe).y
+        #expect(portraShadow > k14Shadow + 0.015, "Portra 400 负片暗部宽容度(\(portraShadow))应高于 Kodachrome 64 反转片(\(k14Shadow))")
+
+        let portraRed = CubeLUTGenerator.evaluateColor(srgb: vividRed, recipe: portraRecipe)
+        let k14Red = CubeLUTGenerator.evaluateColor(srgb: vividRed, recipe: k14Recipe)
+        let portraRedLuma = 0.229 * portraRed.x + 0.692 * portraRed.y + 0.079 * portraRed.z
+        let k14RedLuma = 0.229 * k14Red.x + 0.692 * k14Red.y + 0.079 * k14Red.z
+        #expect(k14RedLuma < portraRedLuma - 0.03, "Kodachrome 64 减色染料高饱和红应比 Portra 负片更深邃浓重: \(k14RedLuma) vs \(portraRedLuma)")
+
+        // 5. 理光 GR III 高反差黑白 (DPReview ColorChecker 实测灰阶)：严格无色且暗部深邃下潜
+        var bwRecipe = FilmRecipe.neutral
+        bwRecipe.pipeline = .ricohHiBW
+        let bwDark = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(repeating: 0.20), recipe: bwRecipe)
+        #expect(abs(bwDark.x - bwDark.y) < 1e-5 && abs(bwDark.y - bwDark.z) < 1e-5)
+        #expect(bwDark.y < 0.04, "GR III Hi-BW 暗部下潜应贴合实测 ColorChecker 基准 (~0.016): \(bwDark.y)")
+
+        // 6. 校验 PCHIP 保单调样条精确过实测节点且在全部实测数据表上零过冲、严格单调
+        #expect(abs(EmpiricalFilmData.fujiClassicChromeRelativeTone.evaluate(0.25) - 0.22688) < 1e-4)
+        #expect(abs(EmpiricalFilmData.ricohGR3PositiveLuma.evaluate(0.50) - 0.48348) < 1e-4)
+        #expect(abs(EmpiricalFilmData.ricohGR3NegativeLuma.evaluate(0.50) - 0.55650) < 1e-4)
+        #expect(abs(EmpiricalFilmData.ricohGR3HiBWLuma.evaluate(122.0 / 255.0) - (70.0 / 255.0)) < 0.005)
+    }
+
+    @Test("空间光学管线按流派差异化：黑白光晕/颗粒绝不渗红、Portra 极高光呈现红橙片基光泽、GR 正片微反差增强锐利边界")
+    func spatialOpticalPipelineDiffersByBrandAndMonochromeNeverLeaksRedHalation() throws {
+        let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
+        let w = 160
+        let h = 160
+        let ctx = CGContext(
+            data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+            space: p3, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )!
+        // 深灰背景 + 中央高亮白块（同时测试锐利边缘微反差与极高光片基光晕）
+        ctx.setFillColor(red: 0.22, green: 0.22, blue: 0.22, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.setFillColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)
+        ctx.fill(CGRect(x: 56, y: 56, width: 48, height: 48))
+        let testCG = try #require(ctx.makeImage())
+
+        let pipeline = FilmRenderPipeline()
+
+        // 1. GR Hi-BW 开启强光晕 + 颗粒：全图必须保持严格无色（绝不能出现红色光晕污染）
+        var bwRecipe = BuiltinPresets.ricohMoriyamaBW.recipe
+        bwRecipe.halationAmount = 0.60
+        bwRecipe.grainIntensity = 0.45
+        let bwOut = try #require(pipeline.renderGradedCGImage(from: testCG, recipe: bwRecipe, lutDimension: 17))
+        for sy in stride(from: 44, through: 116, by: 4) {
+            for sx in stride(from: 44, through: 116, by: 4) {
+                let px = sampleRGBA(of: bwOut, x: sx, y: sy)
+                let spread = max(abs(Int(px.r) - Int(px.g)), abs(Int(px.g) - Int(px.b)))
+                #expect(spread <= 1, "黑白管线在 (\(sx),\(sy)) 渗入偏色: \(px)")
+            }
+        }
+
+        // 2. Portra 400 开启片基光晕：纯白高亮块外缘应呈现暖红橙物理片基散射 (R > B)
+        var portraRecipe = BuiltinPresets.kodakPortra400.recipe
+        portraRecipe.halationAmount = 0.55
+        let portraOut = try #require(pipeline.renderGradedCGImage(from: testCG, recipe: portraRecipe, lutDimension: 17))
+        let haloPx = sampleRGBA(of: portraOut, x: 53, y: 80) // 紧贴纯白块左侧 3px 处
+        #expect(Int(haloPx.r) > Int(haloPx.b) + 12, "Portra 400 极高光外缘未产生红橙片基光晕: \(haloPx)")
+
+        // 3. GR Positive 固有 28mm 微反差：白块外缘暗侧更压实（或亮侧更提亮），产生清晰的边缘局部反差增益
+        let grRecipe = BuiltinPresets.ricohPositive.recipe
+        let ciIn = CIImage(cgImage: testCG)
+        let grNoSpatial = pipeline.applyFilmRecipe(to: ciIn, recipe: grRecipe, lutDimension: 17, applySpatialEffects: false)
+        let grWithSpatial = pipeline.applyFilmRecipe(to: ciIn, recipe: grRecipe, lutDimension: 17, applySpatialEffects: true)
+        let rect = CGRect(x: 0, y: 0, width: w, height: h)
+        let cgNoSpatial = try #require(pipeline.ciContext.createCGImage(grNoSpatial, from: rect, format: .RGBA8, colorSpace: pipeline.outputColorSpace))
+        let cgWithSpatial = try #require(pipeline.ciContext.createCGImage(grWithSpatial, from: rect, format: .RGBA8, colorSpace: pipeline.outputColorSpace))
+
+        let darkEdgeNo = sampleRGBA(of: cgNoSpatial, x: 55, y: 80)
+        let darkEdgeYes = sampleRGBA(of: cgWithSpatial, x: 55, y: 80)
+        #expect(darkEdgeYes.g < darkEdgeNo.g, "GR Positive 空间微反差未增强锐利边缘暗侧咬合: \(darkEdgeYes) vs \(darkEdgeNo)")
+    }
+
+    @Test("配方管线字段 JSON 向后兼容解码、全管线序列化往返、.cube 头部标识与 EXIF Engine 字段写入")
+    func recipePipelineSerializationBackwardCompatAndExifCubeExport() throws {
+        // 1. 旧版无 pipeline 字段的彩色 / 黑白 JSON 向后兼容
+        let legacyColorJSON = #"{"exposureEV":0.1,"contrast":0.2,"isMonochrome":false}"#.data(using: .utf8)!
+        let decodedColor = try JSONDecoder().decode(FilmRecipe.self, from: legacyColorJSON)
+        #expect(decodedColor.pipeline == .standard)
+
+        let legacyMonoJSON = #"{"contrast":0.5,"isMonochrome":true}"#.data(using: .utf8)!
+        let decodedMono = try JSONDecoder().decode(FilmRecipe.self, from: legacyMonoJSON)
+        #expect(decodedMono.pipeline == .ricohHiBW)
+
+        // 2. 全部 8 种管线往返编解码与 .cube 头部标识
+        for engine in FilmColorPipeline.allCases {
+            var recipe = FilmRecipe.neutral
+            recipe.pipeline = engine
+            let data = try JSONEncoder().encode(recipe)
+            let roundTripped = try JSONDecoder().decode(FilmRecipe.self, from: data)
+            #expect(roundTripped.pipeline == engine)
+
+            let cubeText = CubeLUTGenerator.exportAdobeCubeString(title: engine.rawValue, recipe: recipe, dimension: 8)
+            #expect(cubeText.contains("# Pipeline: \(engine.asciiIdentifier)"))
+        }
+
+        // 3. EXIF UserComment 包含 Engine 字段并可被 PhotoFileInspector 准确解析
+        let meta = PhotoCaptureMetadata(
+            presetName: BuiltinPresets.kodakPortra400.name,
+            recipe: BuiltinPresets.kodakPortra400.recipe
+        )
+        #expect(meta.makeUserComment().contains("Engine: Kodak-C41-DIR-RA4-Print"))
+    }
 }
 #endif

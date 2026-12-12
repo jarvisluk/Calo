@@ -349,106 +349,11 @@ public final class FilmRenderPipeline: @unchecked Sendable {
 
         var image = (colorCube.outputImage ?? inputImage).cropped(to: extent)
 
-        if applySpatialEffects && recipe.hasSpatialEffects {
-            image = applyCleanSpatialEffects(to: image, extent: extent, recipe: recipe)
+        if applySpatialEffects && recipe.requiresSpatialPass {
+            image = SpatialOpticalPipeline.apply(to: image, extent: extent, recipe: recipe)
         }
 
         return image.cropped(to: extent)
-    }
-
-    /// 干净的空间光学特效（默认参数全为 0 不执行；仅在用户主动开启时以物理克制的方式叠加，绝不起雾泛灰）
-    private func applyCleanSpatialEffects(to input: CIImage, extent: CGRect, recipe: FilmRecipe) -> CIImage {
-        var current = input
-        let maxEdge = max(extent.width, extent.height)
-
-        // 1. 红光片基高光晕染（仅抽取 >0.90 极高亮红光区域做柔光叠加，暗部与中间调绝对零雾感）
-        if recipe.halationAmount > 0.005 {
-            let thresholdMatrix = CIFilter.colorMatrix()
-            thresholdMatrix.inputImage = current
-            // 将 [0.88, 1.0] 线性拉伸为 [0, 1]，低于 0.88 全部归零
-            let gain: CGFloat = 6.5
-            let bias: CGFloat = -0.88 * gain
-            thresholdMatrix.rVector = CIVector(x: gain, y: 0, z: 0, w: 0)
-            thresholdMatrix.gVector = CIVector(x: 0, y: gain * 0.18, z: 0, w: 0)
-            thresholdMatrix.bVector = CIVector(x: 0, y: 0, z: gain * 0.03, w: 0)
-            thresholdMatrix.aVector = CIVector(x: 0, y: 0, z: 0, w: 1)
-            thresholdMatrix.biasVector = CIVector(x: bias, y: bias * 0.18, z: bias * 0.03, w: 0)
-
-            let clampedHi = CIFilter.colorClamp()
-            clampedHi.inputImage = thresholdMatrix.outputImage
-            clampedHi.minComponents = CIVector(x: 0, y: 0, z: 0, w: 0)
-            clampedHi.maxComponents = CIVector(x: 1, y: 0.25, z: 0.06, w: 1)
-
-            if let hiImg = clampedHi.outputImage {
-                let radius = Float(maxEdge) * max(0.004, min(0.04, recipe.halationRadius)) * 0.55
-                let blur = CIFilter.gaussianBlur()
-                blur.inputImage = hiImg.clampedToExtent()
-                blur.radius = radius
-
-                let strength = CGFloat(min(0.65, max(0.0, recipe.halationAmount))) * 0.42
-                let scaleMatrix = CIFilter.colorMatrix()
-                scaleMatrix.inputImage = blur.outputImage?.cropped(to: extent)
-                scaleMatrix.rVector = CIVector(x: strength, y: 0, z: 0, w: 0)
-                scaleMatrix.gVector = CIVector(x: 0, y: strength, z: 0, w: 0)
-                scaleMatrix.bVector = CIVector(x: 0, y: 0, z: strength, w: 0)
-                scaleMatrix.aVector = CIVector(x: 0, y: 0, z: 0, w: 1)
-
-                if let bloom = scaleMatrix.outputImage {
-                    let screen = CIFilter.screenBlendMode()
-                    screen.inputImage = bloom
-                    screen.backgroundImage = current
-                    if let blended = screen.outputImage {
-                        current = blended.cropped(to: extent)
-                    }
-                }
-            }
-        }
-
-        // 2. 纯单色亮度有机胶片颗粒（零彩噪、分辨率自适应粒度、柔光叠加保持纯黑与纯白洁净）
-        if recipe.grainIntensity > 0.005 {
-            let grainScale = max(1.0, (maxEdge / 1600.0) * CGFloat(max(0.5, min(2.5, recipe.grainSize))))
-            if let noise = CIFilter.randomGenerator().outputImage {
-                let scaledNoise = noise
-                    .transformed(by: CGAffineTransform(scaleX: grainScale, y: grainScale))
-                    .cropped(to: extent)
-
-                let monoNoise = CIFilter.colorControls()
-                monoNoise.inputImage = scaledNoise
-                monoNoise.saturation = 0.0
-                monoNoise.contrast = 1.0
-
-                // 将噪声振幅克制在 0.5 ± alpha 的柔光安全区，绝不产生脏颗粒
-                let alpha = CGFloat(min(0.85, max(0.0, recipe.grainIntensity))) * 0.16
-                let alphaAdjust = CIFilter.colorMatrix()
-                alphaAdjust.inputImage = monoNoise.outputImage
-                alphaAdjust.rVector = CIVector(x: 1, y: 0, z: 0, w: 0)
-                alphaAdjust.gVector = CIVector(x: 0, y: 1, z: 0, w: 0)
-                alphaAdjust.bVector = CIVector(x: 0, y: 0, z: 1, w: 0)
-                alphaAdjust.aVector = CIVector(x: 0, y: 0, z: 0, w: alpha)
-
-                if let grainLayer = alphaAdjust.outputImage {
-                    let softLight = CIFilter.softLightBlendMode()
-                    softLight.inputImage = grainLayer
-                    softLight.backgroundImage = current
-                    if let grained = softLight.outputImage {
-                        current = grained.cropped(to: extent)
-                    }
-                }
-            }
-        }
-
-        // 3. 干净的镜头光学暗角
-        if recipe.vignetteAmount > 0.005 {
-            let vignette = CIFilter.vignette()
-            vignette.inputImage = current
-            vignette.intensity = min(1.5, max(0.0, recipe.vignetteAmount)) * 1.15
-            vignette.radius = 1.65
-            if let vigOut = vignette.outputImage {
-                current = vigOut.cropped(to: extent)
-            }
-        }
-
-        return current
     }
 
     // MARK: - 2. 实时相机取景帧处理（直接读取锁保护快照，零数组分配）

@@ -46,24 +46,28 @@ struct GRFilmCLI {
         )
         print(String(format: "[PASS] 2/5 理光负片 D_min=%.3f / OKLab 中性灰零偏色 / 黑白银盐通道校验", negBlack.y))
 
-        // 3. 测试 33³ 与 17³ Display P3 3D LUT 烘焙耗时
-        let t0 = CFAbsoluteTimeGetCurrent()
-        let cube33 = CubeLUTGenerator.bakeCoreImageCubeData(
-            recipe: BuiltinPresets.ricohPositive.recipe,
-            dimension: 33,
-            colorSpace: .displayP3
-        )
-        let t1 = CFAbsoluteTimeGetCurrent()
-        let cube17 = CubeLUTGenerator.bakeCoreImageCubeData(
-            recipe: BuiltinPresets.ricohPositive.recipe,
-            dimension: 17,
-            colorSpace: .displayP3
-        )
-        let t2 = CFAbsoluteTimeGetCurrent()
-        precondition(cube33.count == 33 * 33 * 33 * 4 * MemoryLayout<Float>.size, "33³ LUT 字节长度错误")
-        precondition(cube17.count == 17 * 17 * 17 * 4 * MemoryLayout<Float>.size, "17³ LUT 字节长度错误")
-        print(String(format: "[PASS] 3/5 LUT 烘焙耗时: 33³=%.2f ms (%d B) | 17³=%.2f ms (%d B)",
-                     (t1 - t0) * 1000.0, cube33.count, (t2 - t1) * 1000.0, cube17.count))
+        // 3. 测试全部 8 条独立管线的 33³ 与 17³ Display P3 3D LUT 烘焙耗时
+        for preset in BuiltinPresets.all {
+            let t0 = CFAbsoluteTimeGetCurrent()
+            let cube33 = CubeLUTGenerator.bakeCoreImageCubeData(
+                recipe: preset.recipe,
+                dimension: 33,
+                colorSpace: .displayP3
+            )
+            let t1 = CFAbsoluteTimeGetCurrent()
+            let cube17 = CubeLUTGenerator.bakeCoreImageCubeData(
+                recipe: preset.recipe,
+                dimension: 17,
+                colorSpace: .displayP3
+            )
+            let t2 = CFAbsoluteTimeGetCurrent()
+            precondition(cube33.count == 33 * 33 * 33 * 4 * MemoryLayout<Float>.size, "33³ LUT 字节长度错误")
+            precondition(cube17.count == 17 * 17 * 17 * 4 * MemoryLayout<Float>.size, "17³ LUT 字节长度错误")
+            print(String(format: "  [%@] (%@) 33³=%.2f ms | 17³=%.2f ms",
+                         preset.name, preset.recipe.pipeline.asciiIdentifier,
+                         (t1 - t0) * 1000.0, (t2 - t1) * 1000.0))
+        }
+        print("[PASS] 3/5 全部 8 条独立色彩管线 33³ & 17³ LUT 烘焙基准校验通过")
 
         // 4. 验证自定义预设保存、线程安全快照、持久化与 .cube 导出闭环
         let tempDir = FileManager.default.temporaryDirectory

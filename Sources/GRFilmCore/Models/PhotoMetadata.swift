@@ -180,6 +180,7 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
         var segments: [String] = [
             "\(softwareName) \(softwareVersion)",
             "Preset: \(presetName)",
+            "Engine: \(recipe.pipeline.asciiIdentifier)",
             "Format: \(captureFormat.shortBadge) (\(qualityMode.shortBadge))"
         ]
 

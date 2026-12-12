@@ -192,6 +192,8 @@ public struct PresetPickerSheet: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
+
+                    pipelineBadge(BuiltinPresets.neutral.recipe.pipeline, isSelected: isSelected)
                 }
 
                 Spacer()
@@ -233,6 +235,8 @@ public struct PresetPickerSheet: View {
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                     }
+
+                    pipelineBadge(preset.recipe.pipeline, isSelected: isSelected)
                 }
 
                 Spacer()
@@ -256,6 +260,24 @@ public struct PresetPickerSheet: View {
             .padding(.vertical, 1.5)
             .background(Color.appleCameraYellow.opacity(0.16), in: Capsule())
             .overlay(Capsule().strokeBorder(Color.appleCameraYellow.opacity(0.35), lineWidth: 0.5))
+    }
+
+    private func pipelineBadge(_ pipeline: FilmColorPipeline, isSelected: Bool) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: "cpu")
+                .font(.system(size: 9, weight: .semibold))
+            Text(pipeline.shortBadge)
+                .font(.caption2.weight(.medium))
+                .lineLimit(1)
+        }
+        .foregroundStyle(isSelected ? Color.appleCameraYellow.opacity(0.92) : Color.secondary)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2)
+        .background(
+            isSelected ? Color.appleCameraYellow.opacity(0.12) : Color.white.opacity(0.07),
+            in: Capsule()
+        )
+        .padding(.top, 2)
     }
 }
 

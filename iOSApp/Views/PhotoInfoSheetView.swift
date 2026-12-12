@@ -562,6 +562,10 @@ public struct PhotoInfoSheetView: View {
             rows.append((L10n.tr("info.color_profile"), colorSummary))
         }
 
+        if let engineDetail = info.userCommentField(named: "Engine") {
+            rows.append((L10n.tr("info.pipeline"), engineDetail))
+        }
+
         if let formatDetail = info.userCommentField(named: "Format") {
             rows.append((L10n.tr("info.format"), formatDetail))
         }
@@ -590,7 +594,8 @@ public struct PhotoInfoSheetView: View {
 
     private func buildRecipeBadges(_ r: FilmRecipe) -> [RecipeBadgeItem] {
         var list: [RecipeBadgeItem] = []
-        if r.isMonochrome {
+        list.append(RecipeBadgeItem(title: L10n.tr("info.pipeline"), value: r.pipeline.shortBadge))
+        if r.isMonochrome || r.pipeline.isInherentMonochrome {
             list.append(RecipeBadgeItem(title: L10n.tr("info.mode"), value: L10n.tr("info.mono")))
         }
         if abs(r.exposureEV) > 0.005 {

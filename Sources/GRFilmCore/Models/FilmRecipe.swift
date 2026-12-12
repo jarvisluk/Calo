@@ -49,8 +49,11 @@ public struct ColorMatrix3x3: Codable, Equatable, Sendable {
     }
 }
 
-/// 胶片色彩科学与质感配方（色彩/影调核心全部无损烘焙进 33³ 3D LUT，空间光学质感在统一 Core Image Metal 管线中零拷贝叠加）
+/// 胶片色彩科学与质感配方（由专属 `FilmColorPipeline` 驱动核心色彩管线烘焙进 33³ 3D LUT，并在统一 Metal/Core Image 中叠加对应流派的空间光学阶段）
 public struct FilmRecipe: Codable, Equatable, Sendable {
+    // MARK: - 0. 色彩科学与空间光学渲染管线类型
+    public var pipeline: FilmColorPipeline
+
     // MARK: - 1. 线性曝光与亮度守恒白平衡偏移 (LB / CC)
     public var exposureEV: Float
     /// 色温偏移（-1.0 冷蓝 <-> +1.0 暖琥珀）
@@ -109,7 +112,13 @@ public struct FilmRecipe: Codable, Equatable, Sendable {
         halationAmount > 0.005 || grainIntensity > 0.005 || vignetteAmount > 0.005
     }
 
+    /// 是否需要执行 GPU 空间光学阶段（用户开启了光晕/颗粒/暗角，或当前管线具备固有光学特征）
+    public var requiresSpatialPass: Bool {
+        hasSpatialEffects || pipeline.hasIntrinsicSpatialOptics
+    }
+
     public init(
+        pipeline: FilmColorPipeline = .standard,
         exposureEV: Float = 0.0,
         wbTemperatureShift: Float = 0.0,
         wbTintShift: Float = 0.0,
@@ -137,6 +146,7 @@ public struct FilmRecipe: Codable, Equatable, Sendable {
         grainSize: Float = 1.0,
         vignetteAmount: Float = 0.0
     ) {
+        self.pipeline = pipeline
         self.exposureEV = exposureEV
         self.wbTemperatureShift = wbTemperatureShift
         self.wbTintShift = wbTintShift
@@ -167,6 +177,8 @@ public struct FilmRecipe: Codable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedMono = try c.decodeIfPresent(Bool.self, forKey: .isMonochrome) ?? false
+        pipeline = try c.decodeIfPresent(FilmColorPipeline.self, forKey: .pipeline) ?? (decodedMono ? .ricohHiBW : .standard)
         exposureEV = try c.decodeIfPresent(Float.self, forKey: .exposureEV) ?? 0.0
         wbTemperatureShift = try c.decodeIfPresent(Float.self, forKey: .wbTemperatureShift) ?? 0.0
         wbTintShift = try c.decodeIfPresent(Float.self, forKey: .wbTintShift) ?? 0.0
@@ -186,7 +198,7 @@ public struct FilmRecipe: Codable, Equatable, Sendable {
         shadowTint = try c.decodeIfPresent(SIMD3<Float>.self, forKey: .shadowTint) ?? .zero
         highlightTint = try c.decodeIfPresent(SIMD3<Float>.self, forKey: .highlightTint) ?? .zero
         splitBalance = try c.decodeIfPresent(Float.self, forKey: .splitBalance) ?? 0.5
-        isMonochrome = try c.decodeIfPresent(Bool.self, forKey: .isMonochrome) ?? false
+        isMonochrome = decodedMono
         monoChannelWeights = try c.decodeIfPresent(SIMD3<Float>.self, forKey: .monoChannelWeights) ?? SIMD3<Float>(0.299, 0.587, 0.114)
         halationAmount = try c.decodeIfPresent(Float.self, forKey: .halationAmount) ?? 0.0
         halationRadius = try c.decodeIfPresent(Float.self, forKey: .halationRadius) ?? 0.018

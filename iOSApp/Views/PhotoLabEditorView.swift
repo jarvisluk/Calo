@@ -597,6 +597,8 @@ public struct PhotoLabEditorView: View {
 
                 Spacer()
 
+                pipelineSwitcherMenu
+
                 if isPhotoEditMode {
                     Button {
                         Haptics.tap()
@@ -695,6 +697,57 @@ public struct PhotoLabEditorView: View {
             .frame(height: 98)
             .padding(.bottom, 6)
         }
+    }
+
+    private var pipelineSwitcherMenu: some View {
+        Menu {
+            Section(L10n.tr("lab.pipeline_menu_title")) {
+                ForEach(FilmColorPipeline.allCases) { engine in
+                    Button {
+                        Haptics.tap()
+                        let wasInherentMono = workingRecipe.pipeline.isInherentMonochrome
+                        workingRecipe.pipeline = engine
+                        if engine.isInherentMonochrome {
+                            workingRecipe.isMonochrome = true
+                        } else if wasInherentMono {
+                            workingRecipe.isMonochrome = false
+                        }
+                    } label: {
+                        if workingRecipe.pipeline == engine {
+                            Label(engine.localizedName, systemImage: "checkmark")
+                        } else {
+                            Text(engine.localizedName)
+                        }
+                        Text(engine.technicalSummary)
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "cpu")
+                    .font(.system(size: 10, weight: .semibold))
+                Text(workingRecipe.pipeline.shortBadge)
+                    .font(.system(size: 11, weight: .medium))
+                    .lineLimit(1)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .opacity(0.75)
+            }
+            .foregroundStyle(workingRecipe.pipeline == .standard ? Color.white.opacity(0.78) : Color.appleCameraYellow)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4.5)
+            .background(
+                workingRecipe.pipeline == .standard ? Color.white.opacity(0.10) : Color.appleCameraYellow.opacity(0.14),
+                in: Capsule()
+            )
+            .overlay(
+                Capsule().strokeBorder(
+                    workingRecipe.pipeline == .standard ? Color.white.opacity(0.16) : Color.appleCameraYellow.opacity(0.32),
+                    lineWidth: 0.5
+                )
+            )
+        }
+        .accessibilityLabel(L10n.tr("lab.pipeline_a11y"))
     }
 
     // MARK: - 3B. 2D 白平衡矩阵 + 360° 双色轮色调分离暗房操控区
@@ -840,12 +893,21 @@ public struct PhotoLabEditorView: View {
                                 let isSelected = (dial == activeDial)
                                 if dial == .monochrome {
                                     MonochromeDialButton(
-                                        isMonochromeOn: workingRecipe.isMonochrome,
+                                        isMonochromeOn: workingRecipe.isMonochrome || workingRecipe.pipeline.isInherentMonochrome,
                                         onTap: {
                                             Haptics.tap()
                                             withAnimation(.snappy(duration: 0.18)) {
-                                                workingRecipe.isMonochrome.toggle()
-                                                selectedDialByTab[.color] = workingRecipe.isMonochrome ? .monoRed : .saturation
+                                                let currentlyMono = workingRecipe.isMonochrome || workingRecipe.pipeline.isInherentMonochrome
+                                                if currentlyMono {
+                                                    workingRecipe.isMonochrome = false
+                                                    if workingRecipe.pipeline.isInherentMonochrome {
+                                                        workingRecipe.pipeline = .standard
+                                                    }
+                                                    selectedDialByTab[.color] = .saturation
+                                                } else {
+                                                    workingRecipe.isMonochrome = true
+                                                    selectedDialByTab[.color] = .monoRed
+                                                }
                                             }
                                         }
                                     )
@@ -1077,7 +1139,11 @@ public struct PhotoLabEditorView: View {
         case .shadows:     workingRecipe.shadowToe = -val
         case .whitePoint:  workingRecipe.whitePoint = val
         case .blackPoint:  workingRecipe.blackFloorLift = val
-        case .monochrome:  workingRecipe.isMonochrome = (val > 0.5)
+        case .monochrome:
+            workingRecipe.isMonochrome = (val > 0.5)
+            if !workingRecipe.isMonochrome && workingRecipe.pipeline.isInherentMonochrome {
+                workingRecipe.pipeline = .standard
+            }
         case .monoRed:     workingRecipe.monoChannelWeights.x = val
         case .monoGreen:   workingRecipe.monoChannelWeights.y = val
         case .saturation:  workingRecipe.baseSaturation = val
@@ -1103,6 +1169,9 @@ public struct PhotoLabEditorView: View {
     private func resetDial(_ dial: AdjustmentDialID) {
         if dial == .monochrome {
             workingRecipe.isMonochrome = false
+            if workingRecipe.pipeline.isInherentMonochrome {
+                workingRecipe.pipeline = .standard
+            }
         } else {
             setDialValue(dial.defaultValue, for: dial)
         }
