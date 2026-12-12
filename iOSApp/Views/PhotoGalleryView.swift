@@ -3,10 +3,10 @@ import SwiftUI
 import UIKit
 import GRFilmCore
 
-/// 原生 iOS 系统照片风格全屏看图器：
-/// - 异步降采样加载 + 有界缓存，杜绝主线程解码卡顿与 OOM 闪退
-/// - 缩放状态与 SwiftUI `body` 重绘完全解耦，彻底修复捏合放大瞬间回弹 1.0x 的 Bug
-/// - 支持双指无级缩放 (1x ~ 6x)、贴合图片实际宽高比的居中平移、双击定点放大、单击隐藏全部上下工具栏
+/// 严格使用原生 `NavigationStack` + 系统顶/底 `.toolbar` 的 Apple Photos 全屏看图器：
+/// - 顶栏与底栏由系统原生导航栏 / 底部工具栏驱动（在 iOS 26 自动呈现原生 Liquid Glass，且全范围跟随 Dynamic Type 缩放）
+/// - 底部竖窄条 Scrubber 随翻页自动居中联动
+/// - 异步降采样缓存 + UIKit `UIScrollView` 无级缩放（1x~6x），缩放状态与 SwiftUI 重绘解耦
 public struct PhotoGalleryView: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -38,49 +38,133 @@ public struct PhotoGalleryView: View {
     }
 
     public var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
+        NavigationStack {
+            ZStack {
+                Color.black.ignoresSafeArea()
 
-            if captureStore.items.isEmpty {
-                ContentUnavailableView(
-                    "暂无已拍照片",
-                    systemImage: "photo.on.rectangle.angled",
-                    description: Text("按下快门拍摄后，直出照片将保存在这里与系统相册中。")
-                )
-                .environment(\.colorScheme, .dark)
-            } else {
-                TabView(selection: $selectedID) {
-                    ForEach(captureStore.items) { item in
-                        AsyncZoomablePhotoPage(
-                            item: item,
-                            captureStore: captureStore,
-                            onSingleTap: {
-                                withAnimation(.easeInOut(duration: 0.18)) {
-                                    isChromeHidden.toggle()
+                if captureStore.items.isEmpty {
+                    ContentUnavailableView(
+                        "暂无已拍照片",
+                        systemImage: "photo.on.rectangle.angled",
+                        description: Text("按下快门拍摄后，直出照片将保存在这里与系统相册中。")
+                    )
+                } else {
+                    TabView(selection: $selectedID) {
+                        ForEach(captureStore.items) { item in
+                            AsyncZoomablePhotoPage(
+                                item: item,
+                                captureStore: captureStore,
+                                onSingleTap: {
+                                    Haptics.soft()
+                                    withAnimation(.easeInOut(duration: 0.18)) {
+                                        isChromeHidden.toggle()
+                                    }
                                 }
-                            }
-                        )
-                        .tag(Optional(item.id))
-                        .ignoresSafeArea()
+                            )
+                            .tag(Optional(item.id))
+                            .ignoresSafeArea()
+                        }
                     }
+                    .tabViewStyle(.page(indexDisplayMode: .never))
+                    .ignoresSafeArea()
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
-                .ignoresSafeArea()
             }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !isChromeHidden, let activeItem = currentItem, captureStore.items.count > 1 {
+                    scrubberStrip(activeItem: activeItem)
+                        .transition(.opacity)
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(isChromeHidden ? .hidden : .visible, for: .navigationBar, .bottomBar)
+            .toolbarBackground(.visible, for: .navigationBar, .bottomBar)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        Haptics.tap()
+                        dismiss()
+                    } label: {
+                        Image(systemName: "chevron.down")
+                    }
+                    .accessibilityLabel("返回取景器")
+                }
 
-            if !isChromeHidden {
-                VStack(spacing: 0) {
-                    topOverlayBar
-                    Spacer()
+                ToolbarItem(placement: .principal) {
                     if let item = currentItem {
-                        bottomFilmstripBar(activeItem: item)
+                        VStack(spacing: 1) {
+                            Text(item.capturedAt.formatted(date: .abbreviated, time: .shortened))
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Text(item.presetNameAtCapture)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
-                .transition(.opacity)
+
+                ToolbarItem(placement: .topBarTrailing) {
+                    if let item = currentItem {
+                        Menu {
+                            Button {
+                                Haptics.tap()
+                                developingTargetItem = item
+                            } label: {
+                                Label("以此照片底片调色 / 重冲", systemImage: "slider.horizontal.3")
+                            }
+
+                            ShareLink(item: captureStore.bakedImageURL(for: item)) {
+                                Label("分享直出原图", systemImage: "square.and.arrow.up")
+                            }
+
+                            Divider()
+
+                            Button(role: .destructive) {
+                                deleteCurrentItem(item)
+                            } label: {
+                                Label("从相机胶卷移除", systemImage: "trash")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .accessibilityLabel("照片更多操作")
+                    }
+                }
+
+                ToolbarItemGroup(placement: .bottomBar) {
+                    if let activeItem = currentItem {
+                        ShareLink(item: captureStore.bakedImageURL(for: activeItem)) {
+                            Image(systemName: "square.and.arrow.up")
+                        }
+                        .accessibilityLabel("分享照片")
+
+                        Spacer()
+
+                        Button {
+                            Haptics.tap()
+                            developingTargetItem = activeItem
+                        } label: {
+                            Label("调色", systemImage: "slider.horizontal.3")
+                        }
+                        .accessibilityLabel("用此照片底片调色或重冲")
+
+                        Spacer()
+
+                        Button(role: .destructive) {
+                            deleteCurrentItem(activeItem)
+                        } label: {
+                            Image(systemName: "trash")
+                        }
+                        .accessibilityLabel("删除照片")
+                    }
+                }
             }
         }
         .preferredColorScheme(.dark)
+        .tint(.white)
         .statusBarHidden(isChromeHidden)
+        .onChange(of: selectedID) { _, _ in
+            Haptics.tick()
+        }
         .sheet(item: $developingTargetItem) { targetItem in
             PhotoLabEditorView(
                 presetStore: presetStore,
@@ -92,154 +176,59 @@ public struct PhotoGalleryView: View {
                 targetCaptureItem: targetItem,
                 captureStore: captureStore
             )
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
         }
     }
 
-    private var topOverlayBar: some View {
-        HStack {
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
-                    .background(.ultraThinMaterial, in: Circle())
-            }
-
-            Spacer()
-
-            if let item = currentItem {
-                VStack(spacing: 1) {
-                    Text(item.presetNameAtCapture)
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.white)
-                    Text(item.capturedAt.formatted(date: .abbreviated, time: .shortened))
-                        .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.68))
-                }
-            }
-
-            Spacer()
-
-            if let item = currentItem {
-                Menu {
-                    Button {
-                        developingTargetItem = item
-                    } label: {
-                        Label("以此照片底片调色 / 重冲", systemImage: "slider.horizontal.3")
-                    }
-
-                    ShareLink(item: captureStore.bakedImageURL(for: item)) {
-                        Label("分享直出原图", systemImage: "square.and.arrow.up")
-                    }
-
-                    Divider()
-
-                    Button(role: .destructive) {
-                        deleteCurrentItem(item)
-                    } label: {
-                        Label("从相机胶卷移除", systemImage: "trash")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
-                        .background(.ultraThinMaterial, in: Circle())
-                }
-            } else {
-                Color.clear.frame(width: 36, height: 36)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-        .padding(.bottom, 10)
-        .background(
-            LinearGradient(
-                colors: [.black.opacity(0.55), .clear],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
-        )
-    }
-
-    private func bottomFilmstripBar(activeItem: CapturedPhotoItem) -> some View {
-        VStack(spacing: 10) {
-            if captureStore.items.count > 1 {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    LazyHStack(spacing: 6) {
-                        ForEach(captureStore.items) { item in
-                            let isCurrent = (item.id == activeItem.id)
-                            Button {
-                                withAnimation(.snappy(duration: 0.2)) {
-                                    selectedID = item.id
-                                }
-                            } label: {
-                                AsyncFilmstripThumb(
-                                    item: item,
-                                    captureStore: captureStore,
-                                    isCurrent: isCurrent
-                                )
+    private func scrubberStrip(activeItem: CapturedPhotoItem) -> some View {
+        ScrollViewReader { scrubberProxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 2.5) {
+                    ForEach(captureStore.items) { item in
+                        let isCurrent = (item.id == activeItem.id)
+                        Button {
+                            Haptics.tap()
+                            withAnimation(.snappy(duration: 0.22)) {
+                                selectedID = item.id
                             }
-                            .buttonStyle(.plain)
+                        } label: {
+                            ApplePhotosScrubberThumb(
+                                item: item,
+                                captureStore: captureStore,
+                                isCurrent: isCurrent
+                            )
                         }
+                        .buttonStyle(.borderless)
+                        .padding(.horizontal, isCurrent ? 5 : 0)
+                        .id(item.id)
                     }
-                    .padding(.horizontal, 16)
                 }
-                .frame(height: 44)
+                .padding(.horizontal, 20)
             }
-
-            HStack {
-                ShareLink(item: captureStore.bakedImageURL(for: activeItem)) {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(.white)
-                        .frame(width: 38, height: 38)
-                        .background(.ultraThinMaterial, in: Circle())
-                }
-
-                Spacer()
-
-                Button {
-                    developingTargetItem = activeItem
-                } label: {
-                    Label("以此图调预设", systemImage: "slider.horizontal.3")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .background(.ultraThinMaterial, in: Capsule())
-                }
-
-                Spacer()
-
-                Button(role: .destructive) {
-                    deleteCurrentItem(activeItem)
-                } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(.white)
-                        .frame(width: 38, height: 38)
-                        .background(.ultraThinMaterial, in: Circle())
-                }
-            }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 10)
-        }
-        .padding(.top, 10)
-        .background(
-            LinearGradient(
-                colors: [.clear, .black.opacity(0.60)],
-                startPoint: .top,
-                endPoint: .bottom
+            .frame(height: 46)
+            .padding(.vertical, 6)
+            .background(
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.45)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
             )
-            .ignoresSafeArea()
-        )
+            .onChange(of: selectedID) { _, newID in
+                guard let newID else { return }
+                withAnimation(.snappy(duration: 0.22)) {
+                    scrubberProxy.scrollTo(newID, anchor: .center)
+                }
+            }
+            .onAppear {
+                scrubberProxy.scrollTo(activeItem.id, anchor: .center)
+            }
+        }
     }
 
     private func deleteCurrentItem(_ item: CapturedPhotoItem) {
+        Haptics.warning()
         let all = captureStore.items
         if let idx = all.firstIndex(where: { $0.id == item.id }) {
             if idx + 1 < all.count {
@@ -257,8 +246,8 @@ public struct PhotoGalleryView: View {
     }
 }
 
-/// 异步降采样缩略图单元格（160px 缓存，杜绝相册 OOM）
-private struct AsyncFilmstripThumb: View {
+/// 原生 Apple Photos 竖窄条 Scrubber 缩略图单元格（160px 异步降采样缓存）
+private struct ApplePhotosScrubberThumb: View {
     let item: CapturedPhotoItem
     let captureStore: CapturedPhotoStore
     let isCurrent: Bool
@@ -266,7 +255,6 @@ private struct AsyncFilmstripThumb: View {
     @State private var thumbImage: UIImage?
 
     var body: some View {
-        let side: CGFloat = isCurrent ? 42 : 34
         Group {
             if let ui = thumbImage ?? captureStore.cachedImage(for: item, maxPixelSize: 160) {
                 Image(uiImage: ui)
@@ -276,12 +264,13 @@ private struct AsyncFilmstripThumb: View {
                 Color.white.opacity(0.12)
             }
         }
-        .frame(width: side, height: side)
-        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .frame(width: isCurrent ? 36 : 22, height: isCurrent ? 42 : 36)
+        .clipShape(RoundedRectangle(cornerRadius: isCurrent ? 4 : 2.5, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(isCurrent ? Color.yellow : .clear, lineWidth: 1.5)
+            RoundedRectangle(cornerRadius: isCurrent ? 4 : 2.5, style: .continuous)
+                .strokeBorder(isCurrent ? Color.white.opacity(0.92) : .clear, lineWidth: 1.0)
         )
+        .animation(.snappy(duration: 0.2), value: isCurrent)
         .task(id: "\(item.id.uuidString)_\(item.presetNameAtCapture)") {
             thumbImage = await captureStore.loadBakedImageAsync(for: item, maxPixelSize: 160)
         }
@@ -322,9 +311,7 @@ private struct AsyncZoomablePhotoPage: View {
     }
 }
 
-/// 原生 UIKit `UIScrollView` 驱动的无级缩放看图页：
-/// - `imageView` 精确按图片真实宽高比布局并自动居中 `contentInset`，放大平移无多余黑边
-/// - 仅在 `token` 真正切换图片时才复位 `zoomScale`，绝不因父视图刷新打断缩放手势
+/// 原生 UIKit `UIScrollView` 驱动的无级缩放看图页
 private struct ZoomablePhotoPage: UIViewRepresentable {
     let image: UIImage
     let token: String
@@ -438,6 +425,7 @@ private struct ZoomablePhotoPage: UIViewRepresentable {
 
         @objc func handleDoubleTap(_ recognizer: UITapGestureRecognizer) {
             guard let scrollView, let imageView else { return }
+            Haptics.soft()
             if scrollView.zoomScale > 1.05 {
                 scrollView.setZoomScale(1.0, animated: true)
             } else {

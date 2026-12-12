@@ -244,5 +244,41 @@ struct GRFilmCoreTests {
         #expect(abs(shLift - 0.08) < 1e-4)
         #expect(wBp == 1.0)
     }
+
+    @Test("双向高光调节（负压暗找回 / 正提亮通透）与 2D 色调分离色轮映射精度")
+    func bidirectionalHighlightsAndSplitToneWheel() {
+        var hiCompress = FilmRecipe.neutral
+        hiCompress.highlightRollOff = 0.65 // UI 高光拉左（压暗找回）
+        var hiLift = FilmRecipe.neutral
+        hiLift.highlightRollOff = -0.65    // UI 高光拉右（提亮通透）
+
+        let inHi = SIMD3<Float>(repeating: 0.80)
+        let outDown = CubeLUTGenerator.evaluateColor(srgb: inHi, recipe: hiCompress).x
+        let outUp   = CubeLUTGenerator.evaluateColor(srgb: inHi, recipe: hiLift).x
+        #expect(outDown < 0.78, "高光压暗未生效: \(outDown)")
+        #expect(outUp > 0.84, "高光提亮未生效: \(outUp)")
+
+        // 验证高光提亮严格单调且不触碰纯黑
+        var prev: Float = -1.0
+        for i in 0...50 {
+            let v = Float(i) / 50.0
+            let y = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(repeating: v), recipe: hiLift).x
+            #expect(y >= prev - 1e-5)
+            prev = y
+        }
+        #expect(CubeLUTGenerator.evaluateColor(srgb: .zero, recipe: hiLift).x < 1e-4)
+
+        // 验证 2D 色调分离色轮双向映射与亮度中性
+        for deg in stride(from: Float(0), to: 360, by: 45) {
+            let rad = deg * .pi / 180.0
+            let pt = SIMD2<Float>(0.65 * cosf(rad), 0.65 * sinf(rad))
+            let tint = SplitToneWheelMapper.rgbTint(fromWheelPoint: pt)
+            // 亮度加权和严格接近 0
+            let luma = 0.22897456 * tint.x + 0.69173852 * tint.y + 0.07928691 * tint.z
+            #expect(abs(luma) < 1e-4, "色轮偏移破坏亮度中性: \(luma)")
+            let back = SplitToneWheelMapper.wheelPoint(fromRGBTint: tint)
+            #expect(abs(hypotf(back.x, back.y) - 0.65) < 0.02)
+        }
+    }
 }
 #endif

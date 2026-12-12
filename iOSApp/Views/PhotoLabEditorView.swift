@@ -2,13 +2,13 @@
 import SwiftUI
 import PhotosUI
 import UIKit
+import simd
 import GRFilmCore
 
-/// 流畅 60fps 异步渲染的原生 iOS HIG 胶片调色台：
-/// - 拖滑块时后台线程先用 17³ LUT（~1ms）实时出图，松手 120ms 后自动升级 33³ 全精度渲染，绝不卡主线程
-/// - 相册导入照片严格校正 EXIF 方向并降采样至 1400px 预览，竖拍照片绝不倒转 90°
-/// - 完整支持影调、色彩、三原色色相、白平衡/分离色调及可选胶片质感（暗角/单色颗粒/高光晕染）
-/// - 支持从相册进入时“重冲并更新当前照片”，也支持一键导出当前正在调节的 33³ `.cube`
+/// 严格对齐原生 Apple Photos Dark Editor HIG 的 60fps 异步胶片调色台：
+/// - 纯黑暗房样张舞台 + systemYellow 苹果激活色 + 全范围 Dynamic Type 缩放 + 原生控件样式
+/// - 拖标尺时后台线程先用 17³ LUT（~1ms）实时出图，松手 120ms 后自动升级 33³ 全精度渲染
+/// - 完整支持影调、色彩、2D 白平衡矩阵 + 360° 色调分离、OKLab 三原色色相与可选胶片光学质感
 public struct PhotoLabEditorView: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -18,6 +18,9 @@ public struct PhotoLabEditorView: View {
     public let initialReferenceFilename: String?
     public let targetCaptureItem: CapturedPhotoItem?
     public let captureStore: CapturedPhotoStore?
+
+    @ScaledMetric(relativeTo: .body) private var wbPadHeight: CGFloat = 170
+    @ScaledMetric(relativeTo: .body) private var wheelDiameter: CGFloat = 128
 
     @State private var workingRecipe: FilmRecipe
     @State private var editingExistingUserPresetID: UUID?
@@ -37,8 +40,8 @@ public struct PhotoLabEditorView: View {
     enum LabCategory: String, CaseIterable, Identifiable {
         case tone = "影调"
         case color = "色彩"
+        case whiteBalance = "色调"
         case calibration = "三原色"
-        case whiteBalance = "白平衡"
         case character = "质感"
 
         var id: String { rawValue }
@@ -84,6 +87,10 @@ public struct PhotoLabEditorView: View {
             VStack(spacing: 0) {
                 samplePreviewHeader
 
+                Rectangle()
+                    .fill(Color.white.opacity(0.10))
+                    .frame(height: 0.5)
+
                 List {
                     Section {
                         Picker("调整维度", selection: $selectedSection) {
@@ -92,7 +99,7 @@ public struct PhotoLabEditorView: View {
                             }
                         }
                         .pickerStyle(.segmented)
-                        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+                        .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
                         .listRowBackground(Color.clear)
                     }
 
@@ -101,10 +108,10 @@ public struct PhotoLabEditorView: View {
                         toneCurveSection
                     case .color:
                         colorSaturationSection
-                    case .calibration:
-                        primaryCalibrationSection
                     case .whiteBalance:
                         whiteBalanceAndSplitSection
+                    case .calibration:
+                        primaryCalibrationSection
                     case .character:
                         filmCharacterSection
                     }
@@ -112,27 +119,35 @@ public struct PhotoLabEditorView: View {
                     presetManagementSection
                 }
                 .listStyle(.insetGrouped)
+                .scrollContentBackground(.hidden)
+                .background(Color.black)
             }
-            .background(Color(uiColor: .systemGroupedBackground))
-            .navigationTitle("色彩配方与直出预设")
+            .background(Color.black.ignoresSafeArea())
+            .navigationTitle("调色台")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbarBackground(Color.black, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") {
+                    Button("取消") {
+                        Haptics.tap()
                         dismiss()
                     }
+                    .foregroundStyle(.white.opacity(0.88))
                 }
 
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Section("切换胶片色彩基底") {
                             Button("还原无滤镜标准色") {
+                                Haptics.detent()
                                 workingRecipe = .neutral
                                 editingExistingUserPresetID = nil
                                 draftPresetName = "自定义直出"
                             }
                             ForEach(presetStore.allPresets) { preset in
                                 Button {
+                                    Haptics.tap()
                                     workingRecipe = preset.recipe
                                     if preset.isBuiltIn {
                                         editingExistingUserPresetID = nil
@@ -150,6 +165,7 @@ public struct PhotoLabEditorView: View {
                         if targetCaptureItem != nil, captureStore != nil {
                             Section("当前照片重冲") {
                                 Button {
+                                    Haptics.tap()
                                     reDevelopTargetPhoto()
                                 } label: {
                                     Label("用当前配方重冲覆盖此照片", systemImage: "photo.badge.checkmark")
@@ -166,13 +182,15 @@ public struct PhotoLabEditorView: View {
                         }
                     } label: {
                         Image(systemName: "ellipsis.circle")
+                            .foregroundStyle(.white.opacity(0.88))
                     }
                 }
 
                 ToolbarItem(placement: .confirmationAction) {
                     if editingExistingUserPresetID != nil {
-                        Menu("存储直出") {
+                        Menu("存储") {
                             Button {
+                                Haptics.tap()
                                 saveOverwritesCurrent = true
                                 commitSavePreset()
                             } label: {
@@ -180,6 +198,7 @@ public struct PhotoLabEditorView: View {
                             }
 
                             Button {
+                                Haptics.tap()
                                 saveOverwritesCurrent = false
                                 isShowingSaveAlert = true
                             } label: {
@@ -188,7 +207,8 @@ public struct PhotoLabEditorView: View {
                         }
                         .fontWeight(.semibold)
                     } else {
-                        Button("存储直出") {
+                        Button("存储") {
+                            Haptics.tap()
                             saveOverwritesCurrent = false
                             isShowingSaveAlert = true
                         }
@@ -198,14 +218,21 @@ public struct PhotoLabEditorView: View {
             }
             .alert("存储为相机直出预设", isPresented: $isShowingSaveAlert) {
                 TextField("预设名称（如：理光街拍直出）", text: $draftPresetName)
-                Button("取消", role: .cancel) {}
+                Button("取消", role: .cancel) {
+                    Haptics.tap()
+                }
                 Button("存储并启用直出") {
                     commitSavePreset()
                 }
             } message: {
                 Text("保存后将烘焙为 Display P3 33³ 3D LUT 并设为当前相机预设，后续取景与快门成片均按此色彩直出。")
             }
-            .sensoryFeedback(.selection, trigger: selectedSection)
+            .onChange(of: selectedSection) { _, _ in
+                Haptics.tick()
+            }
+            .onChange(of: workingRecipe.isMonochrome) { _, _ in
+                Haptics.tap()
+            }
             .task {
                 scheduleAsyncPreviewRender(fullQualityImmediately: true)
             }
@@ -214,6 +241,7 @@ public struct PhotoLabEditorView: View {
             }
             .onChange(of: pickedPhotoItem) { _, newItem in
                 guard let newItem else { return }
+                Haptics.tap()
                 Task {
                     if let data = try? await newItem.loadTransferable(type: Data.self) {
                         let orientedCG = await Task.detached(priority: .userInitiated) {
@@ -230,6 +258,8 @@ public struct PhotoLabEditorView: View {
                 renderTask?.cancel()
             }
         }
+        .preferredColorScheme(.dark)
+        .tint(.appleCameraYellow)
     }
 
     private var samplePreviewHeader: some View {
@@ -257,40 +287,44 @@ public struct PhotoLabEditorView: View {
                     if isPressingOriginal {
                         Text("原片")
                             .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(.ultraThinMaterial, in: Capsule())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 4.5)
+                            .nativeGlassSurface(in: Capsule())
                     } else if let savedTitle = savedBannerTitle {
                         Label(savedTitle, systemImage: "checkmark.circle.fill")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.green)
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(.ultraThinMaterial, in: Capsule())
+                            .padding(.vertical, 5)
+                            .nativeGlassSurface(in: Capsule())
                             .transition(.move(edge: .top).combined(with: .opacity))
                     }
                     Spacer()
 
                     PhotosPicker(selection: $pickedPhotoItem, matching: .images) {
                         Image(systemName: "photo.badge.arrow.down")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(.white)
-                            .frame(width: 32, height: 32)
-                            .background(.ultraThinMaterial, in: Circle())
+                            .font(.callout.weight(.medium))
                     }
+                    .nativeGlassButtonStyle()
+                    .buttonBorderShape(.circle)
+                    .controlSize(.small)
+                    .tint(.white)
                     .accessibilityLabel("更换参考照片")
                 }
                 .padding(12)
                 Spacer()
             }
         }
-        .frame(height: 264)
+        .frame(height: 256)
         .contentShape(Rectangle())
         .onLongPressGesture(minimumDuration: 0.15, maximumDistance: 30, pressing: { pressing in
             if isPressingOriginal != pressing {
                 isPressingOriginal = pressing
                 if pressing {
-                    UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                    Haptics.soft()
+                } else {
+                    Haptics.tick()
                 }
             }
         }, perform: {})
@@ -308,35 +342,41 @@ public struct PhotoLabEditorView: View {
                 format: "%+.2f EV"
             )
             HIGSliderRow(
-                title: "对比度曲线",
+                title: "对比度",
                 symbol: "circle.lefthalf.filled",
                 value: $workingRecipe.contrast,
                 range: -0.60...0.85,
                 defaultValue: 0.0
             )
             HIGSliderRow(
-                title: "高光柔和保护",
-                symbol: "sun.max",
-                value: $workingRecipe.highlightRollOff,
-                range: 0.0...0.85,
+                title: "高光",
+                symbol: "sun.haze",
+                value: Binding(
+                    get: { -workingRecipe.highlightRollOff },
+                    set: { workingRecipe.highlightRollOff = -$0 }
+                ),
+                range: -0.85...0.85,
                 defaultValue: 0.0
             )
             HIGSliderRow(
-                title: "暗部趾部反差",
-                symbol: "moon.fill",
-                value: $workingRecipe.shadowToe,
-                range: -0.45...0.50,
+                title: "暗部",
+                symbol: "moon",
+                value: Binding(
+                    get: { -workingRecipe.shadowToe },
+                    set: { workingRecipe.shadowToe = -$0 }
+                ),
+                range: -0.50...0.50,
                 defaultValue: 0.0
             )
             HIGSliderRow(
-                title: "白点 (纸白 <-> 通透纯白)",
+                title: "白点",
                 symbol: "circle.fill",
                 value: $workingRecipe.whitePoint,
                 range: -0.25...0.25,
                 defaultValue: 0.0
             )
             HIGSliderRow(
-                title: "黑点 (压实黑场 <-> 胶片柔黑)",
+                title: "黑点",
                 symbol: "circle.bottomhalf.filled",
                 value: $workingRecipe.blackFloorLift,
                 range: -0.12...0.12,
@@ -344,9 +384,9 @@ public struct PhotoLabEditorView: View {
                 format: "%+.3f"
             )
         } header: {
-            Text("曝光与单调影调曲线")
+            Text("曝光与影调曲线")
         } footer: {
-            Text("长按上方样张可对比无滤镜原片；双击任意参数标题可复位该项默认值。")
+            Text("长按上方样张可对比原片；高光与暗部向左压暗、向右提亮；双击滑条或标题复位默认。")
         }
     }
 
@@ -355,18 +395,20 @@ public struct PhotoLabEditorView: View {
         Section("饱和度与色彩密度") {
             Toggle(isOn: $workingRecipe.isMonochrome) {
                 Label("黑白模式", systemImage: "circle.grid.cross.left.filled")
+                    .font(.subheadline)
             }
+            .tint(.appleCameraYellow)
 
             if workingRecipe.isMonochrome {
                 HIGSliderRow(
-                    title: "红色滤镜权重 (压暗蓝天)",
+                    title: "红色滤镜权重（压暗蓝天）",
                     symbol: "r.circle",
                     value: $workingRecipe.monoChannelWeights.x,
                     range: 0.05...0.85,
                     defaultValue: 0.299
                 )
                 HIGSliderRow(
-                    title: "绿色滤镜权重 (肤色亮度)",
+                    title: "绿色滤镜权重（肤色亮度）",
                     symbol: "g.circle",
                     value: $workingRecipe.monoChannelWeights.y,
                     range: 0.05...0.85,
@@ -381,21 +423,21 @@ public struct PhotoLabEditorView: View {
                     defaultValue: 1.0
                 )
                 HIGSliderRow(
-                    title: "中间调饱和增益 (理光耦合)",
+                    title: "中间调饱和增益",
                     symbol: "waveform.path.ecg",
                     value: $workingRecipe.midtoneSaturationBoost,
                     range: -0.35...0.65,
                     defaultValue: 0.0
                 )
                 HIGSliderRow(
-                    title: "色彩纯净度 (DIR 耦合)",
+                    title: "色彩纯净度（DIR 耦合）",
                     symbol: "sparkles",
                     value: $workingRecipe.dirCouplerPurity,
                     range: 0.0...0.80,
                     defaultValue: 0.0
                 )
                 HIGSliderRow(
-                    title: "高饱和色彩密度 (Color Chrome)",
+                    title: "高饱和色彩密度（Color Chrome）",
                     symbol: "paintpalette",
                     value: $workingRecipe.colorChromeDensity,
                     range: 0.0...0.85,
@@ -409,21 +451,21 @@ public struct PhotoLabEditorView: View {
     private var primaryCalibrationSection: some View {
         Section {
             HIGSliderRow(
-                title: "红色色相 (品红 <-> 暖橙红)",
+                title: "红色色相（品红 ↔ 暖橙红）",
                 symbol: "r.square.fill",
                 value: $workingRecipe.redHueShift,
                 range: -0.80...0.80,
                 defaultValue: 0.0
             )
             HIGSliderRow(
-                title: "绿色色相 (翠青 <-> 暖黄绿)",
+                title: "绿色色相（翠青 ↔ 暖黄绿）",
                 symbol: "g.square.fill",
                 value: $workingRecipe.greenHueShift,
                 range: -0.80...0.80,
                 defaultValue: 0.0
             )
             HIGSliderRow(
-                title: "蓝色色相 (深钴蓝 <-> 理光青蓝)",
+                title: "蓝色色相（深钴蓝 ↔ 理光青蓝）",
                 symbol: "b.square.fill",
                 value: $workingRecipe.blueHueShift,
                 range: -0.80...0.80,
@@ -436,53 +478,113 @@ public struct PhotoLabEditorView: View {
         }
     }
 
-    // MARK: - 4. 白平衡与冷暖分离色调
+    // MARK: - 4. 二维白平衡偏移矩阵 + 360° 双色轮色调分离
     private var whiteBalanceAndSplitSection: some View {
-        Section("亮度守恒白平衡与分离色调") {
-            HIGSliderRow(
-                title: "色温偏移 (冷蓝 <-> 暖琥珀)",
-                symbol: "thermometer.medium",
-                value: $workingRecipe.wbTemperatureShift,
-                range: -0.8...0.8,
-                defaultValue: 0.0
-            )
-            HIGSliderRow(
-                title: "色调偏移 (青绿 <-> 洋红)",
-                symbol: "eyedropper",
-                value: $workingRecipe.wbTintShift,
-                range: -0.8...0.8,
-                defaultValue: 0.0
-            )
-            HIGSliderRow(
-                title: "暗部冷暖倾向 (冷青 <-> 暖棕)",
-                symbol: "swatchpalette",
-                value: Binding(
-                    get: { (workingRecipe.shadowTint.x - workingRecipe.shadowTint.z) * 0.5 },
-                    set: { val in
-                        workingRecipe.shadowTint = SIMD3<Float>(val, workingRecipe.shadowTint.y, -val)
+        let isWBModified = abs(workingRecipe.wbTemperatureShift) > 0.005 || abs(workingRecipe.wbTintShift) > 0.005
+        let isSplitModified = simd_length(workingRecipe.shadowTint) > 0.002
+            || simd_length(workingRecipe.highlightTint) > 0.002
+            || abs(workingRecipe.splitBalance - 0.50) > 0.015
+        let clampedWheel = min(144, max(112, wheelDiameter))
+
+        return Group {
+            Section {
+                VStack(spacing: 10) {
+                    HStack {
+                        Label("2D 白平衡矩阵", systemImage: "square.grid.3x3")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Text(String(format: "A/B %+.0f · G/M %+.0f",
+                                    workingRecipe.wbTemperatureShift * 100.0,
+                                    workingRecipe.wbTintShift * 100.0))
+                            .font(.caption.monospacedDigit().weight(.medium))
+                            .foregroundStyle(isWBModified ? Color.appleCameraYellow : .secondary)
+
+                        if isWBModified {
+                            Button("复位") {
+                                Haptics.detent()
+                                withAnimation(.snappy(duration: 0.18)) {
+                                    workingRecipe.wbTemperatureShift = 0.0
+                                    workingRecipe.wbTintShift = 0.0
+                                }
+                            }
+                            .buttonStyle(.borderless)
+                            .font(.caption.weight(.semibold))
+                            .tint(.appleCameraYellow)
+                        }
                     }
-                ),
-                range: -0.04...0.04,
-                defaultValue: 0.0,
-                format: "%+.3f"
-            )
-            HIGSliderRow(
-                title: "高光冷暖倾向 (冷蓝 <-> 暖金)",
-                symbol: "light.max",
-                value: Binding(
-                    get: { (workingRecipe.highlightTint.x - workingRecipe.highlightTint.z) * 0.5 },
-                    set: { val in
-                        workingRecipe.highlightTint = SIMD3<Float>(val, workingRecipe.highlightTint.y, -val)
+
+                    WhiteBalanceMatrixPad(
+                        xValue: $workingRecipe.wbTemperatureShift,
+                        yValue: $workingRecipe.wbTintShift,
+                        xRange: -0.80...0.80,
+                        yRange: -0.80...0.80,
+                        baselineX: 0.0,
+                        baselineY: 0.0,
+                        yTopIsMin: true
+                    )
+                    .frame(height: min(210, max(150, wbPadHeight)))
+                }
+                .padding(.vertical, 4)
+            } header: {
+                Text("亮度守恒二维白平衡矩阵")
+            } footer: {
+                Text("X 轴控制冷蓝 (B) 与暖琥珀 (A)，Y 轴控制青绿 (G) 与洋红 (M)；双击矩阵归零。")
+            }
+
+            Section {
+                VStack(spacing: 10) {
+                    if isSplitModified {
+                        HStack {
+                            Spacer()
+                            Button("复位色调分离") {
+                                Haptics.detent()
+                                withAnimation(.snappy(duration: 0.18)) {
+                                    workingRecipe.shadowTint = .zero
+                                    workingRecipe.highlightTint = .zero
+                                    workingRecipe.splitBalance = 0.50
+                                }
+                            }
+                            .buttonStyle(.borderless)
+                            .font(.caption.weight(.semibold))
+                            .tint(.appleCameraYellow)
+                        }
                     }
-                ),
-                range: -0.04...0.04,
-                defaultValue: 0.0,
-                format: "%+.3f"
-            )
+
+                    HStack {
+                        Spacer()
+                        ColorGradingWheel(
+                            rgbTint: $workingRecipe.shadowTint,
+                            title: "暗部色调",
+                            diameter: clampedWheel
+                        )
+                        Spacer()
+                        ColorGradingWheel(
+                            rgbTint: $workingRecipe.highlightTint,
+                            title: "高光色调",
+                            diameter: clampedWheel
+                        )
+                        Spacer()
+                    }
+                }
+                .padding(.vertical, 6)
+
+                HIGSliderRow(
+                    title: "暗部 / 高光分离平衡",
+                    symbol: "scale.3d",
+                    value: $workingRecipe.splitBalance,
+                    range: 0.15...0.85,
+                    defaultValue: 0.50
+                )
+            } header: {
+                Text("360° 色调分离（Split Toning）")
+            } footer: {
+                Text("自由旋转暗部与高光的色相与浓度，纯黑与纯白两端自动收敛，绝不染脏画面；双击任意色轮复位。")
+            }
         }
     }
 
-    // MARK: - 5. 可选胶片光学质感（默认全部为 0，干净克制不泛灰）
+    // MARK: - 5. 可选胶片光学质感
     private var filmCharacterSection: some View {
         Section {
             HIGSliderRow(
@@ -500,7 +602,7 @@ public struct PhotoLabEditorView: View {
                 defaultValue: 0.0
             )
             HIGSliderRow(
-                title: "高光红晕 (Halation)",
+                title: "高光红晕（Halation）",
                 symbol: "sun.dust",
                 value: $workingRecipe.halationAmount,
                 range: 0.0...0.50,
@@ -509,7 +611,7 @@ public struct PhotoLabEditorView: View {
         } header: {
             Text("可选空间光学质感")
         } footer: {
-            Text("内置基准预设默认关闭颗粒与暗角以保持纯粹通透；如需胶片质感可按需轻度叠加，所有特效均在 Metal 管线统一渲染。")
+            Text("默认关闭颗粒与暗角以保持通透；如需胶片质感可按需轻度叠加，由 Metal 管线统一渲染。")
         }
     }
 
@@ -519,6 +621,7 @@ public struct PhotoLabEditorView: View {
             Section("我保存的直出预设") {
                 ForEach(presetStore.userPresets) { userPreset in
                     Button {
+                        Haptics.tap()
                         workingRecipe = userPreset.recipe
                         editingExistingUserPresetID = userPreset.id
                         draftPresetName = userPreset.name
@@ -527,7 +630,8 @@ public struct PhotoLabEditorView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(userPreset.name)
-                                    .foregroundStyle(.primary)
+                                    .font(.subheadline.weight(presetStore.activePresetID == userPreset.id ? .semibold : .regular))
+                                    .foregroundStyle(presetStore.activePresetID == userPreset.id ? Color.appleCameraYellow : .primary)
                                 Text(userPreset.updatedAt.formatted(date: .abbreviated, time: .shortened))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
@@ -535,13 +639,14 @@ public struct PhotoLabEditorView: View {
                             Spacer()
                             if presetStore.activePresetID == userPreset.id {
                                 Image(systemName: "checkmark")
-                                    .font(.body.weight(.semibold))
-                                    .foregroundStyle(.tint)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(Color.appleCameraYellow)
                             }
                         }
                     }
                     .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                         Button("删除", role: .destructive) {
+                            Haptics.warning()
                             try? presetStore.deleteUserPreset(id: userPreset.id)
                             if editingExistingUserPresetID == userPreset.id {
                                 editingExistingUserPresetID = nil
@@ -553,7 +658,7 @@ public struct PhotoLabEditorView: View {
         }
     }
 
-    // MARK: - 后台两级异步渲染（拖动时 17³ 快速预览，停顿 120ms 升级 33³ 精修 + 更新 .cube）
+    // MARK: - 后台两级异步渲染
     private func scheduleAsyncPreviewRender(fullQualityImmediately: Bool) {
         renderTask?.cancel()
         let recipeSnapshot = workingRecipe
@@ -564,7 +669,6 @@ public struct PhotoLabEditorView: View {
 
         renderTask = Task {
             if !fullQualityImmediately {
-                // 1. 极速 17³ LUT 后台出图（~1ms 烘焙），保持拖动滑块丝滑 60fps
                 let fastCG = await Task.detached(priority: .userInitiated) {
                     pipeline.renderGradedCGImage(
                         from: master,
@@ -580,7 +684,6 @@ public struct PhotoLabEditorView: View {
                 guard !Task.isCancelled else { return }
             }
 
-            // 2. 33³ 全精度渲染并异步生成当前配方的 .cube 导出文件
             let (hiResCG, cubeURL) = await Task.detached(priority: .utility) {
                 let cg = pipeline.renderGradedCGImage(
                     from: master,
@@ -618,7 +721,7 @@ public struct PhotoLabEditorView: View {
             )
             editingExistingUserPresetID = saved.id
             draftPresetName = saved.name
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            Haptics.success()
             showTransientBanner("已启用“\(saved.name)”直出")
 
             let store = presetStore
@@ -629,7 +732,7 @@ public struct PhotoLabEditorView: View {
                 }
             }
         } catch {
-            UINotificationFeedbackGenerator().notificationOccurred(.error)
+            Haptics.error()
         }
     }
 
@@ -660,7 +763,7 @@ public struct PhotoLabEditorView: View {
                     newPresetName: title,
                     newRecipe: recipe
                 )
-                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                Haptics.success()
                 showTransientBanner("已重冲并更新照片")
             }
         }
@@ -742,6 +845,7 @@ public struct PhotoLabEditorView: View {
     }
 }
 
+/// 原生 Apple Photos 编辑风格参数标尺行（随 Dynamic Type 自动缩放 + 双击滑条/标题复位）
 private struct HIGSliderRow: View {
     let title: String
     let symbol: String
@@ -749,6 +853,8 @@ private struct HIGSliderRow: View {
     let range: ClosedRange<Float>
     var defaultValue: Float = 0.0
     var format: String = "%+.2f"
+
+    @ScaledMetric(relativeTo: .subheadline) private var symbolWidth: CGFloat = 22
 
     private var isModified: Bool {
         abs(value - defaultValue) > 0.005
@@ -759,8 +865,9 @@ private struct HIGSliderRow: View {
             HStack(spacing: 8) {
                 Image(systemName: symbol)
                     .font(.subheadline)
-                    .foregroundStyle(isModified ? Color.accentColor : .secondary)
-                    .frame(width: 20)
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(isModified ? Color.appleCameraYellow : .secondary)
+                    .frame(width: symbolWidth)
 
                 Text(title)
                     .font(.subheadline)
@@ -769,18 +876,23 @@ private struct HIGSliderRow: View {
                 Spacer()
 
                 Text(String(format: format, value))
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(isModified ? .primary : .secondary)
+                    .font(.caption.monospacedDigit().weight(isModified ? .semibold : .regular))
+                    .foregroundStyle(isModified ? Color.appleCameraYellow : .secondary)
+                    .fixedSize()
             }
             .contentShape(Rectangle())
             .onTapGesture(count: 2) {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                Haptics.detent()
                 withAnimation(.snappy(duration: 0.18)) {
                     value = defaultValue
                 }
             }
 
-            Slider(value: $value, in: range)
+            PrecisionRulerSlider(
+                value: $value,
+                range: range,
+                baseline: defaultValue
+            )
         }
         .padding(.vertical, 2)
     }

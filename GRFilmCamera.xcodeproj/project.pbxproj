@@ -16,6 +16,8 @@
 		A20000080000000000000001 /* CapturedPhotoStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000090000000000000001 /* CapturedPhotoStore.swift */; };
 		A20000090000000000000001 /* PhotoGalleryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000100000000000000001 /* PhotoGalleryView.swift */; };
 		A20000110000000000000001 /* PresetPickerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000120000000000000001 /* PresetPickerSheet.swift */; };
+		A20000120000000000000001 /* Haptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000130000000000000001 /* Haptics.swift */; };
+		A20000130000000000000001 /* ColorGradingControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000140000000000000001 /* ColorGradingControls.swift */; };
 		A20000100000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F20000110000000000000001 /* Assets.xcassets */; };
 		A30000010000000000000001 /* GRFilmCore in Frameworks */ = {isa = PBXBuildFile; productRef = P30000010000000000000001 /* GRFilmCore */; };
 /* End PBXBuildFile section */
@@ -32,6 +34,8 @@
 		F20000090000000000000001 /* CapturedPhotoStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Camera/CapturedPhotoStore.swift; sourceTree = "<group>"; };
 		F20000100000000000000001 /* PhotoGalleryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Views/PhotoGalleryView.swift; sourceTree = "<group>"; };
 		F20000120000000000000001 /* PresetPickerSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Views/PresetPickerSheet.swift; sourceTree = "<group>"; };
+		F20000130000000000000001 /* Haptics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Utils/Haptics.swift; sourceTree = "<group>"; };
+		F20000140000000000000001 /* ColorGradingControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Views/ColorGradingControls.swift; sourceTree = "<group>"; };
 		F20000110000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = iOSApp/Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -67,6 +71,8 @@
 				F20000060000000000000001 /* PhotoLabEditorView.swift */,
 				F20000100000000000000001 /* PhotoGalleryView.swift */,
 				F20000120000000000000001 /* PresetPickerSheet.swift */,
+				F20000140000000000000001 /* ColorGradingControls.swift */,
+				F20000130000000000000001 /* Haptics.swift */,
 				F20000110000000000000001 /* Assets.xcassets */,
 				F20000080000000000000001 /* Info.plist */,
 			);
@@ -167,6 +173,8 @@
 				A20000060000000000000001 /* PhotoLabEditorView.swift in Sources */,
 				A20000090000000000000001 /* PhotoGalleryView.swift in Sources */,
 				A20000110000000000000001 /* PresetPickerSheet.swift in Sources */,
+				A20000120000000000000001 /* Haptics.swift in Sources */,
+				A20000130000000000000001 /* ColorGradingControls.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

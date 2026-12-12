@@ -49,11 +49,18 @@ public final class CameraSessionManager: NSObject {
     public private(set) var whiteBalanceTint: Float = 0.0
 
     public private(set) var currentZoomFactor: CGFloat = 1.0
+    public private(set) var minZoomFactor: CGFloat = 1.0
+    public private(set) var maxZoomFactor: CGFloat = 10.0
     public private(set) var availableZoomOptions: [FocalZoomOption] = [
         FocalZoomOption(id: "26mm", label: "26mm", zoomFactor: 1.0),
         FocalZoomOption(id: "35mm", label: "35mm", zoomFactor: 1.35),
         FocalZoomOption(id: "52mm", label: "52mm", zoomFactor: 2.0)
     ]
+
+    /// 当前等效焦距（iPhone 主广角 1.0× 约 26mm）
+    public var currentEquivalentFocalLengthMM: Int {
+        Int((currentZoomFactor * 26.0).rounded())
+    }
 
     public var isHoldingOriginalBypass: Bool = false {
         didSet {
@@ -85,6 +92,15 @@ public final class CameraSessionManager: NSObject {
     private nonisolated let photoProcessingQueue = DispatchQueue(label: "com.jarvislu.grfilmcamera.photoProcessing", qos: .userInitiated)
 
     private nonisolated let sessionBox = SessionMutableState()
+
+    private struct PendingZoomRequest: Sendable {
+        var factor: CGFloat
+        var animated: Bool
+        var scheduled: Bool
+    }
+    private nonisolated let zoomLock = OSAllocatedUnfairLock(
+        initialState: PendingZoomRequest(factor: 1.0, animated: false, scheduled: false)
+    )
 
     private final class SessionMutableState: @unchecked Sendable {
         var activeVideoDevice: AVCaptureDevice?
@@ -382,22 +398,40 @@ public final class CameraSessionManager: NSObject {
     }
 
     public func setZoomFactor(_ factor: CGFloat, animated: Bool = true) {
-        currentZoomFactor = factor
+        let clamped = min(maxZoomFactor, max(minZoomFactor, factor))
+        currentZoomFactor = clamped
+
+        let shouldSchedule = zoomLock.withLock { state -> Bool in
+            state.factor = clamped
+            state.animated = animated
+            if state.scheduled { return false }
+            state.scheduled = true
+            return true
+        }
+        guard shouldSchedule else { return }
+
         sessionQueue.async { [weak self] in
-            guard let device = self?.activeVideoDevice else { return }
-            let clamped = min(min(6.0, device.activeFormat.videoMaxZoomFactor), max(device.minAvailableVideoZoomFactor, factor))
+            guard let self else { return }
+            let req = self.zoomLock.withLock { state -> (CGFloat, Bool) in
+                state.scheduled = false
+                return (state.factor, state.animated)
+            }
+            guard let device = self.activeVideoDevice else { return }
+            let hwMin = device.minAvailableVideoZoomFactor
+            let hwMax = min(10.0, device.activeFormat.videoMaxZoomFactor)
+            let hwClamped = min(hwMax, max(hwMin, req.0))
             do {
                 try device.lockForConfiguration()
-                if animated {
-                    device.ramp(toVideoZoomFactor: clamped, withRate: 14.0)
+                if device.isRampingVideoZoom {
+                    device.cancelVideoZoomRamp()
+                }
+                if req.1 {
+                    device.ramp(toVideoZoomFactor: hwClamped, withRate: 16.0)
                 } else {
-                    device.videoZoomFactor = clamped
+                    device.videoZoomFactor = hwClamped
                 }
                 device.unlockForConfiguration()
             } catch {}
-            Task { @MainActor [weak self] in
-                self?.currentZoomFactor = clamped
-            }
         }
     }
 
@@ -610,7 +644,8 @@ public final class CameraSessionManager: NSObject {
 
             let minEV = max(-2.0, self.activeVideoDevice?.minExposureTargetBias ?? -2.0)
             let maxEV = min(2.0, self.activeVideoDevice?.maxExposureTargetBias ?? 2.0)
-            let maxZoom = self.activeVideoDevice?.activeFormat.videoMaxZoomFactor ?? 2.0
+            let hwMinZoom = self.activeVideoDevice?.minAvailableVideoZoomFactor ?? 1.0
+            let hwMaxZoom = min(10.0, self.activeVideoDevice?.activeFormat.videoMaxZoomFactor ?? 6.0)
 
             if !self.captureSession.isRunning {
                 self.captureSession.startRunning()
@@ -622,10 +657,12 @@ public final class CameraSessionManager: NSObject {
                 self.telemetry = updatedTelemetry
                 self.minExposureBias = minEV
                 self.maxExposureBias = maxEV
-                if maxZoom < 2.0 {
+                self.minZoomFactor = hwMinZoom
+                self.maxZoomFactor = max(hwMinZoom, hwMaxZoom)
+                if hwMaxZoom < 2.0 {
                     self.availableZoomOptions = [
                         FocalZoomOption(id: "26mm", label: "26mm", zoomFactor: 1.0),
-                        FocalZoomOption(id: "35mm", label: "35mm", zoomFactor: min(1.35, maxZoom))
+                        FocalZoomOption(id: "35mm", label: "35mm", zoomFactor: min(1.35, hwMaxZoom))
                     ]
                 }
                 // 如果当前机型不支持用户选择的 RAW 模式，安全回退到可用模式
@@ -918,10 +955,10 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
                     guard let self else { return }
                     self.developingPhotoCount = max(0, self.developingPhotoCount - 1)
                     if savedOK {
-                        UINotificationFeedbackGenerator().notificationOccurred(.success)
+                        Haptics.success()
                         self.presentSaveBanner("已存入相册", isError: false)
                     } else {
-                        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                        Haptics.warning()
                         self.presentSaveBanner(errText ?? "已存至应用内相册（系统相册权限未开）", isError: true)
                     }
                 }
