@@ -1,6 +1,5 @@
 #if os(iOS)
 import SwiftUI
-import UIKit
 import GRFilmCore
 
 /// 原生 iOS 设置子页面（替代旧版超载下拉菜单）：
@@ -8,22 +7,17 @@ import GRFilmCore
 /// - 全范围跟随系统 Dynamic Type 无障碍字号缩放与 VoiceOver 朗读规范
 public struct CameraSettingsSheetView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
 
     @Bindable var camera: CameraSessionManager
     @Binding var showGrid: Bool
-    let onOpenPresetLibrary: () -> Void
-    let onOpenPhotoLab: () -> Void
 
     public init(
         camera: CameraSessionManager,
-        showGrid: Binding<Bool>,
-        onOpenPresetLibrary: @escaping () -> Void,
-        onOpenPhotoLab: @escaping () -> Void
+        showGrid: Binding<Bool>
     ) {
         self.camera = camera
         self._showGrid = showGrid
-        self.onOpenPresetLibrary = onOpenPresetLibrary
-        self.onOpenPhotoLab = onOpenPhotoLab
     }
 
     public var body: some View {
@@ -42,6 +36,12 @@ public struct CameraSettingsSheetView: View {
 
                     Picker(L10n.tr("settings.quality"), selection: qualityBinding) {
                         ForEach(PhotoQualityMode.allCases, id: \.self) { mode in
+                            Text(mode.displayTitle).tag(mode)
+                        }
+                    }
+
+                    Picker(L10n.tr("settings.hdr"), selection: hdrModeBinding) {
+                        ForEach(PhotoHDRMode.allCases, id: \.self) { mode in
                             Text(mode.displayTitle).tag(mode)
                         }
                     }
@@ -90,6 +90,24 @@ public struct CameraSettingsSheetView: View {
                         }
                     }
 
+                    Toggle(L10n.tr("settings.histogram"), isOn: Binding(
+                        get: { camera.captureConfig.showHistogram },
+                        set: { enabled in
+                            if camera.captureConfig.showHistogram != enabled {
+                                Haptics.tap()
+                                camera.toggleHistogram()
+                            }
+                        }
+                    ))
+
+                    if camera.captureConfig.showHistogram {
+                        Picker(L10n.tr("settings.histogram_mode"), selection: histogramModeBinding) {
+                            ForEach(HistogramDisplayMode.allCases, id: \.self) { mode in
+                                Text(mode.displayTitle).tag(mode)
+                            }
+                        }
+                    }
+
                     Toggle(L10n.tr("settings.location"), isOn: Binding(
                         get: { camera.captureConfig.embedLocationMetadata },
                         set: {
@@ -101,18 +119,9 @@ public struct CameraSettingsSheetView: View {
                     if camera.captureConfig.embedLocationMetadata && !camera.locationAuthorized {
                         Button {
                             Haptics.tap()
-                            openAppSystemSettings()
+                            camera.requestLocationPermissionOrOpenSettings()
                         } label: {
                             Label(L10n.tr("settings.enable_location"), systemImage: "location")
-                        }
-                    }
-
-                    if !camera.photoLibraryAuthorized {
-                        Button {
-                            Haptics.tap()
-                            openAppSystemSettings()
-                        } label: {
-                            Label(L10n.tr("settings.enable_photos"), systemImage: "photo.on.rectangle")
                         }
                     }
                 } header: {
@@ -121,54 +130,7 @@ public struct CameraSettingsSheetView: View {
                     Text(L10n.tr("settings.viewfinder_footer"))
                 }
 
-                // 4. 滤镜预设与深度调色台
-                Section(L10n.tr("settings.section.color")) {
-                    Button {
-                        Haptics.tap()
-                        dismiss()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                            onOpenPresetLibrary()
-                        }
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "camera.filters")
-                                .font(.body.weight(.medium))
-                                .foregroundStyle(Color.appleCameraYellow)
-                                .frame(width: 24)
-                            Text(L10n.tr("settings.film_presets"))
-                                .foregroundStyle(Color(uiColor: .label))
-                            Spacer()
-                            Text(L10n.presetDisplayName(camera.presetStore.activePreset.name))
-                                .foregroundStyle(Color(uiColor: .secondaryLabel))
-                            Image(systemName: "chevron.right")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(Color(uiColor: .tertiaryLabel))
-                        }
-                    }
-
-                    Button {
-                        Haptics.tap()
-                        dismiss()
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                            onOpenPhotoLab()
-                        }
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "slider.horizontal.3")
-                                .font(.body.weight(.medium))
-                                .foregroundStyle(Color.appleCameraYellow)
-                                .frame(width: 24)
-                            Text(L10n.tr("settings.color_lab"))
-                                .foregroundStyle(Color(uiColor: .label))
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(Color(uiColor: .tertiaryLabel))
-                        }
-                    }
-                }
-
-                // 5. 硬件与渲染管线遥测
+                // 4. 硬件与渲染管线遥测
                 Section(L10n.tr("settings.section.info")) {
                     LabeledContent(L10n.tr("settings.info_preset"), value: L10n.presetDisplayName(camera.presetStore.activePreset.name))
                     LabeledContent(L10n.tr("settings.info_color_space"), value: camera.telemetry.activeColorSpaceDescription)
@@ -177,9 +139,34 @@ public struct CameraSettingsSheetView: View {
                     LabeledContent(L10n.tr("settings.info_zoom"), value: camera.telemetry.activeZoomStrategyDescription)
                     LabeledContent(L10n.tr("settings.info_last_shot"), value: camera.telemetry.lastCapturedDimensionsDescription)
                         .monospacedDigit()
+                    LabeledContent(L10n.tr("settings.info_hdr"), value: camera.telemetry.activeHDRDescription)
+                    LabeledContent(L10n.tr("settings.info_last_hdr"), value: camera.telemetry.lastCapturedHDRDescription)
+                        .monospacedDigit()
                     LabeledContent(L10n.tr("settings.info_ois"), value: camera.telemetry.lastPhotoOISStatusDescription)
-                    LabeledContent(L10n.tr("settings.info_location"), value: camera.telemetry.locationStatusDescription)
-                    LabeledContent(L10n.tr("settings.info_photos"), value: L10n.tr(camera.photoLibraryAuthorized ? "settings.photos_allowed" : "settings.photos_denied"))
+
+                    permissionInfoRow(
+                        title: L10n.tr("settings.info_camera"),
+                        statusText: camera.cameraPermissionStatusDescription,
+                        needsGrant: !camera.cameraAuthorized
+                    ) {
+                        camera.requestCameraPermissionOrOpenSettings()
+                    }
+
+                    permissionInfoRow(
+                        title: L10n.tr("settings.info_location"),
+                        statusText: camera.telemetry.locationStatusDescription,
+                        needsGrant: camera.captureConfig.embedLocationMetadata && !camera.locationAuthorized
+                    ) {
+                        camera.requestLocationPermissionOrOpenSettings()
+                    }
+
+                    permissionInfoRow(
+                        title: L10n.tr("settings.info_photos"),
+                        statusText: camera.photoLibraryPermissionStatusDescription,
+                        needsGrant: !camera.photoLibraryAuthorized
+                    ) {
+                        camera.requestPhotoLibraryPermissionOrOpenSettings()
+                    }
                 }
             }
             .formStyle(.grouped)
@@ -197,6 +184,56 @@ public struct CameraSettingsSheetView: View {
         }
         .preferredColorScheme(.dark)
         .tint(.appleCameraYellow)
+        .onAppear {
+            camera.refreshPermissionStatuses()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                camera.refreshPermissionStatuses()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func permissionInfoRow(
+        title: String,
+        statusText: String,
+        needsGrant: Bool,
+        onGrant: @escaping () -> Void
+    ) -> some View {
+        LabeledContent(title) {
+            if needsGrant {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        Text(statusText)
+                            .foregroundStyle(.secondary)
+                        permissionGrantButton(action: onGrant)
+                    }
+                    VStack(alignment: .trailing, spacing: 6) {
+                        Text(statusText)
+                            .foregroundStyle(.secondary)
+                        permissionGrantButton(action: onGrant)
+                    }
+                }
+            } else {
+                Text(statusText)
+            }
+        }
+    }
+
+    private func permissionGrantButton(action: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.tap()
+            action()
+        } label: {
+            Text(L10n.tr("settings.grant_permission"))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.black)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Color.appleCameraYellow, in: Capsule())
+        }
+        .buttonStyle(.borderless)
     }
 
     private var formatBinding: Binding<CaptureFormatMode> {
@@ -230,6 +267,26 @@ public struct CameraSettingsSheetView: View {
         )
     }
 
+    private var hdrModeBinding: Binding<PhotoHDRMode> {
+        Binding(
+            get: { camera.captureConfig.hdrMode },
+            set: {
+                Haptics.tap()
+                camera.setPhotoHDRMode($0)
+            }
+        )
+    }
+
+    private var histogramModeBinding: Binding<HistogramDisplayMode> {
+        Binding(
+            get: { camera.captureConfig.histogramMode },
+            set: {
+                Haptics.tick()
+                camera.setHistogramMode($0)
+            }
+        )
+    }
+
     private var viewfinderStabBinding: Binding<ViewfinderStabilizationMode> {
         Binding(
             get: { camera.captureConfig.viewfinderStabilization },
@@ -253,12 +310,6 @@ public struct CameraSettingsSheetView: View {
         case .heif: return true
         case .proRAW: return camera.telemetry.supportsProRAW
         case .bayerRAW: return camera.telemetry.supportsBayerRAW
-        }
-    }
-
-    private func openAppSystemSettings() {
-        if let url = URL(string: UIApplication.openSettingsURLString) {
-            UIApplication.shared.open(url)
         }
     }
 }

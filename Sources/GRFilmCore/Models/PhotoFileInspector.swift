@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import CoreImage
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -52,6 +53,11 @@ public struct PhotoDetailedInfo: Equatable, Sendable {
     public var userComment: String?
     public var keywords: [String]
 
+    // MARK: - 动态范围与 HDR 增益图
+    public var hasHDRGainMap: Bool
+    public var hdrGainMapFormat: String?
+    public var hdrHeadroom: Double?
+
     public init(
         fileName: String = "",
         formatBadge: String = "HEIC",
@@ -87,7 +93,10 @@ public struct PhotoDetailedInfo: Equatable, Sendable {
         headingIsTrueNorth: Bool? = nil,
         caption: String? = nil,
         userComment: String? = nil,
-        keywords: [String] = []
+        keywords: [String] = [],
+        hasHDRGainMap: Bool = false,
+        hdrGainMapFormat: String? = nil,
+        hdrHeadroom: Double? = nil
     ) {
         self.fileName = fileName
         self.formatBadge = formatBadge
@@ -124,6 +133,9 @@ public struct PhotoDetailedInfo: Equatable, Sendable {
         self.caption = caption
         self.userComment = userComment
         self.keywords = keywords
+        self.hasHDRGainMap = hasHDRGainMap
+        self.hdrGainMapFormat = hdrGainMapFormat
+        self.hdrHeadroom = hdrHeadroom
     }
 
     // MARK: - 易读格式化属性
@@ -131,6 +143,30 @@ public struct PhotoDetailedInfo: Equatable, Sendable {
     public var hasValidLocation: Bool {
         guard let lat = latitude, let lon = longitude else { return false }
         return lat.isFinite && lon.isFinite && abs(lat) <= 90.0 && abs(lon) <= 180.0
+    }
+
+    public var isHDR: Bool {
+        hasHDRGainMap || (hdrHeadroom ?? 1.0) > 1.03
+    }
+
+    public var formattedHDRHeadroom: String? {
+        guard let headroom = hdrHeadroom, headroom.isFinite, headroom > 1.03 else { return nil }
+        let evStops = log2(headroom)
+        return String(format: "+%.1f EV (%.1f×)", evStops, headroom)
+    }
+
+    public var formattedDynamicRangeSummary: String {
+        if isHDR {
+            var parts = ["HDR"]
+            if let hr = formattedHDRHeadroom {
+                parts.append(hr)
+            }
+            if let fmt = hdrGainMapFormat, !fmt.isEmpty {
+                parts.append(fmt)
+            }
+            return parts.joined(separator: " · ")
+        }
+        return CoreL10n.tr("dynamic_range.sdr")
     }
 
     public var cameraDisplayName: String? {
@@ -521,6 +557,13 @@ public enum PhotoFileInspector {
             return []
         }()
 
+        // 9. HDR 增益图与动态范围余量检测（零全图像素解码）
+        let (hasHDRGainMap, hdrGainMapFormat, hdrHeadroom) = inspectHDRInfo(
+            source: source,
+            props: props,
+            colorProfile: colorProfile
+        )
+
         return PhotoDetailedInfo(
             fileName: fileName,
             formatBadge: formatBadge,
@@ -556,11 +599,81 @@ public enum PhotoFileInspector {
             headingIsTrueNorth: headingIsTrueNorth,
             caption: caption,
             userComment: userComment,
-            keywords: keywords
+            keywords: keywords,
+            hasHDRGainMap: hasHDRGainMap,
+            hdrGainMapFormat: hdrGainMapFormat,
+            hdrHeadroom: hdrHeadroom
         )
     }
 
     // MARK: - 内部解析工具
+
+    private static func inspectHDRInfo(
+        source: CGImageSource,
+        props: [String: Any],
+        colorProfile: String?
+    ) -> (hasGainMap: Bool, format: String?, headroom: Double?) {
+        var isoGainInfo: [String: Any]?
+        if #available(iOS 18.0, macOS 15.0, *) {
+            isoGainInfo = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeISOGainMap) as? [String: Any]
+        }
+        let appleGainInfo = CGImageSourceCopyAuxiliaryDataInfoAtIndex(source, 0, kCGImageAuxiliaryDataTypeHDRGainMap) as? [String: Any]
+
+        var hasGainMap = false
+        var format: String?
+        var headroom: Double?
+
+        if let isoGainInfo {
+            hasGainMap = true
+            format = "ISO 21496-1"
+            headroom = extractISOGainMapHeadroom(from: isoGainInfo)
+        } else if appleGainInfo != nil {
+            hasGainMap = true
+            format = "Apple Gain Map"
+        }
+
+        if hasGainMap, (headroom ?? 1.0) <= 1.03, #available(iOS 18.0, macOS 15.0, *) {
+            let ci = CIImage(cgImageSource: source, index: 0, options: [.expandToHDR: true])
+            let ch = Double(ci.contentHeadroom)
+            if ch.isFinite && ch > 1.03 {
+                headroom = ch
+            }
+        }
+
+        if !hasGainMap, let profile = colorProfile {
+            if profile.localizedCaseInsensitiveContains("PQ")
+                || profile.localizedCaseInsensitiveContains("HLG")
+                || profile.localizedCaseInsensitiveContains("2100") {
+                format = "10-bit PQ/HLG"
+                headroom = 2.0
+            }
+        }
+
+        if hasGainMap, headroom == nil {
+            if let makerApple = props[kCGImagePropertyMakerAppleDictionary as String] as? [String: Any],
+               let appleHeadroom = doubleValue(makerApple["33"]), appleHeadroom > 0 {
+                // MakerApple[33] 通常在 [0, 8] 范围内表示对数或线性增益参考
+                headroom = appleHeadroom > 1.05 ? appleHeadroom : pow(2.0, appleHeadroom)
+            }
+        }
+
+        return (hasGainMap, format, headroom)
+    }
+
+    private static func extractISOGainMapHeadroom(from auxInfo: [String: Any]) -> Double? {
+        guard let rawMeta = auxInfo[kCGImageAuxiliaryDataInfoMetadata as String] else { return nil }
+        let meta = rawMeta as! CGImageMetadata
+        guard let tags = CGImageMetadataCopyTags(meta) as? [CGImageMetadataTag] else { return nil }
+        for tag in tags {
+            let name = CGImageMetadataTagCopyName(tag) as String?
+            if name == "AlternateHeadroom",
+               let val = CGImageMetadataTagCopyValue(tag),
+               let stops = doubleValue(val), stops > 0.02 {
+                return pow(2.0, stops)
+            }
+        }
+        return nil
+    }
 
     private static func normalizeFormatBadge(_ ext: String) -> String {
         let upper = ext.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()

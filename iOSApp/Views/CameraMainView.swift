@@ -348,9 +348,39 @@ public struct CameraMainView: View {
                             .opacity(shutterFlashOpacity)
                             .allowsHitTesting(false)
 
-                        // Layer 2：交互式 HUD 控件层（状态提示 + 焦段切换 / 按需展开的白平衡双条与分离色调双色轮面板）
+                        // Layer 2：交互式 HUD 控件层（状态提示 + 焦段切换 / 按需展开的白平衡双条与分离色调双色轮面板 + 实时直方图）
                         VStack(spacing: 8) {
-                            topViewfinderStatusBadges
+                            ZStack(alignment: .top) {
+                                topViewfinderStatusBadges
+                                    .frame(maxWidth: .infinity)
+
+                                if camera.captureConfig.showHistogram
+                                    && camera.cameraAuthorized
+                                    && camera.hasReceivedFirstFrame
+                                    && !camera.isHoldingOriginalBypass
+                                    && !isDraggingSpotWB
+                                    && camera.saveFeedbackMessage == nil {
+                                    HStack {
+                                        Spacer()
+                                        LiveHistogramHUDView(
+                                            model: camera.histogramModel,
+                                            onToggleMode: {
+                                                Haptics.tick()
+                                                camera.cycleHistogramMode()
+                                            },
+                                            onSelectMode: { mode in
+                                                Haptics.tick()
+                                                camera.setHistogramMode(mode)
+                                            },
+                                            onHide: {
+                                                Haptics.tap()
+                                                camera.toggleHistogram()
+                                            }
+                                        )
+                                    }
+                                    .padding(.trailing, 10)
+                                }
+                            }
 
                             Spacer()
 
@@ -422,6 +452,9 @@ public struct CameraMainView: View {
             updateIdleTimer()
         }
         .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                camera.refreshPermissionStatuses()
+            }
             syncSessionPauseState(phase: newPhase)
         }
         .onChange(of: isShowingGallery) { _, showing in
@@ -439,13 +472,7 @@ public struct CameraMainView: View {
         .sheet(isPresented: $isShowingSettings) {
             CameraSettingsSheetView(
                 camera: camera,
-                showGrid: $showGrid,
-                onOpenPresetLibrary: {
-                    isShowingPresetSheet = true
-                },
-                onOpenPhotoLab: {
-                    isShowingPhotoLabFromPresets = true
-                }
+                showGrid: $showGrid
             )
             .presentationDragIndicator(.visible)
         }
@@ -477,7 +504,8 @@ public struct CameraMainView: View {
                 initialMasterImage: camera.lastMasterCGImage,
                 initialReferenceFilename: camera.lastCaptureFilename,
                 initialRecipeOverride: camera.presetStore.hasLiveRecipeModifications ? camera.presetStore.liveRecipe : nil,
-                initialPresetTitleOverride: camera.presetStore.hasLiveRecipeModifications ? camera.presetStore.activePreset.name : nil
+                initialPresetTitleOverride: camera.presetStore.hasLiveRecipeModifications ? camera.presetStore.activePreset.name : nil,
+                initialHDRModeOverride: camera.captureConfig.hdrMode
             )
         }
         .alert(L10n.tr("camera.save_preset_title"), isPresented: $isShowingQuickSaveAlert) {
@@ -493,13 +521,15 @@ public struct CameraMainView: View {
         }
     }
 
-    // MARK: - 1. 顶部现代原生三区工具栏（左侧：闪光灯 + EV | 中央：严格居中的格式·分辨率胶囊 | 右侧：九宫格 + 更多）
+    // MARK: - 1. 顶部现代原生三区工具栏（左侧：闪光灯 + EV | 中央：格式·分辨率·HDR 胶囊 | 右侧：九宫格 + 更多）
     private var nativeTopBar: some View {
         let isRaw = camera.captureConfig.formatMode != .heif
         let isEVModified = abs(camera.exposureBias) >= 0.05
         let isEVSelected = (selectedControl == .brightness && !isTwoDPanelExpanded)
         let superSamplingEnabled = camera.captureConfig.superSamplingZoomEnabled
-        let useCenteredOverlay = dynamicTypeSize <= .xxLarge
+        let hdrMode = camera.captureConfig.hdrMode
+        let hdrEnabled = hdrMode.isEnabled
+        let useCenteredOverlay = dynamicTypeSize <= .xxLarge && !isEVModified && camera.captureConfig.formatMode != .proRAW
 
         let leadingCluster = HStack(spacing: 2) {
             Button {
@@ -588,8 +618,8 @@ public struct CameraMainView: View {
                     .foregroundStyle(isRaw ? Color.appleCameraYellow : .white.opacity(0.92))
                     .contentTransition(.identity)
                     .transaction { $0.animation = nil }
-                    .padding(.leading, 12)
-                    .padding(.trailing, 9)
+                    .padding(.leading, 10)
+                    .padding(.trailing, 7)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
@@ -614,8 +644,7 @@ public struct CameraMainView: View {
                     .foregroundStyle(superSamplingEnabled ? Color.appleCameraYellow : .white.opacity(0.76))
                     .contentTransition(.identity)
                     .transaction { $0.animation = nil }
-                    .padding(.leading, 9)
-                    .padding(.trailing, 12)
+                    .padding(.horizontal, 8)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
@@ -666,6 +695,48 @@ public struct CameraMainView: View {
             }
             .accessibilityLabel(L10n.tr("camera.super_res"))
             .accessibilityValue(L10n.tr(superSamplingEnabled ? "camera.48mp_on_a11y" : "camera.24mp_a11y"))
+
+            Rectangle()
+                .fill(Color(uiColor: .separator))
+                .frame(width: 0.5, height: 14)
+
+            Button {
+                Haptics.tap()
+                camera.togglePhotoHDR()
+            } label: {
+                Text(hdrMode.shortBadge)
+                    .font(.caption.weight(.semibold))
+                    .fontDesign(.rounded)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .foregroundStyle(hdrEnabled ? Color.appleCameraYellow : .white.opacity(0.68))
+                    .contentTransition(.identity)
+                    .transaction { $0.animation = nil }
+                    .padding(.leading, 7)
+                    .padding(.trailing, 10)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(CameraPressButtonStyle(pressedScale: 0.92))
+            .contextMenu {
+                Section(L10n.tr("camera.hdr")) {
+                    ForEach(PhotoHDRMode.allCases, id: \.self) { mode in
+                        Button {
+                            Haptics.tap()
+                            camera.setPhotoHDRMode(mode)
+                        } label: {
+                            HStack {
+                                Text(mode.displayTitle)
+                                if camera.captureConfig.hdrMode == mode {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .accessibilityLabel(L10n.tr("camera.hdr"))
+            .accessibilityValue(hdrMode.displayTitle)
         }
         .background(
             Capsule()
@@ -749,7 +820,7 @@ public struct CameraMainView: View {
                 if needsPermissionAction {
                     Button {
                         Haptics.tap()
-                        openAppSystemSettings()
+                        camera.requestPhotoLibraryPermissionOrOpenSettings()
                     } label: {
                         Text(L10n.tr("common.enable"))
                             .font(.footnote.weight(.bold))

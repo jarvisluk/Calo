@@ -98,3 +98,10 @@
 "pipeline.kodak_kodachrome_k14.name" = "Kodak K-14 Reversal";
 "pipeline.kodak_kodachrome_k14.badge" = "K-14 · Beer-Lambert";
 "pipeline.kodak_kodachrome_k14.desc" = "Direct-positive slide H&D + subtractive CMY Beer-Lambert transmittance + K-14 acutance";
+
+"hdr.off" = "Off (SDR)";
+"hdr.standard" = "Standard HDR";
+"hdr.vivid" = "Vivid HDR";
+"histogram.rgb" = "RGB Overlay";
+"histogram.luma" = "Luminance";
+"dynamic_range.sdr" = "Standard Dynamic Range (SDR)";

@@ -21,17 +21,30 @@ public struct PhotoLabEditorView: View {
     public let captureStore: CapturedPhotoStore?
 
     private let initialRecipe: FilmRecipe
+    private let initialHDRMode: PhotoHDRMode
     private let initialPresetBaseName: String
 
     @State private var workingRecipe: FilmRecipe
+    @State private var workingHDRMode: PhotoHDRMode
     @State private var activePresetBaseName: String
     @State private var editingExistingUserPresetID: UUID?
     @State private var draftPresetName: String
 
     @State private var masterCGImage: CGImage?
+    @State private var masterSDRCIImage: CIImage?
+    @State private var masterHDRCIImage: CIImage?
+    @State private var masterHasOpticalHDR: Bool = false
+    @State private var originalMasterPreviewImage: UIImage?
     @State private var masterLayoutToken: Int = 0
     @State private var previewUIImage: UIImage?
+    @State private var previewIsHDR: Bool = false
+    @State private var previewHeadroom: Float = 1.0
     @State private var presetThumbnails: [UUID: UIImage] = [:]
+
+    @State private var showHistogram: Bool = true
+    @State private var histogramMode: HistogramDisplayMode = .rgbOverlay
+    @State private var editorHistogram: ImageHistogram = .empty
+    @State private var originalHistogram: ImageHistogram = .empty
 
     @State private var isPressingOriginal: Bool = false
     @State private var isComparingOriginalPinned: Bool = false
@@ -78,11 +91,11 @@ public struct PhotoLabEditorView: View {
     }
 
     private var hasRecipeChangedFromInitial: Bool {
-        workingRecipe != initialRecipe
+        workingRecipe != initialRecipe || workingHDRMode != initialHDRMode
     }
 
     private var hasAnyNonNeutralChange: Bool {
-        workingRecipe != .neutral
+        workingRecipe != .neutral || workingHDRMode.isEnabled
     }
 
     public init(
@@ -92,6 +105,7 @@ public struct PhotoLabEditorView: View {
         initialReferenceFilename: String?,
         initialRecipeOverride: FilmRecipe? = nil,
         initialPresetTitleOverride: String? = nil,
+        initialHDRModeOverride: PhotoHDRMode? = nil,
         targetCaptureItem: CapturedPhotoItem? = nil,
         captureStore: CapturedPhotoStore? = nil,
         initialPreviewPlaceholder: UIImage? = nil
@@ -126,9 +140,12 @@ public struct PhotoLabEditorView: View {
         }()
 
         self.initialRecipe = baseRecipe
+        let resolvedInitialHDR = initialHDRModeOverride ?? targetCaptureItem?.hdrModeAtCapture ?? .standard
+        self.initialHDRMode = resolvedInitialHDR
         self.initialPresetBaseName = resolvedBaseName
 
         _workingRecipe = State(initialValue: baseRecipe)
+        _workingHDRMode = State(initialValue: resolvedInitialHDR)
         _activePresetBaseName = State(initialValue: resolvedBaseName)
         _editingExistingUserPresetID = State(initialValue: (initialRecipeOverride == nil && !active.isBuiltIn) ? active.id : nil)
         _draftPresetName = State(initialValue: baseDraftTitle)
@@ -208,20 +225,15 @@ public struct PhotoLabEditorView: View {
         .onChange(of: workingRecipe) { _, _ in
             scheduleAsyncPreviewRender(fullQualityImmediately: false)
         }
+        .onChange(of: workingHDRMode) { _, _ in
+            scheduleAsyncPreviewRender(fullQualityImmediately: true)
+        }
         .onChange(of: pickedPhotoItem) { _, newItem in
             guard let newItem else { return }
             Haptics.tap()
             Task {
                 if let data = try? await newItem.loadTransferable(type: Data.self) {
-                    let orientedCG = await Task.detached(priority: .userInitiated) {
-                        CapturedPhotoStore.decodeOrientedCGImage(from: data, maxPixelSize: 1600)
-                    }.value
-                    if let cg = orientedCG {
-                        masterCGImage = cg
-                        masterLayoutToken &+= 1
-                        scheduleAsyncPreviewRender(fullQualityImmediately: true)
-                        schedulePresetThumbnailGeneration(for: cg)
-                    }
+                    await loadDecodedEditingSources(fromData: data)
                 }
             }
         }
@@ -313,11 +325,12 @@ public struct PhotoLabEditorView: View {
 
     @ViewBuilder
     private var revertControl: some View {
-        if initialRecipe != .neutral && hasRecipeChangedFromInitial {
+        if (initialRecipe != .neutral || initialHDRMode.isEnabled) && hasRecipeChangedFromInitial {
             Menu {
                 Button {
                     Haptics.detent()
                     workingRecipe = initialRecipe
+                    workingHDRMode = initialHDRMode
                     activePresetBaseName = initialPresetBaseName
                 } label: {
                     Label(L10n.tr("lab.restore_initial"), systemImage: "arrow.uturn.backward")
@@ -325,6 +338,7 @@ public struct PhotoLabEditorView: View {
                 Button(role: .destructive) {
                     Haptics.detent()
                     workingRecipe = .neutral
+                    workingHDRMode = .off
                     activePresetBaseName = BuiltinPresets.neutral.name
                     editingExistingUserPresetID = nil
                     draftPresetName = L10n.tr("lab.custom_preset")
@@ -346,9 +360,11 @@ public struct PhotoLabEditorView: View {
                 Haptics.detent()
                 if hasRecipeChangedFromInitial {
                     workingRecipe = initialRecipe
+                    workingHDRMode = initialHDRMode
                     activePresetBaseName = initialPresetBaseName
                 } else {
                     workingRecipe = .neutral
+                    workingHDRMode = .off
                     activePresetBaseName = BuiltinPresets.neutral.name
                     editingExistingUserPresetID = nil
                     draftPresetName = L10n.tr("lab.custom_preset")
@@ -397,11 +413,51 @@ public struct PhotoLabEditorView: View {
                 }
             }
 
+            Section(L10n.tr("lab.section.hdr")) {
+                ForEach(PhotoHDRMode.allCases, id: \.self) { mode in
+                    Button {
+                        Haptics.tap()
+                        workingHDRMode = mode
+                    } label: {
+                        HStack {
+                            Text(mode.displayTitle)
+                            if workingHDRMode == mode {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            }
+
+            Section(L10n.tr("histogram.title")) {
+                Button {
+                    Haptics.tap()
+                    showHistogram.toggle()
+                } label: {
+                    Label(L10n.tr(showHistogram ? "histogram.hide" : "histogram.show"), systemImage: showHistogram ? "eye.slash" : "chart.bar.xaxis")
+                }
+                ForEach(HistogramDisplayMode.allCases, id: \.self) { mode in
+                    Button {
+                        Haptics.tick()
+                        showHistogram = true
+                        histogramMode = mode
+                    } label: {
+                        HStack {
+                            Text(mode.displayTitle)
+                            if showHistogram && histogramMode == mode {
+                                Image(systemName: "checkmark")
+                            }
+                        }
+                    }
+                }
+            }
+
             Section(L10n.tr("common.reset")) {
                 if hasRecipeChangedFromInitial {
                     Button {
                         Haptics.detent()
                         workingRecipe = initialRecipe
+                        workingHDRMode = initialHDRMode
                         activePresetBaseName = initialPresetBaseName
                     } label: {
                         Label(L10n.tr("lab.restore_initial"), systemImage: "arrow.uturn.backward")
@@ -410,6 +466,7 @@ public struct PhotoLabEditorView: View {
                 Button {
                     Haptics.detent()
                     workingRecipe = .neutral
+                    workingHDRMode = .off
                     activePresetBaseName = BuiltinPresets.neutral.name
                     editingExistingUserPresetID = nil
                     draftPresetName = L10n.tr("lab.custom_preset")
@@ -496,14 +553,15 @@ public struct PhotoLabEditorView: View {
         }
     }
 
-    // MARK: - 2. 中央全幅可缩放实时画布
+    // MARK: - 2. 中央全幅可缩放实时画布（支持 XDR HDR 显示、HDR 快捷开关与实时直方图）
     private var photoCanvasArea: some View {
         let displayImage: UIImage? = {
-            if isShowingOriginal, let master = masterCGImage {
-                return UIImage(cgImage: master)
+            if isShowingOriginal {
+                return originalMasterPreviewImage ?? masterCGImage.map { UIImage(cgImage: $0) }
             }
-            return previewUIImage ?? masterCGImage.map { UIImage(cgImage: $0) }
+            return previewUIImage ?? originalMasterPreviewImage ?? masterCGImage.map { UIImage(cgImage: $0) }
         }()
+        let displayPrefersHDR = isShowingOriginal ? masterHasOpticalHDR : previewIsHDR
 
         return ZStack {
             Color.black
@@ -512,6 +570,7 @@ public struct PhotoLabEditorView: View {
                 EditableZoomablePhotoCanvas(
                     image: image,
                     layoutToken: masterLayoutToken,
+                    prefersHDR: displayPrefersHDR,
                     onLongPressChanged: { pressing in
                         if isPressingOriginal != pressing {
                             isPressingOriginal = pressing
@@ -549,6 +608,80 @@ public struct PhotoLabEditorView: View {
             }
             .padding(.top, 10)
             .allowsHitTesting(false)
+
+            VStack {
+                HStack(alignment: .top, spacing: 10) {
+                    if !isShowingOriginal {
+                        Menu {
+                            Section(L10n.tr("lab.section.hdr")) {
+                                ForEach(PhotoHDRMode.allCases, id: \.self) { mode in
+                                    Button {
+                                        Haptics.tap()
+                                        workingHDRMode = mode
+                                    } label: {
+                                        HStack {
+                                            Text(mode.displayTitle)
+                                            if workingHDRMode == mode {
+                                                Image(systemName: "checkmark")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: workingHDRMode.isEnabled ? "sun.max.fill" : "sun.max")
+                                    .font(.caption2.weight(.bold))
+                                Text(workingHDRMode.shortBadge)
+                                    .font(.caption.weight(.bold))
+                                    .fontDesign(.rounded)
+                            }
+                            .foregroundStyle(workingHDRMode.isEnabled ? Color.appleCameraYellow : .white.opacity(0.84))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .viewfinderScrimSurface(in: Capsule(), opacity: 0.72)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(L10n.fmt("lab.hdr_a11y_fmt", workingHDRMode.displayTitle))
+                    }
+
+                    Spacer()
+
+                    if !isShowingOriginal {
+                        if showHistogram {
+                            StaticHistogramHUDView(
+                                histogram: editorHistogram,
+                                mode: $histogramMode,
+                                hdrHeadroom: previewHeadroom,
+                                onHide: {
+                                    Haptics.tap()
+                                    showHistogram = false
+                                }
+                            )
+                        } else {
+                            Button {
+                                Haptics.tap()
+                                showHistogram = true
+                            } label: {
+                                Image(systemName: "chart.bar.xaxis")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.white.opacity(0.86))
+                                    .frame(width: 34, height: 34)
+                                    .viewfinderScrimSurface(in: Circle(), opacity: 0.68)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(CameraPressButtonStyle(pressedScale: 0.92))
+                            .accessibilityLabel(L10n.tr("lab.histogram_a11y"))
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.top, 8)
+
+                Spacer()
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
@@ -1178,27 +1311,137 @@ public struct PhotoLabEditorView: View {
     }
 
     // MARK: - 异步加载底片、双级实时渲染与预设缩略图生成
+    private struct MasterCIPair: @unchecked Sendable {
+        let sdr: CIImage?
+        let hdr: CIImage?
+        let hasOpticalHDR: Bool
+    }
+
+    private struct DecodedEditingPayload: @unchecked Sendable {
+        let masterSDRCG: CGImage
+        let originalPreviewCG: CGImage?
+        let sdrCI: CIImage
+        let hdrCI: CIImage?
+        let hasOpticalHDR: Bool
+        let originalHistogram: ImageHistogram
+    }
+
+    private struct RenderPreviewPayload: @unchecked Sendable {
+        let uiImage: UIImage
+        let isHDR: Bool
+        let headroom: Float
+        let histogram: ImageHistogram
+    }
+
     private func prepareMasterImageAndInitialRender() async {
-        if let existing = masterCGImage {
-            scheduleAsyncPreviewRender(fullQualityImmediately: true)
-            schedulePresetThumbnailGeneration(for: existing)
+        if let item = targetCaptureItem, let store = captureStore {
+            if let rawData = await store.loadMasterRawDataAsync(for: item) {
+                await loadDecodedEditingSources(fromData: rawData)
+                return
+            }
+            let loaded = await store.loadMasterCGImageAsync(for: item, maxPixelSize: 1600)
+            let resolved = loaded ?? Self.makeSyntheticColorTestCard()
+            await applyFallbackMasterCGImage(resolved)
             return
         }
 
-        if let item = targetCaptureItem, let store = captureStore {
-            let loaded = await store.loadMasterCGImageAsync(for: item, maxPixelSize: 1600)
-            let resolved = loaded ?? Self.makeSyntheticColorTestCard()
-            masterCGImage = resolved
-            masterLayoutToken &+= 1
-            scheduleAsyncPreviewRender(fullQualityImmediately: true)
-            schedulePresetThumbnailGeneration(for: resolved)
+        if let existing = masterCGImage {
+            await applyFallbackMasterCGImage(existing)
         } else {
-            let fallback = Self.makeSyntheticColorTestCard()
-            masterCGImage = fallback
+            await applyFallbackMasterCGImage(Self.makeSyntheticColorTestCard())
+        }
+    }
+
+    private func loadDecodedEditingSources(fromData data: Data) async {
+        let pipeline = renderPipeline
+        let payload: DecodedEditingPayload? = await Task.detached(priority: .userInitiated) {
+            guard let sources = pipeline.decodeSourceImages(data: data, isRAW: false, hdrMode: .vivid) else {
+                return nil
+            }
+            let sdrScaled = Self.downsampleCIImageIfNeeded(sources.sdr, maxEdge: 1600)
+            let hdrScaled = sources.hdr.map { Self.downsampleCIImageIfNeeded($0, maxEdge: 1600) }
+            guard let masterCG = pipeline.ciContext.createCGImage(
+                sdrScaled,
+                from: sdrScaled.extent,
+                format: .RGBA8,
+                colorSpace: pipeline.outputColorSpace
+            ) else {
+                return nil
+            }
+
+            let origPreviewCG: CGImage? = {
+                if sources.hasOpticalHDR,
+                   let hdrCI = hdrScaled,
+                   let pq = CGColorSpace(name: CGColorSpace.displayP3_PQ) {
+                    if #available(iOS 26.0, macOS 26.0, *) {
+                        let peak = HDRPipelineHelper.measureLinearPeak(
+                            of: hdrCI,
+                            using: pipeline.ciContext,
+                            workingColorSpace: pipeline.workingColorSpace
+                        )
+                        let tagged = hdrCI.settingContentHeadroom(max(1.0, peak))
+                        if let cg = pipeline.ciContext.createCGImage(
+                            tagged,
+                            from: tagged.extent,
+                            format: .RGBAh,
+                            colorSpace: pipeline.workingColorSpace,
+                            deferred: false
+                        ) {
+                            return cg
+                        }
+                    }
+                    return pipeline.ciContext.createCGImage(hdrCI, from: hdrCI.extent, format: .RGBA16, colorSpace: pq)
+                }
+                return masterCG
+            }()
+
+            let hist = HistogramCalculator.compute(
+                from: sources.hasOpticalHDR ? (hdrScaled ?? sdrScaled) : sdrScaled,
+                using: pipeline.ciContext,
+                workingColorSpace: pipeline.workingColorSpace,
+                outputColorSpace: pipeline.outputColorSpace,
+                binCount: 128,
+                includeHDR: sources.hasOpticalHDR
+            )
+
+            return DecodedEditingPayload(
+                masterSDRCG: masterCG,
+                originalPreviewCG: origPreviewCG,
+                sdrCI: sdrScaled,
+                hdrCI: hdrScaled,
+                hasOpticalHDR: sources.hasOpticalHDR,
+                originalHistogram: hist
+            )
+        }.value
+
+        if let payload {
+            masterCGImage = payload.masterSDRCG
+            masterSDRCIImage = payload.sdrCI
+            masterHDRCIImage = payload.hdrCI
+            masterHasOpticalHDR = payload.hasOpticalHDR
+            originalMasterPreviewImage = UIImage(cgImage: payload.originalPreviewCG ?? payload.masterSDRCG)
+            originalHistogram = payload.originalHistogram
             masterLayoutToken &+= 1
             scheduleAsyncPreviewRender(fullQualityImmediately: true)
-            schedulePresetThumbnailGeneration(for: fallback)
+            schedulePresetThumbnailGeneration(for: payload.masterSDRCG)
+        } else if let fallbackCG = CapturedPhotoStore.decodeOrientedCGImage(from: data, maxPixelSize: 1600) {
+            await applyFallbackMasterCGImage(fallbackCG)
         }
+    }
+
+    private func applyFallbackMasterCGImage(_ cg: CGImage) async {
+        let hist = await Task.detached(priority: .userInitiated) {
+            HistogramCalculator.compute(from: cg, binCount: 128)
+        }.value
+        masterCGImage = cg
+        masterSDRCIImage = CIImage(cgImage: cg)
+        masterHDRCIImage = nil
+        masterHasOpticalHDR = false
+        originalMasterPreviewImage = UIImage(cgImage: cg)
+        originalHistogram = hist
+        masterLayoutToken &+= 1
+        scheduleAsyncPreviewRender(fullQualityImmediately: true)
+        schedulePresetThumbnailGeneration(for: cg)
     }
 
     private func schedulePresetThumbnailGeneration(for master: CGImage) {
@@ -1231,45 +1474,80 @@ public struct PhotoLabEditorView: View {
         guard let master = masterCGImage else { return }
         renderTask?.cancel()
         let recipeSnapshot = workingRecipe
+        let hdrModeSnapshot = workingHDRMode
+        let ciPair = MasterCIPair(
+            sdr: masterSDRCIImage,
+            hdr: masterHDRCIImage,
+            hasOpticalHDR: masterHasOpticalHDR
+        )
         let pipeline = renderPipeline
         let store = presetStore
         let exportTitle = draftPresetName.isEmpty ? "GRFilm_Custom" : draftPresetName
 
         renderTask = Task {
             if !fullQualityImmediately {
-                let fastCG = await Task.detached(priority: .userInitiated) {
-                    pipeline.renderGradedCGImage(
+                let fastPayload: RenderPreviewPayload? = await Task.detached(priority: .userInitiated) {
+                    guard let res = pipeline.renderGradedPreviewCGImage(
                         from: master,
+                        sourceHDRCIImage: ciPair.hdr,
+                        sourceSDRCIImage: ciPair.sdr,
+                        hasOpticalHDR: ciPair.hasOpticalHDR,
                         recipe: recipeSnapshot,
+                        hdrMode: hdrModeSnapshot,
                         lutDimension: CubeLUTGenerator.previewDimension
+                    ) else {
+                        return nil
+                    }
+                    return RenderPreviewPayload(
+                        uiImage: UIImage(cgImage: res.cgImage),
+                        isHDR: res.isHDR,
+                        headroom: res.headroom,
+                        histogram: res.histogram
                     )
                 }.value
                 guard !Task.isCancelled else { return }
-                if let fastCG {
-                    previewUIImage = UIImage(cgImage: fastCG)
+                if let fastPayload {
+                    previewUIImage = fastPayload.uiImage
+                    previewIsHDR = fastPayload.isHDR
+                    previewHeadroom = fastPayload.headroom
+                    editorHistogram = fastPayload.histogram
                 }
                 try? await Task.sleep(for: .milliseconds(120))
                 guard !Task.isCancelled else { return }
             }
 
-            let (hiResCG, cubeURL) = await Task.detached(priority: .utility) {
-                let cg = pipeline.renderGradedCGImage(
+            let (hiResPayload, cubeURL): (RenderPreviewPayload?, URL?) = await Task.detached(priority: .utility) {
+                let payload: RenderPreviewPayload? = pipeline.renderGradedPreviewCGImage(
                     from: master,
+                    sourceHDRCIImage: ciPair.hdr,
+                    sourceSDRCIImage: ciPair.sdr,
+                    hasOpticalHDR: ciPair.hasOpticalHDR,
                     recipe: recipeSnapshot,
+                    hdrMode: hdrModeSnapshot,
                     lutDimension: CubeLUTGenerator.defaultDimension
-                )
+                ).map { res in
+                    RenderPreviewPayload(
+                        uiImage: UIImage(cgImage: res.cgImage),
+                        isHDR: res.isHDR,
+                        headroom: res.headroom,
+                        histogram: res.histogram
+                    )
+                }
                 let url = try? store.exportCubeFile(
                     title: exportTitle,
                     id: UUID(uuidString: "99999999-0000-0000-0000-000000000001")!,
                     recipe: recipeSnapshot,
                     colorSpace: .sRGB
                 )
-                return (cg, url)
+                return (payload, url)
             }.value
 
             guard !Task.isCancelled else { return }
-            if let hiResCG {
-                previewUIImage = UIImage(cgImage: hiResCG)
+            if let hiResPayload {
+                previewUIImage = hiResPayload.uiImage
+                previewIsHDR = hiResPayload.isHDR
+                previewHeadroom = hiResPayload.headroom
+                editorHistogram = hiResPayload.histogram
             }
             if let cubeURL {
                 exportedCubeURL = cubeURL
@@ -1340,6 +1618,7 @@ public struct PhotoLabEditorView: View {
         isSavingPhoto = true
         let masterURL = store.masterImageURL(for: item)
         let recipe = workingRecipe
+        let hdrMode = workingHDRMode
         let title = resolvedTitleForReDevelop()
         let pipeline = renderPipeline
         let pStore = presetStore
@@ -1353,6 +1632,7 @@ public struct PhotoLabEditorView: View {
             presetName: title,
             recipe: recipe,
             oisStatus: item.oisStatusAtCapture,
+            hdrMode: hdrMode,
             extraKeywords: ["ReDeveloped"]
         )
 
@@ -1365,7 +1645,8 @@ public struct PhotoLabEditorView: View {
                     isRAW: false,
                     preset: tempPreset,
                     store: pStore,
-                    captureMetadata: redevelopMeta
+                    captureMetadata: redevelopMeta,
+                    hdrMode: hdrMode
                 )
             }.value
 
@@ -1375,7 +1656,8 @@ public struct PhotoLabEditorView: View {
                     itemID: item.id,
                     newBakedData: newBakedData,
                     newPresetName: title,
-                    newRecipe: recipe
+                    newRecipe: recipe,
+                    newHDRMode: hdrMode
                 )
                 Haptics.success()
                 dismiss()
@@ -1412,6 +1694,24 @@ public struct PhotoLabEditorView: View {
             return trimmed
         }
         return L10n.fmt("lab.custom_tweak_suffix_fmt", trimmed)
+    }
+
+    private nonisolated static func downsampleCIImageIfNeeded(_ image: CIImage, maxEdge: CGFloat) -> CIImage {
+        let extent = image.extent
+        guard !extent.isEmpty, !extent.isInfinite else { return image }
+        let normalized = extent.origin == .zero
+            ? image
+            : image.transformed(by: CGAffineTransform(translationX: -extent.origin.x, y: -extent.origin.y))
+        let longest = max(extent.width, extent.height)
+        guard longest > maxEdge else {
+            return normalized.cropped(to: CGRect(origin: .zero, size: extent.size))
+        }
+        let scale = maxEdge / longest
+        let targetW = max(2.0, (extent.width * scale).rounded())
+        let targetH = max(2.0, (extent.height * scale).rounded())
+        return normalized
+            .transformed(by: CGAffineTransform(scaleX: targetW / extent.width, y: targetH / extent.height))
+            .cropped(to: CGRect(x: 0, y: 0, width: targetW, height: targetH))
     }
 
     private nonisolated static func downsampleIfNeeded(_ image: CGImage, maxEdge: Int) -> CGImage {
@@ -1848,6 +2148,7 @@ private struct PresetFallbackSwatch: View {
 private struct EditableZoomablePhotoCanvas: UIViewRepresentable {
     let image: UIImage
     let layoutToken: Int
+    let prefersHDR: Bool
     let onLongPressChanged: (Bool) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -1867,6 +2168,7 @@ private struct EditableZoomablePhotoCanvas: UIViewRepresentable {
 
         let imageView = UIImageView(image: image)
         imageView.contentMode = .scaleAspectFit
+        imageView.preferredImageDynamicRange = prefersHDR ? .high : .standard
         imageView.isUserInteractionEnabled = true
         scrollView.addSubview(imageView)
         scrollView.imageView = imageView
@@ -1891,6 +2193,7 @@ private struct EditableZoomablePhotoCanvas: UIViewRepresentable {
         context.coordinator.parent = self
         let oldAspect = uiView.imageView?.image.map { $0.size.width / max(1, $0.size.height) }
         let newAspect = image.size.width / max(1, image.size.height)
+        uiView.imageView?.preferredImageDynamicRange = prefersHDR ? .high : .standard
         uiView.imageView?.image = image
 
         let tokenChanged = (context.coordinator.lastLayoutToken != layoutToken)

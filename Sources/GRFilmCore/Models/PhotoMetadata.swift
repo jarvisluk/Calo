@@ -113,6 +113,8 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
     public var exposureBias: Float?
     public var oisStatus: String?
     public var colorSpaceName: String
+    public var hdrMode: PhotoHDRMode
+    public var hdrHeadroom: Float?
     public var extraKeywords: [String]
 
     public init(
@@ -136,6 +138,8 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
         exposureBias: Float? = nil,
         oisStatus: String? = nil,
         colorSpaceName: String = "Display P3",
+        hdrMode: PhotoHDRMode = .off,
+        hdrHeadroom: Float? = nil,
         extraKeywords: [String] = []
     ) {
         self.capturedAt = capturedAt
@@ -158,6 +162,8 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
         self.exposureBias = exposureBias
         self.oisStatus = oisStatus
         self.colorSpaceName = colorSpaceName
+        self.hdrMode = hdrMode
+        self.hdrHeadroom = hdrHeadroom
         self.extraKeywords = extraKeywords
     }
 
@@ -171,6 +177,9 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
             parts.append(ZoomSuperSamplingPlan.formatZoomLabel(requestedZoomFactor))
         }
         parts.append(captureFormat.shortBadge)
+        if hdrMode.isEnabled {
+            parts.append("HDR")
+        }
         parts.append(colorSpaceName)
         return parts.joined(separator: " · ")
     }
@@ -221,6 +230,15 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
             }
         }
 
+        if hdrMode.isEnabled {
+            let modeLabel = hdrMode == .vivid ? "Vivid" : "Standard"
+            if let headroom = hdrHeadroom, headroom > 1.03 {
+                segments.append(String(format: "HDR: %@ (%.1fx)", modeLabel, headroom))
+            } else {
+                segments.append("HDR: \(modeLabel)")
+            }
+        }
+
         if recipe != .neutral {
             var recipeParts: [String] = []
             if abs(recipe.contrast) > 0.01 {
@@ -257,6 +275,9 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
 
     public func makeKeywords() -> [String] {
         var list: [String] = [softwareName, presetName, captureFormat.shortBadge]
+        if hdrMode.isEnabled {
+            list.append("HDR")
+        }
         if requestedZoomFactor > 1.02 {
             list.append(ZoomSuperSamplingPlan.formatZoomLabel(requestedZoomFactor))
         }

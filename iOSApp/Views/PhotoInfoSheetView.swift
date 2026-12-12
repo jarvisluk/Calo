@@ -15,6 +15,8 @@ public struct PhotoInfoSheetView: View {
     public var onRequestEdit: (() -> Void)?
 
     @State private var info: PhotoDetailedInfo?
+    @State private var histogram: ImageHistogram?
+    @State private var histogramMode: HistogramDisplayMode = .rgbOverlay
     @State private var resolvedPlaceName: String?
     @State private var isTechnicalExpanded: Bool = false
 
@@ -39,6 +41,12 @@ public struct PhotoInfoSheetView: View {
                     headerDateBlock
 
                     presetSummaryCard
+
+                    PhotoHistogramCard(
+                        histogram: histogram,
+                        mode: $histogramMode,
+                        hdrHeadroom: info?.hdrHeadroom
+                    )
 
                     if let info {
                         cameraExposureCard(info)
@@ -87,10 +95,13 @@ public struct PhotoInfoSheetView: View {
         }
         .preferredColorScheme(.dark)
         .task(id: inspectionTaskID) {
-            let loaded = await captureStore.inspectPhotoDetails(for: item)
-            info = loaded
+            async let loadedInfo = captureStore.inspectPhotoDetails(for: item)
+            async let loadedHist = captureStore.computeHistogramAsync(for: item, binCount: 128)
+            let resolvedInfo = await loadedInfo
+            info = resolvedInfo
+            histogram = await loadedHist
             resolvedPlaceName = nil
-            if loaded.hasValidLocation, let lat = loaded.latitude, let lon = loaded.longitude {
+            if resolvedInfo.hasValidLocation, let lat = resolvedInfo.latitude, let lon = resolvedInfo.longitude {
                 resolvedPlaceName = await reverseGeocodePlaceName(latitude: lat, longitude: lon)
             }
         }
@@ -139,7 +150,7 @@ public struct PhotoInfoSheetView: View {
     // MARK: - 2. 胶片预设卡片 + 快捷进入全屏调色
     private var presetSummaryCard: some View {
         HStack(spacing: 12) {
-            InfoRecipeSwatchDots(recipe: item.recipeAtCapture)
+            PresetBrandBadgeView(presetName: item.presetNameAtCapture, recipe: item.recipeAtCapture)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(L10n.presetDisplayName(item.presetNameAtCapture))
@@ -199,6 +210,9 @@ public struct PhotoInfoSheetView: View {
 
                     HStack(spacing: 5) {
                         badgePill(info.formatBadge, highlighted: info.formatBadge == "RAW" || info.formatBadge == "DNG")
+                        if info.isHDR {
+                            badgePill("HDR", highlighted: true)
+                        }
                         if let profile = info.shortColorProfileName {
                             badgePill(profile, highlighted: profile == "Display P3")
                         }
@@ -566,6 +580,8 @@ public struct PhotoInfoSheetView: View {
             rows.append((L10n.tr("info.pipeline"), engineDetail))
         }
 
+        rows.append((L10n.tr("info.dynamic_range"), info.formattedDynamicRangeSummary))
+
         if let formatDetail = info.userCommentField(named: "Format") {
             rows.append((L10n.tr("info.format"), formatDetail))
         }
@@ -704,33 +720,6 @@ public struct PhotoInfoSheetView: View {
             }
         }
         return deduped.isEmpty ? nil : deduped.joined(separator: " ")
-    }
-}
-
-/// 展示当前照片色彩倾向的三色小圆点
-private struct InfoRecipeSwatchDots: View {
-    let recipe: FilmRecipe
-
-    var body: some View {
-        let shadow = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(0.18, 0.24, 0.34), recipe: recipe)
-        let mid    = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(0.24, 0.50, 0.26), recipe: recipe)
-        let warm   = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(0.84, 0.62, 0.44), recipe: recipe)
-
-        HStack(spacing: -5) {
-            Circle()
-                .fill(Color(red: Double(shadow.x), green: Double(shadow.y), blue: Double(shadow.z)))
-                .frame(width: 15, height: 15)
-                .overlay(Circle().strokeBorder(.black.opacity(0.45), lineWidth: 0.7))
-            Circle()
-                .fill(Color(red: Double(mid.x), green: Double(mid.y), blue: Double(mid.z)))
-                .frame(width: 15, height: 15)
-                .overlay(Circle().strokeBorder(.black.opacity(0.45), lineWidth: 0.7))
-            Circle()
-                .fill(Color(red: Double(warm.x), green: Double(warm.y), blue: Double(warm.z)))
-                .frame(width: 15, height: 15)
-                .overlay(Circle().strokeBorder(.black.opacity(0.45), lineWidth: 0.7))
-        }
-        .frame(width: 36)
     }
 }
 #endif

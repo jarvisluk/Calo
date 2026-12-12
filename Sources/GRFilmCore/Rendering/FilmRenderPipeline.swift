@@ -19,6 +19,8 @@ public struct DevelopedPhotoBundle: Sendable {
     public let thumbnailCGImage: CGImage?
     public let pixelSize: CGSize
     public let sourcePixelSize: CGSize
+    public let isHDR: Bool
+    public let hdrHeadroom: Float
 
     public init(
         bakedData: Data,
@@ -27,7 +29,9 @@ public struct DevelopedPhotoBundle: Sendable {
         masterPreviewCGImage: CGImage?,
         thumbnailCGImage: CGImage?,
         pixelSize: CGSize,
-        sourcePixelSize: CGSize? = nil
+        sourcePixelSize: CGSize? = nil,
+        isHDR: Bool = false,
+        hdrHeadroom: Float = 1.0
     ) {
         self.bakedData = bakedData
         self.bakedFileExtension = bakedFileExtension
@@ -36,6 +40,28 @@ public struct DevelopedPhotoBundle: Sendable {
         self.thumbnailCGImage = thumbnailCGImage
         self.pixelSize = pixelSize
         self.sourcePixelSize = sourcePixelSize ?? pixelSize
+        self.isHDR = isHDR
+        self.hdrHeadroom = max(1.0, hdrHeadroom)
+    }
+}
+
+/// 单遍解码得到的 SDR / 光学 HDR 源图像对（供静态直出冲印与全屏调色台复用）
+public struct DecodedPhotoSources: @unchecked Sendable {
+    public let sdr: CIImage
+    public let hdr: CIImage?
+    public let hasOpticalHDR: Bool
+    public let legacyGainMap: CIImage?
+
+    public init(
+        sdr: CIImage,
+        hdr: CIImage? = nil,
+        hasOpticalHDR: Bool = false,
+        legacyGainMap: CIImage? = nil
+    ) {
+        self.sdr = sdr
+        self.hdr = hdr
+        self.hasOpticalHDR = hasOpticalHDR
+        self.legacyGainMap = legacyGainMap
     }
 }
 
@@ -371,7 +397,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         )
     }
 
-    // MARK: - 3. 调色台交互预览（支持 17³ 快速拖动预览与 33³ 精细渲染）
+    // MARK: - 3. 调色台交互预览（支持 17³ 快速拖动预览、33³ 精细渲染、自适应 HDR 与直方图）
     public func renderGradedCGImage(
         from sourceCGImage: CGImage,
         recipe: FilmRecipe,
@@ -389,40 +415,138 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         return materializeCGImage(from: output, extent: input.extent)
     }
 
-    // MARK: - 4. 统一单遍解码（正确区分 HEIF / Apple ProRAW / 纯 Bayer RAW，且保留 EXIF 与方向）
+    /// 调色台专用：同时输出经过胶片 LUT + 自适应 HDR 重建的显示图像与高精度直方图
+    public func renderGradedPreviewCGImage(
+        from sdrCGImage: CGImage,
+        sourceHDRCIImage: CIImage? = nil,
+        sourceSDRCIImage: CIImage? = nil,
+        hasOpticalHDR: Bool = false,
+        recipe: FilmRecipe,
+        hdrMode: PhotoHDRMode = .off,
+        prebakedCubeData: Data? = nil,
+        lutDimension: Int = CubeLUTGenerator.defaultDimension
+    ) -> (cgImage: CGImage, isHDR: Bool, headroom: Float, histogram: ImageHistogram)? {
+        let sdrInput = sourceSDRCIImage ?? CIImage(cgImage: sdrCGImage)
+        let extent = sdrInput.extent
+        guard !extent.isEmpty, !extent.isInfinite else { return nil }
+
+        let result = applyFilmRecipeWithHDR(
+            toSDR: sdrInput,
+            hdrInput: sourceHDRCIImage,
+            hasOpticalHDR: hasOpticalHDR,
+            recipe: recipe,
+            hdrMode: hdrMode,
+            prebakedCubeData: prebakedCubeData,
+            lutDimension: lutDimension,
+            applySpatialEffects: true
+        )
+
+        let isHDR = hdrMode.isEnabled && result.achievedHeadroom > 1.03
+        let outExtent = result.sdr.extent
+
+        let cgImage: CGImage?
+        if isHDR {
+            cgImage = materializeHDRCGImage(from: result.hdr, extent: outExtent)
+                ?? materializeCGImage(from: result.sdr, extent: outExtent)
+        } else {
+            cgImage = materializeCGImage(from: result.sdr, extent: outExtent)
+        }
+        guard let resolvedCG = cgImage else { return nil }
+
+        let histogram = HistogramCalculator.compute(
+            from: isHDR ? result.hdr : result.sdr,
+            using: ciContext,
+            workingColorSpace: workingColorSpace,
+            outputColorSpace: outputColorSpace,
+            binCount: 128,
+            includeHDR: isHDR
+        )
+        return (resolvedCG, isHDR, isHDR ? result.achievedHeadroom : 1.0, histogram)
+    }
+
+    /// 胶片管线 + 自适应 HDR 增益图线性高光重建（先精确套用胶片色彩科学，再在光学高光处注入线性余量）
+    public func applyFilmRecipeWithHDR(
+        toSDR sdrInput: CIImage,
+        hdrInput: CIImage?,
+        hasOpticalHDR: Bool,
+        recipe: FilmRecipe,
+        hdrMode: PhotoHDRMode,
+        prebakedCubeData: Data? = nil,
+        lutDimension: Int = CubeLUTGenerator.defaultDimension,
+        applySpatialEffects: Bool = true
+    ) -> (sdr: CIImage, hdr: CIImage, achievedHeadroom: Float) {
+        let normalizedSDR = normalizeOrigin(sdrInput)
+        let gradedSDR = normalizeOrigin(
+            applyFilmRecipe(
+                to: normalizedSDR,
+                recipe: recipe,
+                prebakedCubeData: prebakedCubeData,
+                lutDimension: lutDimension,
+                applySpatialEffects: applySpatialEffects
+            )
+        )
+
+        guard hdrMode.isEnabled else {
+            return (gradedSDR, gradedSDR, 1.0)
+        }
+
+        var gradedHDR: CIImage
+        if hasOpticalHDR, let hdrIn = hdrInput {
+            let normalizedHDR = normalizeOrigin(hdrIn)
+            let sourcePeak = HDRPipelineHelper.measureLinearPeak(
+                of: normalizedHDR,
+                using: ciContext,
+                workingColorSpace: workingColorSpace
+            )
+            if sourcePeak > 1.05 {
+                gradedHDR = HDRReconstructProcessorKernel.applyOptical(
+                    gradedSDR: gradedSDR,
+                    baseSDR: normalizedSDR,
+                    baseHDR: normalizedHDR,
+                    maxHeadroom: hdrMode.maxHeadroom,
+                    gainStrength: hdrMode.gainStrength
+                )
+            } else {
+                gradedHDR = HDRReconstructProcessorKernel.applySynthetic(
+                    gradedSDR: gradedSDR,
+                    syntheticHeadroom: hdrMode.syntheticHeadroom
+                )
+            }
+        } else {
+            gradedHDR = HDRReconstructProcessorKernel.applySynthetic(
+                gradedSDR: gradedSDR,
+                syntheticHeadroom: hdrMode.syntheticHeadroom
+            )
+        }
+
+        let measuredPeak = HDRPipelineHelper.measureLinearPeak(
+            of: gradedHDR,
+            using: ciContext,
+            workingColorSpace: workingColorSpace
+        )
+        let achievedHeadroom = max(1.0, min(hdrMode.maxHeadroom, measuredPeak))
+        if #available(iOS 18.0, macOS 15.0, *), achievedHeadroom > 1.03 {
+            gradedHDR = attachHDRHeadroomMetadata(to: gradedHDR, headroom: achievedHeadroom)
+        }
+
+        return (gradedSDR, gradedHDR, achievedHeadroom)
+    }
+
+    private func attachHDRHeadroomMetadata(to image: CIImage, headroom: Float) -> CIImage {
+        if #available(iOS 26.0, macOS 26.0, *) {
+            return image.settingContentHeadroom(headroom)
+        }
+        return image
+    }
+
+    // MARK: - 4. 统一单遍解码（正确区分 HEIF / Apple ProRAW / 纯 Bayer RAW，同时支持光学 HDR 解码）
     public func decodeSourceImage(
         data: Data,
         isRAW: Bool,
         isProRAW: Bool = false
     ) -> CIImage? {
-        if isRAW, let rawFilter = CIRAWFilter(imageData: data, identifierHint: "com.adobe.raw-image") {
-            rawFilter.isGamutMappingEnabled = true
-            rawFilter.sharpnessAmount = 0.15
-
-            if isProRAW {
-                // Apple ProRAW 依赖内嵌的局部色调映射来维持与取景器一致的曝光宽容度，
-                // 保留适中 0.65（而非粗暴归零），既消除过度 HDR 塑料感又避免暗部塌陷/高光死白
-                rawFilter.localToneMapAmount = 0.65
-                rawFilter.luminanceNoiseReductionAmount = 0.15
-                rawFilter.colorNoiseReductionAmount = 0.35
-            } else {
-                // 纯 Bayer RAW：与 iPhone 实时预览/HEIF 曝光基准对齐，避免 CIRAWFilter 默认过度提亮暗部导致发亮发平
-                rawFilter.boostAmount = 0.72
-                rawFilter.boostShadowAmount = 0.0
-                rawFilter.exposure = -0.18
-                rawFilter.luminanceNoiseReductionAmount = 0.22
-                rawFilter.colorNoiseReductionAmount = 0.45
-            }
-
-            if let decoded = rawFilter.outputImage {
-                // 温和收拢线性 RAW 超过 1.0 的极高光，使之平滑进入 3D LUT 而不硬切
-                let highlightSoft = CIFilter.highlightShadowAdjust()
-                highlightSoft.inputImage = decoded
-                highlightSoft.highlightAmount = isProRAW ? 0.96 : 0.88
-                highlightSoft.shadowAmount = 0.0
-                let toned = highlightSoft.outputImage?.cropped(to: decoded.extent) ?? decoded
-                return toned
-            }
+        if isRAW, let rawImage = decodeRAWImage(data: data, isProRAW: isProRAW, hdrEDRAmount: nil) {
+            return rawImage
         }
 
         if let decoded = CIImage(data: data, options: [.applyOrientationProperty: true]) {
@@ -436,7 +560,104 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         return nil
     }
 
-    // MARK: - 5. 静态拍摄单遍冲印（一次解码同时生成：无 Alpha 广色域 HEIC 成片 + 副底片 + 缩略图）
+    /// 双路解码：同步获取标准动态范围 SDR 底片与光学高动态范围 HDR 底片（含 Gain Map / RAW EDR）
+    public func decodeSourceImages(
+        data: Data,
+        isRAW: Bool,
+        isProRAW: Bool = false,
+        hdrMode: PhotoHDRMode = .standard
+    ) -> DecodedPhotoSources? {
+        guard let sdr = decodeSourceImage(data: data, isRAW: isRAW, isProRAW: isProRAW) else {
+            return nil
+        }
+
+        guard hdrMode.isEnabled else {
+            return DecodedPhotoSources(sdr: sdr, hdr: nil, hasOpticalHDR: false, legacyGainMap: nil)
+        }
+
+        if isRAW {
+            let hdrRAW = decodeRAWImage(data: data, isProRAW: isProRAW, hdrEDRAmount: hdrMode.rawEDRAmount)
+            return DecodedPhotoSources(
+                sdr: sdr,
+                hdr: hdrRAW,
+                hasOpticalHDR: hdrRAW != nil,
+                legacyGainMap: nil
+            )
+        }
+
+        let hasGainMap = HDRPipelineHelper.hasEmbeddedGainMap(in: data)
+        var hasHDRContainer = hasGainMap
+        if !hasHDRContainer, #available(iOS 18.0, macOS 15.0, *) {
+            if sdr.contentHeadroom > 1.03 {
+                hasHDRContainer = true
+            }
+        }
+        if !hasHDRContainer, let cs = sdr.colorSpace, CGColorSpaceUsesITUR_2100TF(cs) || cs.isHDR() {
+            hasHDRContainer = true
+        }
+
+        guard hasHDRContainer else {
+            return DecodedPhotoSources(sdr: sdr, hdr: nil, hasOpticalHDR: false, legacyGainMap: nil)
+        }
+
+        let expandedHDR = CIImage(data: data, options: [
+            .applyOrientationProperty: true,
+            .expandToHDR: true
+        ])
+        let legacyGainMap = CIImage(data: data, options: [
+            .applyOrientationProperty: true,
+            .auxiliaryHDRGainMap: true
+        ])
+
+        return DecodedPhotoSources(
+            sdr: sdr,
+            hdr: expandedHDR,
+            hasOpticalHDR: expandedHDR != nil,
+            legacyGainMap: legacyGainMap
+        )
+    }
+
+    private func decodeRAWImage(
+        data: Data,
+        isProRAW: Bool,
+        hdrEDRAmount: Float?
+    ) -> CIImage? {
+        guard let rawFilter = CIRAWFilter(imageData: data, identifierHint: "com.adobe.raw-image") else {
+            return nil
+        }
+        rawFilter.isGamutMappingEnabled = true
+        rawFilter.sharpnessAmount = 0.15
+
+        if isProRAW {
+            // Apple ProRAW 依赖内嵌的局部色调映射来维持与取景器一致的曝光宽容度，
+            // 保留适中 0.65（而非粗暴归零），既消除过度 HDR 塑料感又避免暗部塌陷/高光死白
+            rawFilter.localToneMapAmount = hdrEDRAmount != nil ? 0.55 : 0.65
+            rawFilter.luminanceNoiseReductionAmount = 0.15
+            rawFilter.colorNoiseReductionAmount = 0.35
+        } else {
+            // 纯 Bayer RAW：与 iPhone 实时预览/HEIF 曝光基准对齐，避免 CIRAWFilter 默认过度提亮暗部导致发亮发平
+            rawFilter.boostAmount = 0.72
+            rawFilter.boostShadowAmount = 0.0
+            rawFilter.exposure = -0.18
+            rawFilter.luminanceNoiseReductionAmount = 0.22
+            rawFilter.colorNoiseReductionAmount = 0.45
+        }
+
+        if let edrAmount = hdrEDRAmount, edrAmount > 0.01 {
+            rawFilter.extendedDynamicRangeAmount = edrAmount
+            return rawFilter.outputImage
+        }
+
+        guard let decoded = rawFilter.outputImage else { return nil }
+        // 温和收拢线性 RAW 超过 1.0 的极高光，使之平滑进入 3D LUT 而不硬切
+        let highlightSoft = CIFilter.highlightShadowAdjust()
+        highlightSoft.inputImage = decoded
+        highlightSoft.highlightAmount = isProRAW ? 0.96 : 0.88
+        highlightSoft.shadowAmount = 0.0
+        return highlightSoft.outputImage?.cropped(to: decoded.extent) ?? decoded
+    }
+
+    // MARK: - 5. 静态拍摄单遍冲印（一次解码同时生成：无 Alpha 广色域 HEIC/HDR Gain Map 成片 + 副底片 + 缩略图）
     public func developCapturedPhoto(
         rawOrCompressedData: Data,
         isRAW: Bool,
@@ -445,78 +666,140 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         store: PresetStore,
         zoomPostProcess: ZoomPostProcessMode = .none,
         captureMetadata: PhotoCaptureMetadata? = nil,
+        hdrMode: PhotoHDRMode = .off,
         exportQuality: Float = 0.90,
         masterMaxDimension: CGFloat = 2048,
         thumbnailMaxDimension: CGFloat = 320
     ) -> DevelopedPhotoBundle? {
-        guard let decodedImage = decodeSourceImage(data: rawOrCompressedData, isRAW: isRAW, isProRAW: isProRAW) else {
+        guard let decodedSources = decodeSourceImages(
+            data: rawOrCompressedData,
+            isRAW: isRAW,
+            isProRAW: isProRAW,
+            hdrMode: hdrMode
+        ) else {
             return nil
         }
 
-        let sourceExtent = decodedImage.extent
+        let sourceExtent = decodedSources.sdr.extent
         guard sourceExtent.width > 0, sourceExtent.height > 0 else { return nil }
 
         // 1. 提取传感器原生 EXIF / TIFF / GPS / IPTC / MakerApple 元数据
-        let rawMetadata = extractMetadataProperties(from: rawOrCompressedData, fallbackCIImage: decodedImage)
+        let rawMetadata = extractMetadataProperties(from: rawOrCompressedData, fallbackCIImage: decodedSources.sdr)
 
-        // 2. 先做精确中心裁切与线性光超分采样，再套胶片 LUT 与空间特效（保证暗角/颗粒与取景器 1:1 所见即所得，同时避免 48MP 整图跑特效爆内存）
-        let baseCIImage = applyZoomPostProcess(zoomPostProcess, to: decodedImage)
-        let extent = baseCIImage.extent
+        // 2. 先做精确中心裁切与线性光超分采样，再套胶片 LUT 与空间特效（保证暗角/颗粒与取景器 1:1 所见即所得）
+        let baseSDR = normalizeOrigin(applyZoomPostProcess(zoomPostProcess, to: decodedSources.sdr))
+        let baseHDR = decodedSources.hdr.map { normalizeOrigin(applyZoomPostProcess(zoomPostProcess, to: $0)) }
+        let baseLegacyGainMap = decodedSources.legacyGainMap.map {
+            scaleAuxiliaryImage($0, toMatchSize: baseSDR.extent.size, cropFactor: zoomPostProcess.cropFactor)
+        }
+        let extent = baseSDR.extent
         guard extent.width > 0, extent.height > 0 else { return nil }
 
-        // 3. 合并完整摄影元数据（GPS 坐标/海拔/方位、时间时区、最终像素尺寸、裁切焦距、白平衡、软件版本、胶片配方与 IPTC 说明/关键词）
+        // 3. 应用胶片直出管线（并在开启 HDR 时从传感器光学高光重建线性余量）
+        let cube = store.cubeData(for: preset)
+        let filmResult = applyFilmRecipeWithHDR(
+            toSDR: baseSDR,
+            hdrInput: baseHDR,
+            hasOpticalHDR: decodedSources.hasOpticalHDR,
+            recipe: preset.recipe,
+            hdrMode: hdrMode,
+            prebakedCubeData: cube,
+            lutDimension: store.lutDimension,
+            applySpatialEffects: true
+        )
+        let finalIsHDR = hdrMode.isEnabled && filmResult.achievedHeadroom > 1.03
+        let finalHeadroom: Float = finalIsHDR ? filmResult.achievedHeadroom : 1.0
+
+        // 4. 合并完整摄影元数据（GPS / 时区 / 像素尺寸 / 裁切焦距 / 白平衡 / HDR / 胶片配方与 IPTC）
         var resolvedMeta = captureMetadata ?? PhotoCaptureMetadata(
             presetName: preset.name,
             recipe: preset.recipe,
             captureFormat: isProRAW ? .proRAW : (isRAW ? .bayerRAW : .heif),
             softwareCropFactor: zoomPostProcess.cropFactor,
-            colorSpaceName: lutColorSpace == .displayP3 ? "Display P3" : "sRGB"
+            colorSpaceName: lutColorSpace == .displayP3 ? "Display P3" : "sRGB",
+            hdrMode: finalIsHDR ? hdrMode : .off,
+            hdrHeadroom: finalIsHDR ? finalHeadroom : nil
         )
+        resolvedMeta.hdrMode = finalIsHDR ? hdrMode : .off
+        resolvedMeta.hdrHeadroom = finalIsHDR ? finalHeadroom : nil
         if resolvedMeta.softwareCropFactor <= 1.001 && zoomPostProcess.cropFactor > 1.001 {
             resolvedMeta.softwareCropFactor = zoomPostProcess.cropFactor
         }
         let finalMetadata = resolvedMeta.merge(into: rawMetadata, outputPixelSize: extent.size)
 
-        // 4. 应用胶片直出管线
-        let cube = store.cubeData(for: preset)
-        let graded = applyFilmRecipe(
-            to: baseCIImage,
-            recipe: preset.recipe,
-            prebakedCubeData: cube,
-            lutDimension: store.lutDimension,
-            applySpatialEffects: true
-        )
-
-        // 5. 编码无 Alpha 的 Display P3 HEIC（失败时回退 JPEG，并准确返回文件后缀）
-        guard let encoded = encodeOpaqueImage(
-            graded,
-            extent: extent,
-            metadata: finalMetadata,
-            quality: exportQuality,
-            preferHEIC: true
-        ) else {
-            return nil
+        // 5. 编码无 Alpha 的 Display P3 HEIC（HDR 模式下内嵌 ISO 21496-1 / Apple 自适应 Gain Map）
+        let encoded: (data: Data, fileExtension: String)?
+        if finalIsHDR {
+            encoded = encodeAdaptiveHDRImage(
+                sdr: filmResult.sdr,
+                hdr: filmResult.hdr,
+                achievedHeadroom: finalHeadroom,
+                legacyGainMap: baseLegacyGainMap,
+                extent: extent,
+                metadata: finalMetadata,
+                quality: exportQuality,
+                preferHEIC: true
+            )
+        } else {
+            encoded = encodeOpaqueImage(
+                filmResult.sdr,
+                extent: extent,
+                metadata: finalMetadata,
+                quality: exportQuality,
+                preferHEIC: true
+            )
         }
+        guard let encoded else { return nil }
 
-        // 6. 从同一份已裁切/超采样底图直接缩放生成 2048px Display P3 副底片（绝不二次解 RAW！并完整保留 EXIF/GPS，便于后续调色重冲不丢定位）
-        let masterPreviewCG = renderScaledCGImage(from: baseCIImage, maxEdge: masterMaxDimension)
+        // 6. 从同一份已裁切/超采样底图直接缩放生成 2048px Display P3 副底片（绝不二次解 RAW！并尽量保留光学 HDR 增益图与 EXIF/GPS）
+        let masterPreviewCG = renderScaledCGImage(from: baseSDR, maxEdge: masterMaxDimension)
         let masterJPEGData: Data = {
-            if let cg = masterPreviewCG {
-                var masterMeta = finalMetadata
-                if var exif = masterMeta[kCGImagePropertyExifDictionary as String] as? [String: Any] {
-                    exif[kCGImagePropertyExifPixelXDimension as String] = cg.width
-                    exif[kCGImagePropertyExifPixelYDimension as String] = cg.height
-                    masterMeta[kCGImagePropertyExifDictionary as String] = exif
+            var masterMeta = sanitizeOrientationMetadata(finalMetadata)
+            if let cg = masterPreviewCG,
+               var exif = masterMeta[kCGImagePropertyExifDictionary as String] as? [String: Any] {
+                exif[kCGImagePropertyExifPixelXDimension as String] = cg.width
+                exif[kCGImagePropertyExifPixelYDimension as String] = cg.height
+                masterMeta[kCGImagePropertyExifDictionary as String] = exif
+            }
+
+            if #available(iOS 18.0, macOS 15.0, *),
+               decodedSources.hasOpticalHDR,
+               let hdrMaster = baseHDR {
+                let scaledSDR = scaleImage(baseSDR, maxEdge: masterMaxDimension)
+                let scaledHDR = scaleImage(hdrMaster, maxEdge: masterMaxDimension)
+                let masterPeak = HDRPipelineHelper.measureLinearPeak(
+                    of: scaledHDR,
+                    using: ciContext,
+                    workingColorSpace: workingColorSpace
+                )
+                if masterPeak > 1.03 {
+                    let sdrOpaque = normalizeOrigin(scaledSDR).settingAlphaOne(in: CGRect(origin: .zero, size: scaledSDR.extent.size))
+                    let hdrOpaque = normalizeOrigin(scaledHDR).settingAlphaOne(in: CGRect(origin: .zero, size: scaledHDR.extent.size))
+                    let sdrWithMeta = sdrOpaque.settingProperties(masterMeta)
+                    let hdrWithHeadroom = attachHDRHeadroomMetadata(to: hdrOpaque, headroom: masterPeak)
+                    let qualityOpt = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
+                    if let hdrJPG = ciContext.jpegRepresentation(
+                        of: sdrWithMeta,
+                        colorSpace: outputColorSpace,
+                        options: [
+                            qualityOpt: 0.92,
+                            .hdrImage: hdrWithHeadroom
+                        ]
+                    ) {
+                        return hdrJPG
+                    }
                 }
-                if let jpg = Self.encodeCGImage(cg, utType: .jpeg, quality: 0.92, metadata: masterMeta) {
-                    return jpg
-                }
+            }
+
+            if let cg = masterPreviewCG,
+               let jpg = Self.encodeCGImage(cg, utType: .jpeg, quality: 0.92, metadata: masterMeta) {
+                return jpg
             }
             return encoded.data
         }()
 
         // 7. 生成轻量成片缩略图（供快门左下角按钮即刻显示，避免主线程解码 12MP/48MP 大图）
-        let thumbCG = renderScaledCGImage(from: graded, maxEdge: thumbnailMaxDimension)
+        let thumbCG = renderScaledCGImage(from: filmResult.sdr, maxEdge: thumbnailMaxDimension)
 
         return DevelopedPhotoBundle(
             bakedData: encoded.data,
@@ -525,7 +808,9 @@ public final class FilmRenderPipeline: @unchecked Sendable {
             masterPreviewCGImage: masterPreviewCG,
             thumbnailCGImage: thumbCG,
             pixelSize: extent.size,
-            sourcePixelSize: sourceExtent.size
+            sourcePixelSize: sourceExtent.size,
+            isHDR: finalIsHDR,
+            hdrHeadroom: finalHeadroom
         )
     }
 
@@ -538,6 +823,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         store: PresetStore,
         zoomPostProcess: ZoomPostProcessMode = .none,
         captureMetadata: PhotoCaptureMetadata? = nil,
+        hdrMode: PhotoHDRMode = .off,
         exportQuality: Float = 0.90
     ) -> Data? {
         developCapturedPhoto(
@@ -548,11 +834,108 @@ public final class FilmRenderPipeline: @unchecked Sendable {
             store: store,
             zoomPostProcess: zoomPostProcess,
             captureMetadata: captureMetadata,
+            hdrMode: hdrMode,
             exportQuality: exportQuality
         )?.bakedData
     }
 
-    // MARK: - 无 Alpha 广色域 HEIC/JPEG 编码 + 元数据保留
+    // MARK: - 无 Alpha 广色域 HEIC/JPEG 编码（含 ISO 21496-1 自适应 HDR 增益图）+ 元数据保留
+    private func encodeAdaptiveHDRImage(
+        sdr: CIImage,
+        hdr: CIImage,
+        achievedHeadroom: Float,
+        legacyGainMap: CIImage?,
+        extent: CGRect,
+        metadata: [String: Any],
+        quality: Float,
+        preferHEIC: Bool
+    ) -> (data: Data, fileExtension: String)? {
+        let sanitizedMeta = sanitizeOrientationMetadata(metadata)
+        let targetRect = CGRect(origin: .zero, size: extent.size)
+        let sdrNormalized = normalizeOrigin(sdr).cropped(to: targetRect).settingAlphaOne(in: targetRect)
+        let hdrNormalized = normalizeOrigin(hdr).cropped(to: targetRect).settingAlphaOne(in: targetRect)
+        let sdrWithMeta = sdrNormalized.settingProperties(sanitizedMeta)
+        let qualityOpt = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
+
+        if #available(iOS 18.0, macOS 15.0, *) {
+            let hdrReady = attachHDRHeadroomMetadata(to: hdrNormalized, headroom: achievedHeadroom)
+            let opts: [CIImageRepresentationOption: Any] = [
+                qualityOpt: quality,
+                .hdrImage: hdrReady
+            ]
+
+            if preferHEIC,
+               let heicData = ciContext.heifRepresentation(
+                   of: sdrWithMeta,
+                   format: .RGBA8,
+                   colorSpace: outputColorSpace,
+                   options: opts
+               ) {
+                return (heicData, "heic")
+            }
+
+            if let jpgData = ciContext.jpegRepresentation(
+                of: sdrWithMeta,
+                colorSpace: outputColorSpace,
+                options: opts
+            ) {
+                return (jpgData, "jpg")
+            }
+        }
+
+        if let gainMap = legacyGainMap {
+            let legacyOpts: [CIImageRepresentationOption: Any] = [
+                qualityOpt: quality,
+                .hdrGainMapImage: gainMap
+            ]
+            if preferHEIC,
+               let heicData = ciContext.heifRepresentation(
+                   of: sdrWithMeta,
+                   format: .RGBA8,
+                   colorSpace: outputColorSpace,
+                   options: legacyOpts
+               ) {
+                return (heicData, "heic")
+            }
+            if let jpgData = ciContext.jpegRepresentation(
+                of: sdrWithMeta,
+                colorSpace: outputColorSpace,
+                options: legacyOpts
+            ) {
+                return (jpgData, "jpg")
+            }
+        }
+
+        if preferHEIC,
+           let pqSpace = CGColorSpace(name: CGColorSpace.displayP3_PQ),
+           let heic10 = try? ciContext.heif10Representation(
+               of: hdrNormalized.settingProperties(sanitizedMeta),
+               colorSpace: pqSpace,
+               options: [qualityOpt: quality]
+           ) {
+            return (heic10, "heic")
+        }
+
+        return encodeOpaqueImage(
+            sdr,
+            extent: extent,
+            metadata: sanitizedMeta,
+            quality: quality,
+            preferHEIC: preferHEIC
+        )
+    }
+
+    private func sanitizeOrientationMetadata(_ metadata: [String: Any]) -> [String: Any] {
+        var sanitizedMeta = metadata
+        // 像素已在解码时旋转正向，必须将 Orientation 重置为 1 防止相册二次旋转
+        sanitizedMeta[kCGImagePropertyOrientation as String] = 1
+        if var tiff = sanitizedMeta[kCGImagePropertyTIFFDictionary as String] as? [String: Any] {
+            tiff[kCGImagePropertyTIFFOrientation as String] = 1
+            sanitizedMeta[kCGImagePropertyTIFFDictionary as String] = tiff
+        }
+        return sanitizedMeta
+    }
+
     private func encodeOpaqueImage(
         _ ciImage: CIImage,
         extent: CGRect,
@@ -565,14 +948,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         }
         // 零拷贝去掉 Alpha 标记（RGBA8 -> noneSkipLast），避免 HEIC 额外写入 1 路 Alpha 平面导致体积暴涨 4 倍
         let opaqueCG = stripAlphaFlagZeroCopy(cgRaw) ?? cgRaw
-
-        var sanitizedMeta = metadata
-        // 像素已在解码时旋转正向，必须将 Orientation 重置为 1 防止相册二次旋转
-        sanitizedMeta[kCGImagePropertyOrientation as String] = 1
-        if var tiff = sanitizedMeta[kCGImagePropertyTIFFDictionary as String] as? [String: Any] {
-            tiff[kCGImagePropertyTIFFOrientation as String] = 1
-            sanitizedMeta[kCGImagePropertyTIFFDictionary as String] = tiff
-        }
+        let sanitizedMeta = sanitizeOrientationMetadata(metadata)
 
         let candidates: [(UTType, String)] = preferHEIC
             ? [(.heic, "heic"), (.jpeg, "jpg"), (.png, "png")]
@@ -609,17 +985,43 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         return mutableData as Data
     }
 
+    private func scaleImage(_ ciImage: CIImage, maxEdge: CGFloat) -> CIImage {
+        let extent = ciImage.extent
+        guard extent.width > 0, extent.height > 0 else { return ciImage }
+        let normalized = normalizeOrigin(ciImage)
+        let longest = max(extent.width, extent.height)
+        guard longest > maxEdge else { return normalized }
+        let scale = maxEdge / longest
+        let targetSize = CGSize(
+            width: max(2.0, (extent.width * scale).rounded()),
+            height: max(2.0, (extent.height * scale).rounded())
+        )
+        return lanczosScale(normalized, to: targetSize)
+    }
+
+    private func scaleAuxiliaryImage(_ aux: CIImage, toMatchSize targetSize: CGSize, cropFactor: CGFloat) -> CIImage {
+        let cropped = centerCrop(normalizeOrigin(aux), factor: cropFactor)
+        let ext = cropped.extent
+        guard ext.width > 0, ext.height > 0, targetSize.width > 0, targetSize.height > 0 else {
+            return cropped
+        }
+        let scaleX = targetSize.width / ext.width
+        let scaleY = targetSize.height / ext.height
+        return cropped
+            .transformed(by: CGAffineTransform(scaleX: scaleX, y: scaleY))
+            .cropped(to: CGRect(origin: .zero, size: targetSize))
+    }
+
+    private func normalizeOrigin(_ image: CIImage) -> CIImage {
+        let extent = image.extent
+        guard !extent.isEmpty, !extent.isInfinite, extent.origin != .zero else { return image }
+        return image.transformed(by: CGAffineTransform(translationX: -extent.origin.x, y: -extent.origin.y))
+    }
+
     private func renderScaledCGImage(from ciImage: CIImage, maxEdge: CGFloat) -> CGImage? {
         let extent = ciImage.extent
         guard extent.width > 0, extent.height > 0 else { return nil }
-        let longest = max(extent.width, extent.height)
-        let target: CIImage
-        if longest > maxEdge {
-            let scale = maxEdge / longest
-            target = ciImage.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-        } else {
-            target = ciImage
-        }
+        let target = scaleImage(ciImage, maxEdge: maxEdge)
         return materializeCGImage(from: target, extent: target.extent)
     }
 
@@ -689,6 +1091,42 @@ public final class FilmRenderPipeline: @unchecked Sendable {
             return gpuCG
         }
         return softwareFallbackContext.createCGImage(normalized, from: targetRect, format: .RGBA8, colorSpace: outputColorSpace)
+    }
+
+    private func materializeHDRCGImage(from ciImage: CIImage, extent: CGRect) -> CGImage? {
+        let normalized = extent.origin == .zero
+            ? ciImage
+            : ciImage.transformed(by: CGAffineTransform(translationX: -extent.origin.x, y: -extent.origin.y))
+        let targetRect = CGRect(origin: .zero, size: extent.size)
+
+        if #available(iOS 26.0, macOS 26.0, *) {
+            if let gpuCG = ciContext.createCGImage(
+                normalized,
+                from: targetRect,
+                format: .RGBAh,
+                colorSpace: workingColorSpace,
+                deferred: false
+            ) {
+                return gpuCG
+            }
+            if let cpuCG = softwareFallbackContext.createCGImage(
+                normalized,
+                from: targetRect,
+                format: .RGBAh,
+                colorSpace: workingColorSpace,
+                deferred: false
+            ) {
+                return cpuCG
+            }
+        }
+
+        if let pqSpace = CGColorSpace(name: CGColorSpace.displayP3_PQ) {
+            if let gpuCG = ciContext.createCGImage(normalized, from: targetRect, format: .RGBA16, colorSpace: pqSpace) {
+                return gpuCG
+            }
+            return softwareFallbackContext.createCGImage(normalized, from: targetRect, format: .RGBA16, colorSpace: pqSpace)
+        }
+        return nil
     }
 
     /// 纯原生 Swift SIMD 三线性 3D LUT 光栅化回退（用于无 GPU 沙盒校验）

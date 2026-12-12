@@ -11,7 +11,7 @@ public struct PresetPickerSheet: View {
     let onOpenFullPhotoLab: () -> Void
     let onQuickSaveLivePreset: () -> Void
 
-    @ScaledMetric(relativeTo: .body) private var leadingSlotWidth: CGFloat = 34
+    @ScaledMetric(relativeTo: .body) private var leadingSlotWidth: CGFloat = 36
 
     public init(
         presetStore: PresetStore,
@@ -171,11 +171,7 @@ public struct PresetPickerSheet: View {
             presetStore.applyNeutralLook()
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: "circle.slash")
-                    .font(.title3.weight(.medium))
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(isSelected ? Color.appleCameraYellow : .secondary)
-                    .frame(width: leadingSlotWidth)
+                PresetBrandBadgeView(kind: .neutral, isSelected: isSelected)
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
@@ -216,7 +212,7 @@ public struct PresetPickerSheet: View {
             presetStore.activePresetID = preset.id
         } label: {
             HStack(spacing: 12) {
-                PresetSwatchDots(recipe: preset.recipe)
+                PresetBrandBadgeView(preset: preset, isSelected: isSelected)
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
@@ -281,33 +277,135 @@ public struct PresetPickerSheet: View {
     }
 }
 
-/// 直观可视化预设暗部 / 中间调 / 高光色彩倾向的三色点标（随 Dynamic Type 缩放）
-private struct PresetSwatchDots: View {
-    let recipe: FilmRecipe
-
-    @ScaledMetric(relativeTo: .body) private var slotWidth: CGFloat = 34
-    @ScaledMetric(relativeTo: .caption2) private var dotSize: CGFloat = 14
-
-    var body: some View {
-        let shadow = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(0.18, 0.24, 0.34), recipe: recipe)
-        let mid    = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(0.24, 0.50, 0.26), recipe: recipe)
-        let warm   = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(0.84, 0.62, 0.44), recipe: recipe)
-        let clampedDot = min(20, max(12, dotSize))
-
-        HStack(spacing: -(clampedDot * 0.35)) {
-            swatchDot(shadow, size: clampedDot)
-            swatchDot(mid, size: clampedDot)
-            swatchDot(warm, size: clampedDot)
-        }
-        .frame(width: slotWidth)
+/// 预设品牌官方 Logo 徽标（理光 RICOH / 富士 FUJI / 柯达 KODAK 矢量标，原色与自定义预设使用清晰系统图标）
+struct PresetBrandBadgeView: View {
+    enum Kind: Equatable {
+        case neutral
+        case brand(FilmBrandInspiration)
+        case custom
     }
 
-    private func swatchDot(_ rgb: SIMD3<Float>, size: CGFloat) -> some View {
-        Circle()
-            .fill(Color(red: Double(rgb.x), green: Double(rgb.y), blue: Double(rgb.z)))
-            .frame(width: size, height: size)
-            .overlay(Circle().strokeBorder(.white.opacity(0.24), lineWidth: 0.6))
-            .shadow(color: .black.opacity(0.35), radius: 1, y: 0.5)
+    let kind: Kind
+    var isSelected: Bool = false
+
+    @ScaledMetric(relativeTo: .body) private var badgeSize: CGFloat = 36
+
+    init(kind: Kind, isSelected: Bool = false) {
+        self.kind = kind
+        self.isSelected = isSelected
+    }
+
+    init(preset: FilmPreset, isSelected: Bool = false) {
+        if preset.id == BuiltinPresets.neutralID {
+            self.kind = .neutral
+        } else if preset.inspiration != .customUser {
+            self.kind = .brand(preset.inspiration)
+        } else {
+            self.kind = .custom
+        }
+        self.isSelected = isSelected
+    }
+
+    init(presetName: String, recipe: FilmRecipe, isSelected: Bool = false) {
+        self.kind = Self.resolveKind(presetName: presetName, recipe: recipe)
+        self.isSelected = isSelected
+    }
+
+    var body: some View {
+        let size = min(44, max(32, badgeSize))
+        let cornerRadius = size * 0.22
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+
+        Group {
+            switch kind {
+            case .brand(.ricohGR):
+                Image("BrandLogoRicoh")
+                    .resizable()
+                    .scaledToFill()
+            case .brand(.fujifilm):
+                Image("BrandLogoFujifilm")
+                    .resizable()
+                    .scaledToFill()
+            case .brand(.kodak):
+                Image("BrandLogoKodak")
+                    .resizable()
+                    .scaledToFill()
+            case .brand(.customUser), .custom:
+                ZStack {
+                    Color.appleCameraYellow.opacity(0.14)
+                    Image(systemName: "bookmark.fill")
+                        .font(.system(size: size * 0.44, weight: .semibold))
+                        .foregroundStyle(Color.appleCameraYellow)
+                }
+            case .neutral:
+                ZStack {
+                    Color.white.opacity(isSelected ? 0.14 : 0.08)
+                    Image(systemName: "circle.slash")
+                        .font(.system(size: size * 0.48, weight: .medium))
+                        .foregroundStyle(isSelected ? Color.appleCameraYellow : .secondary)
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(shape)
+        .overlay(
+            shape.strokeBorder(
+                borderColor,
+                lineWidth: 0.6
+            )
+        )
+        .accessibilityHidden(true)
+    }
+
+    private var borderColor: Color {
+        switch kind {
+        case .custom, .brand(.customUser):
+            return Color.appleCameraYellow.opacity(0.32)
+        case .neutral:
+            return isSelected ? Color.appleCameraYellow.opacity(0.45) : Color.white.opacity(0.14)
+        case .brand:
+            return Color.white.opacity(0.16)
+        }
+    }
+
+    static func resolveKind(presetName: String, recipe: FilmRecipe) -> Kind {
+        let trimmed = presetName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if recipe == .neutral
+            || trimmed.isEmpty
+            || trimmed == BuiltinPresets.neutral.name
+            || trimmed == "原色"
+            || trimmed == "Original"
+            || trimmed == "无预设"
+            || trimmed == "無預設"
+        {
+            return .neutral
+        }
+        if let matched = BuiltinPresets.filmPresets.first(where: {
+            $0.name.caseInsensitiveCompare(trimmed) == .orderedSame
+                || L10n.presetDisplayName($0.name).caseInsensitiveCompare(trimmed) == .orderedSame
+        }) {
+            return .brand(matched.inspiration)
+        }
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("gr ") || lower.contains("ricoh") || trimmed.contains("理光") {
+            return .brand(.ricohGR)
+        }
+        if lower.contains("classic chrome")
+            || lower.contains("classic neg")
+            || lower.contains("fuji")
+            || trimmed.contains("富士")
+        {
+            return .brand(.fujifilm)
+        }
+        if lower.contains("portra")
+            || lower.contains("kodachrome")
+            || lower.contains("kodak")
+            || trimmed.contains("柯达")
+            || trimmed.contains("柯達")
+        {
+            return .brand(.kodak)
+        }
+        return .custom
     }
 }
 #endif

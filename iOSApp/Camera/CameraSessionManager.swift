@@ -39,6 +39,9 @@ public final class CameraSessionManager: NSObject {
     public let captureStore: CapturedPhotoStore
     public let previewRenderer: MetalPreviewRenderer
     public let locationManager: CameraLocationManager
+    /// 独立可观察直方图模型（12Hz 刷新直方图浮窗本身，绝不触发 CameraMainView 整页重绘）
+    public let histogramModel = LiveHistogramModel()
+    private var lastNonOffHDRMode: PhotoHDRMode = .standard
 
     // MARK: - 相机配置与状态（严格 @MainActor 隔离）
     public var captureConfig = CapturePipelineConfig() {
@@ -85,6 +88,7 @@ public final class CameraSessionManager: NSObject {
     public private(set) var cameraAuthorized: Bool = false
     public private(set) var photoLibraryAuthorized: Bool = false
     public private(set) var locationAuthorized: Bool = false
+    public private(set) var permissionRevision: Int = 0
     public private(set) var permissionErrorMessage: String?
     public private(set) var saveFeedbackMessage: String?
     public private(set) var saveFeedbackIsError: Bool = false
@@ -169,6 +173,7 @@ public final class CameraSessionManager: NSObject {
         var locationStatus: String = L10n.tr("loc.locating")
         var firstFrameNotified: Bool = false
         var lastPhotoOISStatus: String = L10n.tr("stab.ois_auto")
+        var lastCapturedHDR: String = "--"
         var isAutoWhiteBalance: Bool = true
         var lastAWBPollTimestamp: CFAbsoluteTime = 0
         var pendingSpotWBSample: PendingSpotWBSample?
@@ -184,6 +189,7 @@ public final class CameraSessionManager: NSObject {
         let presetSnapshot: FilmPreset
         let expectsRAW: Bool
         let expectsProRAW: Bool
+        let hdrMode: PhotoHDRMode
         let zoomPostProcess: ZoomPostProcessMode
         let zoomStrategyDescription: String
         let captureMetadata: PhotoCaptureMetadata
@@ -195,6 +201,7 @@ public final class CameraSessionManager: NSObject {
     private nonisolated let inFlightLock = OSAllocatedUnfairLock(initialState: [Int64: InFlightCapture]())
 
     private var isPausedByOverlayOrBackground = false
+    private var hasConfiguredSession = false
     private var hasStartedAudit = false
 
     public init(
@@ -219,6 +226,15 @@ public final class CameraSessionManager: NSObject {
             self.locationAuthorized = authorized
             self.telemetry.locationStatusDescription = desc
             self.videoThreadState.withLock { $0.locationStatus = desc }
+        }
+
+        self.histogramModel.isEnabled = captureConfig.showHistogram
+        self.histogramModel.displayMode = captureConfig.histogramMode
+        self.previewRenderer.setHistogramEnabled(captureConfig.showHistogram)
+        self.previewRenderer.setHistogramHandler { [weak self] histogram in
+            Task { @MainActor [weak self] in
+                self?.histogramModel.histogram = histogram
+            }
         }
 
         refreshLatestCapturePreviewFromStore()
@@ -251,25 +267,166 @@ public final class CameraSessionManager: NSObject {
         captureRotationObservation?.invalidate()
     }
 
+    public var cameraPermissionStatusDescription: String {
+        _ = permissionRevision
+        if cameraAuthorized {
+            return L10n.tr("settings.photos_allowed")
+        }
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            return L10n.tr("settings.photos_allowed")
+        case .notDetermined:
+            return L10n.tr("loc.not_determined")
+        default:
+            return L10n.tr("settings.photos_denied")
+        }
+    }
+
+    public var photoLibraryPermissionStatusDescription: String {
+        _ = permissionRevision
+        if photoLibraryAuthorized {
+            return L10n.tr("settings.photos_allowed")
+        }
+        let rw = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        let add = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+        if rw == .authorized || rw == .limited || add == .authorized || add == .limited {
+            return L10n.tr("settings.photos_allowed")
+        }
+        if rw == .notDetermined || add == .notDetermined {
+            return L10n.tr("loc.not_determined")
+        }
+        return L10n.tr("settings.photos_denied")
+    }
+
     // MARK: - 权限与会话生命周期
+    public func refreshPermissionStatuses() {
+        let camStatus = AVCaptureDevice.authorizationStatus(for: .video)
+        let camOK = (camStatus == .authorized)
+        let becameAuthorized = camOK && !cameraAuthorized
+        cameraAuthorized = camOK
+        if camOK {
+            permissionErrorMessage = nil
+            if becameAuthorized || !hasConfiguredSession {
+                configureAndStartSession(startImmediately: !isPausedByOverlayOrBackground)
+            }
+        } else if camStatus == .denied || camStatus == .restricted {
+            permissionErrorMessage = L10n.tr("session.camera_perm_denied")
+        }
+
+        let rwStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        let addStatus = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+        photoLibraryAuthorized = (rwStatus == .authorized || rwStatus == .limited || addStatus == .authorized || addStatus == .limited)
+
+        locationManager.updateTracking(
+            enabled: captureConfig.embedLocationMetadata,
+            isCameraActive: cameraAuthorized && !isPausedByOverlayOrBackground,
+            requestPermissionIfNeeded: false
+        )
+        permissionRevision &+= 1
+    }
+
+    /// 供设置页“相机信息”按钮调用：未决定时拉起系统相机授权弹窗，已被拒/受限时跳转系统设置
+    public func requestCameraPermissionOrOpenSettings() {
+        let status = AVCaptureDevice.authorizationStatus(for: .video)
+        switch status {
+        case .authorized:
+            refreshPermissionStatuses()
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.cameraAuthorized = granted
+                    self.permissionRevision &+= 1
+                    if granted {
+                        self.permissionErrorMessage = nil
+                        self.locationManager.updateTracking(
+                            enabled: self.captureConfig.embedLocationMetadata,
+                            isCameraActive: !self.isPausedByOverlayOrBackground,
+                            requestPermissionIfNeeded: false
+                        )
+                        self.configureAndStartSession(startImmediately: !self.isPausedByOverlayOrBackground)
+                    } else {
+                        self.permissionErrorMessage = L10n.tr("session.camera_perm_needed")
+                    }
+                }
+            }
+        default:
+            openSystemAppSettings()
+        }
+    }
+
+    /// 供设置页定位权限按钮调用：未决定时拉起系统定位授权弹窗，已被拒/受限时跳转系统设置
+    public func requestLocationPermissionOrOpenSettings() {
+        if !captureConfig.embedLocationMetadata {
+            captureConfig.embedLocationMetadata = true
+        }
+        switch locationManager.authorizationStatus {
+        case .authorizedWhenInUse, .authorizedAlways:
+            refreshPermissionStatuses()
+        case .notDetermined:
+            locationManager.requestWhenInUseAuthorizationDirectly()
+            permissionRevision &+= 1
+        default:
+            openSystemAppSettings()
+        }
+    }
+
+    /// 供设置页相册权限按钮调用：未决定时拉起系统相册授权弹窗，已被拒/受限时跳转系统设置
+    public func requestPhotoLibraryPermissionOrOpenSettings() {
+        let rwStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        let addStatus = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+        if rwStatus == .authorized || rwStatus == .limited || addStatus == .authorized || addStatus == .limited {
+            photoLibraryAuthorized = true
+            permissionRevision &+= 1
+            return
+        }
+        if rwStatus == .notDetermined {
+            PHPhotoLibrary.requestAuthorization(for: .readWrite) { [weak self] newStatus in
+                let ok = (newStatus == .authorized || newStatus == .limited)
+                Task { @MainActor [weak self] in
+                    self?.photoLibraryAuthorized = ok
+                    self?.permissionRevision &+= 1
+                }
+            }
+        } else if addStatus == .notDetermined {
+            PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] newAddStatus in
+                let ok = (newAddStatus == .authorized || newAddStatus == .limited)
+                Task { @MainActor [weak self] in
+                    self?.photoLibraryAuthorized = ok
+                    self?.permissionRevision &+= 1
+                }
+            }
+        } else {
+            openSystemAppSettings()
+        }
+    }
+
+    private func openSystemAppSettings() {
+        if let url = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(url)
+        }
+    }
+
     public func requestPermissionsAndStart() {
         let camStatus = AVCaptureDevice.authorizationStatus(for: .video)
         switch camStatus {
         case .authorized:
             cameraAuthorized = true
+            permissionRevision &+= 1
             requestPhotoLibraryPermissionIfNeeded()
             locationManager.updateTracking(
                 enabled: captureConfig.embedLocationMetadata,
                 isCameraActive: !isPausedByOverlayOrBackground,
                 requestPermissionIfNeeded: true
             )
-            configureAndStartSession()
+            configureAndStartSession(startImmediately: !isPausedByOverlayOrBackground)
 
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     self.cameraAuthorized = granted
+                    self.permissionRevision &+= 1
                     if !granted {
                         self.permissionErrorMessage = L10n.tr("session.camera_perm_needed")
                     }
@@ -280,13 +437,14 @@ public final class CameraSessionManager: NSObject {
                             isCameraActive: !self.isPausedByOverlayOrBackground,
                             requestPermissionIfNeeded: true
                         )
-                        self.configureAndStartSession()
+                        self.configureAndStartSession(startImmediately: !self.isPausedByOverlayOrBackground)
                     }
                 }
             }
 
         default:
             cameraAuthorized = false
+            permissionRevision &+= 1
             permissionErrorMessage = L10n.tr("session.camera_perm_denied")
             requestPhotoLibraryPermissionIfNeeded()
         }
@@ -297,11 +455,13 @@ public final class CameraSessionManager: NSObject {
         switch status {
         case .authorized, .limited:
             photoLibraryAuthorized = true
+            permissionRevision &+= 1
         case .notDetermined:
             PHPhotoLibrary.requestAuthorization(for: .readWrite) { [weak self] newStatus in
                 let ok = (newStatus == .authorized || newStatus == .limited)
                 Task { @MainActor [weak self] in
                     self?.photoLibraryAuthorized = ok
+                    self?.permissionRevision &+= 1
                     if !ok {
                         self?.presentSaveBanner(L10n.tr("session.photos_perm_denied_banner"), isError: true)
                     }
@@ -312,10 +472,14 @@ public final class CameraSessionManager: NSObject {
             if addStatus == .notDetermined {
                 PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] newAddStatus in
                     let ok = (newAddStatus == .authorized || newAddStatus == .limited)
-                    Task { @MainActor [weak self] in self?.photoLibraryAuthorized = ok }
+                    Task { @MainActor [weak self] in
+                        self?.photoLibraryAuthorized = ok
+                        self?.permissionRevision &+= 1
+                    }
                 }
             } else {
                 photoLibraryAuthorized = (addStatus == .authorized || addStatus == .limited)
+                permissionRevision &+= 1
             }
         }
     }
@@ -589,6 +753,34 @@ public final class CameraSessionManager: NSObject {
         captureConfig.embedLocationMetadata.toggle()
     }
 
+    public func setPhotoHDRMode(_ mode: PhotoHDRMode) {
+        if mode != .off {
+            lastNonOffHDRMode = mode
+        }
+        captureConfig.hdrMode = mode
+    }
+
+    public func togglePhotoHDR() {
+        if captureConfig.hdrMode.isEnabled {
+            lastNonOffHDRMode = captureConfig.hdrMode
+            captureConfig.hdrMode = .off
+        } else {
+            captureConfig.hdrMode = lastNonOffHDRMode == .off ? .standard : lastNonOffHDRMode
+        }
+    }
+
+    public func toggleHistogram() {
+        captureConfig.showHistogram.toggle()
+    }
+
+    public func setHistogramMode(_ mode: HistogramDisplayMode) {
+        captureConfig.histogramMode = mode
+    }
+
+    public func cycleHistogramMode() {
+        captureConfig.histogramMode = (captureConfig.histogramMode == .rgbOverlay) ? .luminance : .rgbOverlay
+    }
+
     /// 在 sessionQueue 上统一解算并应用硬件/软件混合变焦（确保 1.5× 锁定 1× 采 48MP、2× 优先命中硬件原生 12MP、Bayer RAW 严守 1× 防崩）
     private nonisolated func applyZoomPlanOnSessionQueue(
         requestedZoom: CGFloat,
@@ -804,6 +996,7 @@ public final class CameraSessionManager: NSObject {
                 exposureBias: exposureBias,
                 oisStatus: nil,
                 colorSpaceName: colorSpaceName,
+                hdrMode: config.hdrMode,
                 extraKeywords: extraKeywords
             )
 
@@ -813,6 +1006,7 @@ public final class CameraSessionManager: NSObject {
                     presetSnapshot: lockedPreset,
                     expectsRAW: resolved.expectsRAW,
                     expectsProRAW: resolved.expectsProRAW,
+                    hdrMode: config.hdrMode,
                     zoomPostProcess: zoomPlan.postProcess,
                     zoomStrategyDescription: zoomPlan.strategyDescription,
                     captureMetadata: captureMeta,
@@ -839,7 +1033,8 @@ public final class CameraSessionManager: NSObject {
     }
 
     // MARK: - 会话配置（原生 YUV、Display P3 广色域、RotationCoordinator、通知监听）
-    private func configureAndStartSession() {
+    private func configureAndStartSession(startImmediately: Bool = true) {
+        hasConfiguredSession = true
         let initialConfig = captureConfig
         sessionQueue.async { [weak self] in
             guard let self else { return }
@@ -871,6 +1066,9 @@ public final class CameraSessionManager: NSObject {
                     }
                     if camera.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) {
                         camera.whiteBalanceMode = .continuousAutoWhiteBalance
+                    }
+                    if camera.activeFormat.isVideoHDRSupported {
+                        camera.automaticallyAdjustsVideoHDREnabled = true
                     }
                     camera.unlockForConfiguration()
                 } catch {}
@@ -942,8 +1140,8 @@ public final class CameraSessionManager: NSObject {
                 animated: false
             )
 
-            let (lastOIS, activeStrategy, lastDims, locStatus) = self.videoThreadState.withLock {
-                ($0.lastPhotoOISStatus, $0.activeZoomStrategy, $0.lastCapturedDimensions, $0.locationStatus)
+            let (lastOIS, activeStrategy, lastDims, locStatus, lastHDR) = self.videoThreadState.withLock {
+                ($0.lastPhotoOISStatus, $0.activeZoomStrategy, $0.lastCapturedDimensions, $0.locationStatus, $0.lastCapturedHDR)
             }
             let updatedTelemetry = StabilizationController.applyViewfinderStabilization(
                 config: initialConfig,
@@ -954,7 +1152,8 @@ public final class CameraSessionManager: NSObject {
                 activeZoomStrategy: activeStrategy,
                 lastCapturedDimensions: lastDims,
                 supportsMetalFX: self.renderPipeline.supportsMetalFXSpatialScaling,
-                locationStatus: locStatus
+                locationStatus: locStatus,
+                lastCapturedHDR: lastHDR
             )
 
             let minEV = max(-2.0, self.activeVideoDevice?.minExposureTargetBias ?? -2.0)
@@ -962,7 +1161,7 @@ public final class CameraSessionManager: NSObject {
             let hwMinZoom = self.activeVideoDevice?.minAvailableVideoZoomFactor ?? 1.0
             let hwMaxZoom = min(10.0, self.activeVideoDevice?.activeFormat.videoMaxZoomFactor ?? 6.0)
 
-            if !self.captureSession.isRunning {
+            if startImmediately && !self.captureSession.isRunning {
                 self.captureSession.startRunning()
             }
             let running = self.captureSession.isRunning
@@ -1045,6 +1244,9 @@ public final class CameraSessionManager: NSObject {
     private func syncCaptureConfiguration() {
         let currentConfig = captureConfig
         let requestedZoom = currentZoomFactor
+        histogramModel.isEnabled = currentConfig.showHistogram
+        histogramModel.displayMode = currentConfig.histogramMode
+        previewRenderer.setHistogramEnabled(currentConfig.showHistogram)
         locationManager.updateTracking(
             enabled: currentConfig.embedLocationMetadata,
             isCameraActive: cameraAuthorized && !isPausedByOverlayOrBackground,
@@ -1057,8 +1259,8 @@ public final class CameraSessionManager: NSObject {
                 config: currentConfig,
                 animated: false
             )
-            let (lastOIS, activeStrategy, lastDims, locStatus) = self.videoThreadState.withLock {
-                ($0.lastPhotoOISStatus, $0.activeZoomStrategy, $0.lastCapturedDimensions, $0.locationStatus)
+            let (lastOIS, activeStrategy, lastDims, locStatus, lastHDR) = self.videoThreadState.withLock {
+                ($0.lastPhotoOISStatus, $0.activeZoomStrategy, $0.lastCapturedDimensions, $0.locationStatus, $0.lastCapturedHDR)
             }
             let updatedTelemetry = StabilizationController.applyViewfinderStabilization(
                 config: currentConfig,
@@ -1069,7 +1271,8 @@ public final class CameraSessionManager: NSObject {
                 activeZoomStrategy: activeStrategy,
                 lastCapturedDimensions: lastDims,
                 supportsMetalFX: self.renderPipeline.supportsMetalFXSpatialScaling,
-                locationStatus: locStatus
+                locationStatus: locStatus,
+                lastCapturedHDR: lastHDR
             )
             Task { @MainActor [weak self] in
                 self?.telemetry = updatedTelemetry
@@ -1418,7 +1621,7 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
         photoProcessingQueue.async { [weak self] in
             guard let self else { return }
 
-            // 单遍冲印：一次解码完成中心超分采样/裁切、完整 EXIF/GPS/TIFF/IPTC 写入、无 Alpha 广色域 HEIC 成片与副底片
+            // 单遍冲印：一次解码完成中心超分采样/裁切、自适应 HDR 增益图重建、完整 EXIF/GPS/TIFF/IPTC 写入、HEIC 成片与副底片
             guard let bundle = pipeline.developCapturedPhoto(
                 rawOrCompressedData: sourceData,
                 isRAW: useRAW,
@@ -1426,7 +1629,8 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
                 preset: lockedPreset,
                 store: store,
                 zoomPostProcess: zoomPostProcess,
-                captureMetadata: finalCaptureMetadata
+                captureMetadata: finalCaptureMetadata,
+                hdrMode: finished.hdrMode
             ) else {
                 let renderErr = L10n.tr("session.render_failed")
                 auditCompletion?(nil, sourceData, useRAW, renderErr)
@@ -1448,7 +1652,17 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
                 }
                 return "\(dw)×\(dh)"
             }()
-            self.videoThreadState.withLock { $0.lastCapturedDimensions = dimsDesc }
+            let hdrDesc: String = {
+                if bundle.isHDR {
+                    let stops = log2(max(1.0, bundle.hdrHeadroom))
+                    return String(format: "HDR · +%.1f EV (%.1f×)", stops, bundle.hdrHeadroom)
+                }
+                return "SDR"
+            }()
+            self.videoThreadState.withLock {
+                $0.lastCapturedDimensions = dimsDesc
+                $0.lastCapturedHDR = hdrDesc
+            }
 
             if let auditCompletion {
                 auditCompletion(bundle, sourceData, useRAW, oisDesc)
@@ -1456,6 +1670,7 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
                     guard let self else { return }
                     self.telemetry.lastCapturedDimensionsDescription = dimsDesc
                     self.telemetry.activeZoomStrategyDescription = zoomStrategyDesc
+                    self.telemetry.lastCapturedHDRDescription = hdrDesc
                     self.developingPhotoCount = max(0, self.developingPhotoCount - 1)
                 }
                 return
@@ -1467,7 +1682,8 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
                 bakedExtension: bundle.bakedFileExtension,
                 masterJPEGData: bundle.masterJPEGData,
                 preset: lockedPreset,
-                oisStatus: oisDesc
+                oisStatus: oisDesc,
+                hdrMode: bundle.isHDR ? finished.hdrMode : .off
             )
             let thumbUI = bundle.thumbnailCGImage.map { UIImage(cgImage: $0) }
 
@@ -1475,6 +1691,7 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
                 guard let self else { return }
                 self.telemetry.lastCapturedDimensionsDescription = dimsDesc
                 self.telemetry.activeZoomStrategyDescription = zoomStrategyDesc
+                self.telemetry.lastCapturedHDRDescription = hdrDesc
                 if let item = savedItem {
                     self.captureStore.commitAppendedItem(item, previewThumbnail: thumbUI)
                     self.lastCaptureFilename = item.masterFilename

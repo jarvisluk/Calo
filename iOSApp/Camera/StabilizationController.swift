@@ -80,7 +80,8 @@ public enum StabilizationController {
         activeZoomStrategy: String? = nil,
         lastCapturedDimensions: String = "--",
         supportsMetalFX: Bool = false,
-        locationStatus: String? = nil
+        locationStatus: String? = nil,
+        lastCapturedHDR: String = "--"
     ) -> CaptureRuntimeTelemetry {
         var activeVFDesc = L10n.tr("stab.vf_off")
 
@@ -126,7 +127,9 @@ public enum StabilizationController {
             lastCapturedDimensionsDescription: lastCapturedDimensions,
             lastPhotoOISStatusDescription: lastOISStatus,
             activeViewfinderStabilizationDescription: activeVFDesc,
-            locationStatusDescription: locationStatus ?? L10n.tr("loc.locating")
+            locationStatusDescription: locationStatus ?? L10n.tr("loc.locating"),
+            activeHDRDescription: config.hdrMode.displayTitle,
+            lastCapturedHDRDescription: lastCapturedHDR
         )
     }
 
@@ -213,7 +216,7 @@ public enum StabilizationController {
             case .balanced: desired = .balanced
             case .quality: desired = .quality
             }
-            if zoomPlan?.captureTier == .full48MP && desired == .speed {
+            if (zoomPlan?.captureTier == .full48MP || config.hdrMode.isEnabled) && desired == .speed {
                 desired = .balanced
             }
             settings.photoQualityPrioritization = clampPrioritization(

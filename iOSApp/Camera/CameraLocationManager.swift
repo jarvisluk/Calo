@@ -35,6 +35,10 @@ public final class CameraLocationManager: NSObject {
         refreshAuthorizationSnapshot()
     }
 
+    public var authorizationStatus: CLAuthorizationStatus {
+        locationManager.authorizationStatus
+    }
+
     public var isAuthorized: Bool {
         let status = locationManager.authorizationStatus
         return status == .authorizedWhenInUse || status == .authorizedAlways
@@ -93,6 +97,17 @@ public final class CameraLocationManager: NSObject {
             stopHardwareUpdates()
         }
 
+        refreshAuthorizationSnapshot()
+        notifyStatus()
+    }
+
+    /// 供设置页等显式授权按钮主动触发系统定位权限弹窗（不依赖取景器是否处于前台活跃态）
+    public func requestWhenInUseAuthorizationDirectly() {
+        isEnabled = true
+        stateLock.withLock { $0.isEnabled = true }
+        if locationManager.authorizationStatus == .notDetermined {
+            locationManager.requestWhenInUseAuthorization()
+        }
         refreshAuthorizationSnapshot()
         notifyStatus()
     }

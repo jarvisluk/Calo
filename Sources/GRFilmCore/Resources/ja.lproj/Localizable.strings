@@ -98,3 +98,10 @@
 "pipeline.kodak_kodachrome_k14.name" = "Kodak K-14 リバーサル";
 "pipeline.kodak_kodachrome_k14.badge" = "K-14 · Beer-Lambert";
 "pipeline.kodak_kodachrome_k14.desc" = "ダイレクトポジ対数H&D + 外式減色CMY透過モデル + K-14高解像エッジ";
+
+"hdr.off" = "オフ (SDR)";
+"hdr.standard" = "標準 HDR";
+"hdr.vivid" = "ビビッド HDR+";
+"histogram.rgb" = "RGB オーバーレイ";
+"histogram.luma" = "輝度ヒストグラム";
+"dynamic_range.sdr" = "標準ダイナミックレンジ (SDR)";

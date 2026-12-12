@@ -418,6 +418,17 @@ private struct GalleryPhotoTileImage: View {
                     shape.strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5)
                 }
             }
+            .overlay(alignment: .topLeading) {
+                if !isSelecting && item.hdrModeAtCapture.isEnabled {
+                    Text(item.hdrModeAtCapture.shortBadge)
+                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Color.appleCameraYellow, in: Capsule())
+                        .padding(6)
+                }
+            }
             .overlay(alignment: .bottomTrailing) {
                 if isSelecting {
                     ZStack {
@@ -545,6 +556,14 @@ private struct PhotoDetailBrowserView: View {
                                 Text(L10n.presetDisplayName(item.presetNameAtCapture))
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(.secondary)
+                                if item.hdrModeAtCapture.isEnabled {
+                                    Text(item.hdrModeAtCapture.shortBadge)
+                                        .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                                        .foregroundStyle(.black)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1.5)
+                                        .background(Color.appleCameraYellow, in: Capsule())
+                                }
                                 if item.lastEditedAt != nil {
                                     Circle()
                                         .fill(Color.appleCameraYellow)
@@ -658,9 +677,10 @@ private struct PhotoDetailBrowserView: View {
                 initialReferenceFilename: targetItem.masterFilename,
                 initialRecipeOverride: targetItem.recipeAtCapture,
                 initialPresetTitleOverride: targetItem.presetNameAtCapture,
+                initialHDRModeOverride: targetItem.hdrModeAtCapture,
                 targetCaptureItem: targetItem,
                 captureStore: captureStore,
-                initialPreviewPlaceholder: captureStore.cachedImage(for: targetItem, maxPixelSize: 2400)
+                initialPreviewPlaceholder: captureStore.cachedImage(for: targetItem, maxPixelSize: 2400, preferHDR: true)
             )
         }
     }
@@ -794,11 +814,11 @@ private struct AsyncZoomablePhotoPage: View {
             }
         }
         .task(id: imageToken) {
-            if let cached = captureStore.cachedImage(for: item, maxPixelSize: 2400) {
+            if let cached = captureStore.cachedImage(for: item, maxPixelSize: 2400, preferHDR: true) {
                 loadedImage = cached
                 return
             }
-            loadedImage = await captureStore.loadBakedImageAsync(for: item, maxPixelSize: 2400)
+            loadedImage = await captureStore.loadBakedImageAsync(for: item, maxPixelSize: 2400, preferHDR: true)
         }
     }
 }
@@ -827,6 +847,7 @@ private struct ZoomablePhotoPage: UIViewRepresentable {
 
         let imageView = UIImageView(image: image)
         imageView.contentMode = .scaleAspectFit
+        imageView.preferredImageDynamicRange = .high
         imageView.isUserInteractionEnabled = true
         scrollView.addSubview(imageView)
         scrollView.imageView = imageView

@@ -98,3 +98,10 @@
 "pipeline.kodak_kodachrome_k14.name" = "柯达 K-14 外耦反转片";
 "pipeline.kodak_kodachrome_k14.badge" = "K-14 · Beer-Lambert";
 "pipeline.kodak_kodachrome_k14.desc" = "直正反转对数 H&D + 外耦减色 CMY 透射模型 + 碳黑防光晕高解析微锐";
+
+"hdr.off" = "关闭 (SDR)";
+"hdr.standard" = "标准 HDR";
+"hdr.vivid" = "增强 HDR+";
+"histogram.rgb" = "RGB 叠加直方图";
+"histogram.luma" = "亮度直方图";
+"dynamic_range.sdr" = "标准动态范围 (SDR)";
