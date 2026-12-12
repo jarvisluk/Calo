@@ -133,6 +133,7 @@ public struct PrecisionRulerSlider: View {
     let range: ClosedRange<Float>
     let baseline: Float
     let accentGradient: [Color]
+    let showsActiveHighlight: Bool
     var onDoubleTapReset: (() -> Void)? = nil
 
     @ScaledMetric(relativeTo: .body) private var sliderHeight: CGFloat = 44
@@ -158,13 +159,51 @@ public struct PrecisionRulerSlider: View {
         range: ClosedRange<Float>,
         baseline: Float,
         accentGradient: [Color] = [],
+        showsActiveHighlight: Bool = true,
         onDoubleTapReset: (() -> Void)? = nil
     ) {
         self._value = value
         self.range = range
         self.baseline = baseline
         self.accentGradient = accentGradient
+        self.showsActiveHighlight = showsActiveHighlight
         self.onDoubleTapReset = onDoubleTapReset
+    }
+
+    /// 是否将基准原点严格锁定在标尺正中（当基准严格位于区间内部时启用分段线性中心映射，区间端点则回退线性映射）
+    private var usesCenteredBaseline: Bool {
+        let span = range.upperBound - range.lowerBound
+        guard span > 1e-5 else { return false }
+        let eps = span * 1e-3
+        return baseline > range.lowerBound + eps && baseline < range.upperBound - eps
+    }
+
+    private func normalizedPosition(for val: Float) -> CGFloat {
+        let clamped = min(range.upperBound, max(range.lowerBound, val))
+        if usesCenteredBaseline {
+            if clamped <= baseline {
+                let leftSpan = max(1e-5, baseline - range.lowerBound)
+                return CGFloat((clamped - range.lowerBound) / leftSpan) * 0.5
+            } else {
+                let rightSpan = max(1e-5, range.upperBound - baseline)
+                return 0.5 + CGFloat((clamped - baseline) / rightSpan) * 0.5
+            }
+        }
+        let span = max(1e-5, range.upperBound - range.lowerBound)
+        return CGFloat((clamped - range.lowerBound) / span)
+    }
+
+    private func value(forNormalizedRatio ratio: Float) -> Float {
+        let r = min(1.0, max(0.0, ratio))
+        if usesCenteredBaseline {
+            if r <= 0.5 {
+                return range.lowerBound + (r * 2.0) * (baseline - range.lowerBound)
+            } else {
+                return baseline + ((r - 0.5) * 2.0) * (range.upperBound - baseline)
+            }
+        }
+        let span = max(1e-5, range.upperBound - range.lowerBound)
+        return range.lowerBound + r * span
     }
 
     public var body: some View {
@@ -172,15 +211,19 @@ public struct PrecisionRulerSlider: View {
             let width = max(1, geo.size.width)
             let height = geo.size.height
             let span = max(1e-5, range.upperBound - range.lowerBound)
-            let normVal = CGFloat(min(1, max(0, (value - range.lowerBound) / span)))
-            let normBase = CGFloat(min(1, max(0, (baseline - range.lowerBound) / span)))
+            let normVal = normalizedPosition(for: value)
+            let normBase = normalizedPosition(for: baseline)
             let thumbX = normVal * width
             let baseX = normBase * width
             let isModified = abs(value - baseline) > span * 0.01
+            let highlightActive = isModified && showsActiveHighlight
+            let hasSpectrumBar = !accentGradient.isEmpty
+            let rulerMidY = height * (hasSpectrumBar ? 0.48 : 0.56)
+            let resolvedNeedleH = min(needleHeight, height * (hasSpectrumBar ? 0.50 : 0.72))
 
             ZStack(alignment: .leading) {
                 Canvas { ctx, size in
-                    let midY = size.height * 0.56
+                    let midY = size.height * (hasSpectrumBar ? 0.48 : 0.56)
                     let activeMin = min(baseX, thumbX)
                     let activeMax = max(baseX, thumbX)
 
@@ -188,8 +231,10 @@ public struct PrecisionRulerSlider: View {
                         let frac = CGFloat(idx) / CGFloat(tickCount - 1)
                         let x = frac * size.width
                         let isMajor = (idx % 5 == 0)
-                        let tickH: CGFloat = isMajor ? 13 : 7.5
-                        let inActiveSpan = isModified && x >= activeMin - 0.5 && x <= activeMax + 0.5
+                        let tickH: CGFloat = hasSpectrumBar
+                            ? (isMajor ? 12 : 7.0)
+                            : (isMajor ? 13 : 7.5)
+                        let inActiveSpan = highlightActive && x >= activeMin - 0.5 && x <= activeMax + 0.5
 
                         var p = Path()
                         p.move(to: CGPoint(x: x, y: midY - tickH * 0.5))
@@ -201,15 +246,41 @@ public struct PrecisionRulerSlider: View {
                         ctx.stroke(p, with: .color(color), lineWidth: isMajor ? 1.2 : 1.0)
                     }
 
+                    let dotColor: Color = {
+                        if !showsActiveHighlight {
+                            return Color.white.opacity(0.70)
+                        }
+                        return isModified ? Color.white.opacity(0.65) : Color.appleCameraYellow
+                    }()
                     let dotRect = CGRect(x: baseX - 2, y: 2.0, width: 4, height: 4)
-                    ctx.fill(Path(ellipseIn: dotRect), with: .color(isModified ? Color.white.opacity(0.65) : Color.appleCameraYellow))
+                    ctx.fill(Path(ellipseIn: dotRect), with: .color(dotColor))
+
+                    if hasSpectrumBar {
+                        let barHeight: CGFloat = 3.0
+                        let barRect = CGRect(
+                            x: 0,
+                            y: size.height - 5.0 - barHeight,
+                            width: size.width,
+                            height: barHeight
+                        )
+                        let barPath = Path(roundedRect: barRect, cornerRadius: barHeight * 0.5)
+                        ctx.fill(
+                            barPath,
+                            with: .linearGradient(
+                                Gradient(colors: accentGradient),
+                                startPoint: CGPoint(x: barRect.minX, y: barRect.midY),
+                                endPoint: CGPoint(x: barRect.maxX, y: barRect.midY)
+                            )
+                        )
+                    }
                 }
 
                 Capsule()
-                    .fill(isModified ? Color.appleCameraYellow : Color.white)
-                    .frame(width: 2.5, height: min(needleHeight, height * 0.72))
+                    .fill(highlightActive ? Color.appleCameraYellow : Color.white)
+                    .frame(width: 2.5, height: resolvedNeedleH)
                     .shadow(color: .black.opacity(0.55), radius: 1.5, y: 1)
-                    .position(x: min(width - 1.5, max(1.5, thumbX)), y: height * 0.56)
+                    .position(x: min(width - 1.5, max(1.5, thumbX)), y: rulerMidY)
+                    .transaction { if isDraggingSlider { $0.animation = nil } }
             }
             .contentShape(Rectangle())
             .gesture(
@@ -295,14 +366,32 @@ public struct PrecisionRulerSlider: View {
             }
         }
         .frame(height: sliderHeight)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAdjustableAction { direction in
+            let span = max(1e-5, range.upperBound - range.lowerBound)
+            let step = span / 20.0
+            switch direction {
+            case .increment:
+                value = min(range.upperBound, value + step)
+                Haptics.tick()
+            case .decrement:
+                value = max(range.lowerBound, value - step)
+                Haptics.tick()
+            @unknown default:
+                break
+            }
+        }
     }
 
     private func applyValue(atX x: CGFloat, width: CGFloat, span: Float, animated: Bool) {
         let clampedX = min(width, max(0, x))
         let ratio = Float(clampedX / width)
-        var nextVal = range.lowerBound + ratio * span
+        let baseRatio = Float(normalizedPosition(for: baseline))
 
-        let nearBase = abs(nextVal - baseline) < span * 0.020
+        // 在归一化轨道空间做零点吸附滞回防抖：左右进入/退出物理距离严格对称，绝不跳变抖动
+        let snapRatioThreshold: Float = snappedToBaseline ? 0.024 : 0.014
+        let nearBase = abs(ratio - baseRatio) < snapRatioThreshold
+        var nextVal = value(forNormalizedRatio: ratio)
         if nearBase {
             nextVal = baseline
             if !snappedToBaseline || animated {
@@ -323,7 +412,11 @@ public struct PrecisionRulerSlider: View {
                 value = nextVal
             }
         } else {
-            value = nextVal
+            var tx = Transaction()
+            tx.disablesAnimations = true
+            withTransaction(tx) {
+                value = nextVal
+            }
         }
     }
 }
@@ -856,7 +949,7 @@ public struct ColorGradingWheel: View {
 
 /// 苹果相机风格对数无极变焦刻度尺（1.0× ~ 10.0× / 26mm ~ 260mm）：
 /// - 对数映射保证 26mm–52mm 与 52mm–260mm 手感同样细腻
-/// - 经典焦段（26mm / 35mm / 52mm）带轻微顿挫震动吸附，双击归回 1.0× (26mm)
+/// - 全经典焦段（1× / 1.5× / 2× / 5× / 10×）带归一化对数滞回磁吸与清脆机械顿挫震动，支持单击跳档与双击归回 1.0×
 public struct ContinuousZoomRuler: View {
     let zoomFactor: CGFloat
     let minZoom: CGFloat
@@ -864,17 +957,22 @@ public struct ContinuousZoomRuler: View {
     let onZoomChange: (CGFloat, Bool) -> Void
     var onInteractionChanged: ((Bool) -> Void)? = nil
 
-    @ScaledMetric(relativeTo: .body) private var rulerHeight: CGFloat = 44
+    @ScaledMetric(relativeTo: .body) private var rulerHeight: CGFloat = 52
 
     @State private var lastTickBucket: Int?
-    @State private var lastDetentAnchor: CGFloat?
+    @State private var snappedAnchor: CGFloat?
+    @State private var lastDragNormalizedT: CGFloat?
     @State private var touchBegan: Bool = false
+    @State private var touchDownTime: Date?
     @State private var isDragging: Bool = false
     @State private var isHandlingDoubleTap: Bool = false
     @State private var lastTapTime: Date?
     @State private var lastTapLocation: CGPoint?
+    @State private var pendingSingleTapTask: Task<Void, Never>?
 
     private let tickCount = 41
+    private let anchorEnterRadius: CGFloat = 0.026
+    private let anchorExitRadius: CGFloat = 0.042
     private let anchors: [(zoom: CGFloat, label: String)] = [
         (1.0, "1×"),
         (1.5, "1.5×"),
@@ -942,7 +1040,7 @@ public struct ContinuousZoomRuler: View {
 
                 ZStack(alignment: .leading) {
                     Canvas { ctx, size in
-                        let midY = size.height * 0.44
+                        let midY = size.height * 0.34
                         for idx in 0..<tickCount {
                             let frac = CGFloat(idx) / CGFloat(tickCount - 1)
                             let x = frac * size.width
@@ -960,22 +1058,41 @@ public struct ContinuousZoomRuler: View {
                             ctx.stroke(p, with: .color(color), lineWidth: isMajor ? 1.2 : 1.0)
                         }
 
-                        // 经典焦段定位点
+                        // 经典焦段磁吸定位点（首尾点内缩防边缘半裁）
+                        let dotY = size.height * 0.62
                         for anchor in visibleAnchors {
-                            let ax = normalized(for: anchor.zoom) * size.width
-                            let rect = CGRect(x: ax - 1.75, y: size.height - 5, width: 3.5, height: 3.5)
+                            let isAtAnchor = abs(zoomFactor - anchor.zoom) < max(0.035, anchor.zoom * 0.022)
+                            let r: CGFloat = isAtAnchor ? 2.25 : 1.75
+                            let rawAx = normalized(for: anchor.zoom) * size.width
+                            let ax = min(size.width - r - 0.5, max(r + 0.5, rawAx))
+                            let rect = CGRect(x: ax - r, y: dotY - r, width: r * 2, height: r * 2)
                             ctx.fill(
                                 Path(ellipseIn: rect),
-                                with: .color(abs(zoomFactor - anchor.zoom) < 0.04 ? Color.appleCameraYellow : Color.white.opacity(0.55))
+                                with: .color(isAtAnchor ? Color.appleCameraYellow : Color.white.opacity(0.55))
                             )
                         }
+                    }
+
+                    // 经典焦段微标（1× / 1.5× / 2× / 5× / 10×）清晰标示每个磁吸卡位
+                    ForEach(visibleAnchors, id: \.zoom) { anchor in
+                        let ax = normalized(for: anchor.zoom) * width
+                        let isAtAnchor = abs(zoomFactor - anchor.zoom) < max(0.035, anchor.zoom * 0.022)
+                        let clampedX = min(width - 14, max(12, ax))
+                        Text(anchor.label)
+                            .font(.system(size: 10, weight: isAtAnchor ? .bold : .medium, design: .rounded))
+                            .monospacedDigit()
+                            .foregroundStyle(isAtAnchor ? Color.appleCameraYellow : .white.opacity(0.52))
+                            .fixedSize()
+                            .position(x: clampedX, y: height * 0.88)
+                            .allowsHitTesting(false)
                     }
 
                     Capsule()
                         .fill(Color.appleCameraYellow)
                         .frame(width: 2.5, height: 20)
                         .shadow(color: .black.opacity(0.55), radius: 1.5, y: 1)
-                        .position(x: min(width - 1.5, max(1.5, needleX)), y: height * 0.44)
+                        .position(x: min(width - 1.5, max(1.5, needleX)), y: height * 0.34)
+                        .transaction { if isDragging { $0.animation = nil } }
                 }
                 .contentShape(Rectangle())
                 .gesture(
@@ -984,15 +1101,20 @@ public struct ContinuousZoomRuler: View {
                             let now = Date()
                             if !touchBegan {
                                 touchBegan = true
+                                touchDownTime = now
+                                pendingSingleTapTask?.cancel()
+                                pendingSingleTapTask = nil
+                                Haptics.prepareZoomDial()
                                 onInteractionChanged?(true)
                                 if let prevT = lastTapTime,
                                    let prevLoc = lastTapLocation,
-                                   now.timeIntervalSince(prevT) <= 0.30,
+                                   now.timeIntervalSince(prevT) <= 0.28,
                                    hypot(drag.location.x - prevLoc.x, drag.location.y - prevLoc.y) <= 64 {
                                     isHandlingDoubleTap = true
                                     lastTapTime = nil
                                     lastTapLocation = nil
-                                    Haptics.detent()
+                                    snappedAnchor = minZoom
+                                    Haptics.zoomDetent()
                                     onZoomChange(minZoom, true)
                                     return
                                 }
@@ -1004,60 +1126,152 @@ public struct ContinuousZoomRuler: View {
                                     isDragging = true
                                     lastTapTime = nil
                                     lastTapLocation = nil
+                                    let startT = normalized(for: zoomFactor)
+                                    lastDragNormalizedT = startT
+                                    lastTickBucket = Int((startT * CGFloat(tickCount - 1)).rounded())
+                                    snappedAnchor = visibleAnchors.first {
+                                        abs(startT - normalized(for: $0.zoom)) < anchorEnterRadius
+                                    }?.zoom
                                 } else {
                                     return
                                 }
                             }
 
                             let t = min(1.0, max(0.0, drag.location.x / width))
-                            var target = zoom(forNormalized: t)
-
-                            // 经典焦段微磁吸（26mm / 35mm / 52mm）
-                            var hitAnchor: CGFloat? = nil
-                            for anchor in visibleAnchors where anchor.zoom <= 2.1 {
-                                let anchorT = normalized(for: anchor.zoom)
-                                if abs(t - anchorT) < 0.018 {
-                                    target = anchor.zoom
-                                    hitAnchor = anchor.zoom
-                                    break
-                                }
-                            }
-
-                            if let hitAnchor {
-                                if lastDetentAnchor != hitAnchor {
-                                    lastDetentAnchor = hitAnchor
-                                    Haptics.detent()
-                                }
-                            } else {
-                                lastDetentAnchor = nil
-                                let bucket = Int((t * CGFloat(tickCount - 1)).rounded())
-                                if lastTickBucket != bucket {
-                                    lastTickBucket = bucket
-                                    Haptics.tick()
-                                }
-                            }
-
-                            onZoomChange(target, false)
+                            applyRulerPosition(t: t, visibleAnchors: visibleAnchors, animated: false)
                         }
                         .onEnded { drag in
+                            let now = Date()
                             let wasDragging = isDragging
                             let wasDouble = isHandlingDoubleTap
+                            let pressDuration = now.timeIntervalSince(touchDownTime ?? now)
+                            let targetT = min(1.0, max(0.0, drag.location.x / width))
+
                             touchBegan = false
+                            touchDownTime = nil
                             isDragging = false
                             isHandlingDoubleTap = false
                             lastTickBucket = nil
-                            lastDetentAnchor = nil
+                            snappedAnchor = nil
+                            lastDragNormalizedT = nil
                             onInteractionChanged?(false)
 
-                            if !wasDragging && !wasDouble {
-                                lastTapTime = Date()
+                            if wasDragging || wasDouble { return }
+
+                            if pressDuration <= 0.28 {
+                                lastTapTime = now
                                 lastTapLocation = drag.location
+                                pendingSingleTapTask?.cancel()
+                                pendingSingleTapTask = Task { @MainActor in
+                                    try? await Task.sleep(for: .milliseconds(260))
+                                    guard !Task.isCancelled else { return }
+                                    lastTapTime = nil
+                                    lastTapLocation = nil
+                                    applyRulerPosition(t: targetT, visibleAnchors: visibleAnchors, animated: true)
+                                }
+                            } else {
+                                lastTapTime = nil
+                                lastTapLocation = nil
+                                applyRulerPosition(t: targetT, visibleAnchors: visibleAnchors, animated: true)
                             }
                         }
                 )
+                .onDisappear {
+                    pendingSingleTapTask?.cancel()
+                    pendingSingleTapTask = nil
+                }
             }
             .frame(height: rulerHeight)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L10n.tr("zoom_ruler.a11y_label"))
+        .accessibilityValue(L10n.fmt("zoom_ruler.a11y_value_fmt", ZoomSuperSamplingPlan.formatZoomLabel(zoomFactor), focalMM))
+        .accessibilityAdjustableAction { direction in
+            let currentT = normalized(for: zoomFactor)
+            let delta: CGFloat = 0.05
+            switch direction {
+            case .increment:
+                let next = zoom(forNormalized: min(1.0, currentT + delta))
+                onZoomChange(next, true)
+                Haptics.zoomTick()
+            case .decrement:
+                let next = zoom(forNormalized: max(0.0, currentT - delta))
+                onZoomChange(next, true)
+                Haptics.zoomTick()
+            @unknown default:
+                break
+            }
+        }
+    }
+
+    private func applyRulerPosition(
+        t: CGFloat,
+        visibleAnchors: [(zoom: CGFloat, label: String)],
+        animated: Bool
+    ) {
+        let prevT = lastDragNormalizedT
+        lastDragNormalizedT = t
+
+        var target = zoom(forNormalized: t)
+        var hitAnchor: CGFloat? = nil
+
+        // 1. 若当前已磁吸在某经典焦段，使用更宽的退出阈值形成清晰阻尼感
+        if let currentSnapped = snappedAnchor {
+            let currentAnchorT = normalized(for: currentSnapped)
+            if abs(t - currentAnchorT) < anchorExitRadius {
+                hitAnchor = currentSnapped
+                target = currentSnapped
+            }
+        }
+
+        // 2. 未锁定时检查是否进入任意经典焦段磁吸区（1× / 1.5× / 2× / 5× / 10×）
+        if hitAnchor == nil {
+            for anchor in visibleAnchors {
+                let anchorT = normalized(for: anchor.zoom)
+                if abs(t - anchorT) < anchorEnterRadius {
+                    hitAnchor = anchor.zoom
+                    target = anchor.zoom
+                    break
+                }
+            }
+        }
+
+        if let hitAnchor {
+            if snappedAnchor != hitAnchor || animated {
+                snappedAnchor = hitAnchor
+                lastTickBucket = Int((normalized(for: hitAnchor) * CGFloat(tickCount - 1)).rounded())
+                Haptics.zoomDetent()
+            }
+        } else {
+            // 3. 若单帧高速划过某经典焦段且未停留，依然补发一次清脆卡位震动
+            let crossedAnchor: CGFloat? = {
+                guard !animated, let prevT else { return nil }
+                let low = min(prevT, t)
+                let high = max(prevT, t)
+                for anchor in visibleAnchors {
+                    let at = normalized(for: anchor.zoom)
+                    if at > low && at < high && snappedAnchor != anchor.zoom {
+                        return anchor.zoom
+                    }
+                }
+                return nil
+            }()
+
+            snappedAnchor = nil
+            let bucket = Int((t * CGFloat(tickCount - 1)).rounded())
+            if crossedAnchor != nil {
+                lastTickBucket = bucket
+                Haptics.zoomDetent()
+            } else if animated {
+                lastTickBucket = bucket
+                Haptics.tap()
+            } else if lastTickBucket != bucket {
+                lastTickBucket = bucket
+                Haptics.zoomTick()
+            }
+        }
+
+        onZoomChange(target, animated)
     }
 }
 #endif

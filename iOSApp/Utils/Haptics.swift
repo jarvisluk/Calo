@@ -41,6 +41,14 @@ public enum Haptics {
     }()
 
     private static var lastTickTime: CFAbsoluteTime = 0
+    private static var lastZoomTickTime: CFAbsoluteTime = 0
+
+    /// 预热无极变焦刻度与磁吸顿挫马达，消除起手首格震动延迟
+    public static func prepareZoomDial() {
+        lightImpact.prepare()
+        rigidImpact.prepare()
+        mediumImpact.prepare()
+    }
 
     /// 精密刻度/网格跨格微震（带 24ms 最小间隔防糊振，模拟物理波轮刻度感）
     public static func tick() {
@@ -49,6 +57,24 @@ public enum Haptics {
         lastTickTime = now
         selectionGen.selectionChanged()
         selectionGen.prepare()
+    }
+
+    /// 无极变焦机械刻度感（轻脆刚性微敲，捏合与滑动标尺时手感清晰不发闷）
+    public static func zoomTick() {
+        let now = CFAbsoluteTimeGetCurrent()
+        guard now - lastZoomTickTime >= 0.022 else { return }
+        lastZoomTickTime = now
+        rigidImpact.impactOccurred(intensity: 0.42)
+        rigidImpact.prepare()
+    }
+
+    /// 无极变焦跨越/磁吸到经典焦段（1× / 1.5× / 2× / 5× / 10×）的清脆机械卡位顿挫
+    public static func zoomDetent() {
+        let now = CFAbsoluteTimeGetCurrent()
+        lastZoomTickTime = now
+        lastTickTime = now
+        rigidImpact.impactOccurred(intensity: 0.88)
+        rigidImpact.prepare()
     }
 
     /// 吸附到零点 / 基准点 / 中心轴的清脆定位卡顿感

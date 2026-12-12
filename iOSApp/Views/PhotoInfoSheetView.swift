@@ -63,7 +63,7 @@ public struct PhotoInfoSheetView: View {
                     } else {
                         HStack(spacing: 10) {
                             ProgressView().tint(.white)
-                            Text("正在读取照片 EXIF 信息…")
+                            Text(L10n.tr("info.loading"))
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
@@ -77,7 +77,7 @@ public struct PhotoInfoSheetView: View {
                 .padding(.bottom, 28)
             }
             .background(Color(uiColor: .systemGroupedBackground))
-            .navigationTitle("照片详情")
+            .navigationTitle(L10n.tr("info.title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -89,7 +89,7 @@ public struct PhotoInfoSheetView: View {
                             .symbolRenderingMode(.hierarchical)
                             .foregroundStyle(.secondary)
                     }
-                    .accessibilityLabel("关闭详情")
+                    .accessibilityLabel(L10n.tr("info.close_a11y"))
                 }
             }
         }
@@ -131,7 +131,7 @@ public struct PhotoInfoSheetView: View {
                     }
 
                     if let editedAt = item.lastEditedAt {
-                        Text("已重冲 · \(editedAt.formatted(date: .omitted, time: .shortened))")
+                        Text(L10n.fmt("info.edited_at_fmt", editedAt.formatted(date: .omitted, time: .shortened)))
                             .font(.caption2.weight(.medium))
                             .foregroundStyle(Color.appleCameraYellow)
                             .padding(.horizontal, 6)
@@ -150,10 +150,10 @@ public struct PhotoInfoSheetView: View {
     // MARK: - 2. 胶片预设卡片 + 快捷进入全屏调色
     private var presetSummaryCard: some View {
         HStack(spacing: 12) {
-            InfoRecipeSwatchDots(recipe: item.recipeAtCapture)
+            PresetBrandBadgeView(presetName: item.presetNameAtCapture, recipe: item.recipeAtCapture)
 
             VStack(alignment: .leading, spacing: 3) {
-                Text(item.presetNameAtCapture)
+                Text(L10n.presetDisplayName(item.presetNameAtCapture))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
 
@@ -163,7 +163,7 @@ public struct PhotoInfoSheetView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 } else {
-                    Text(item.recipeAtCapture == .neutral ? "标准原色 · Display P3" : "胶片直出配方")
+                    Text(L10n.tr(item.recipeAtCapture == .neutral ? "info.original_subtitle" : "info.film_recipe_subtitle"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -179,7 +179,7 @@ public struct PhotoInfoSheetView: View {
                         onRequestEdit()
                     }
                 } label: {
-                    Label("调色", systemImage: "slider.horizontal.3")
+                    Label(L10n.tr("common.edit"), systemImage: "slider.horizontal.3")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.black)
                         .padding(.horizontal, 11)
@@ -253,7 +253,7 @@ public struct PhotoInfoSheetView: View {
 
             // 下半段：ISO · 焦距 · 曝光补偿 · 光圈 · 快门
             if telemetrySlots.isEmpty {
-                Text("此图像未包含传感器曝光参数")
+                Text(L10n.tr("info.no_exposure"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
@@ -285,7 +285,7 @@ public struct PhotoInfoSheetView: View {
     private func opticalAndFileDetailsCard(_ info: PhotoDetailedInfo) -> some View {
         let rows = buildOpticalRows(info)
         return VStack(alignment: .leading, spacing: 0) {
-            sectionHeader("光学与文件参数", symbol: "camera.aperture")
+            sectionHeader(L10n.tr("info.section.camera_file"), symbol: "camera.aperture")
                 .padding(.horizontal, 14)
                 .padding(.top, 12)
                 .padding(.bottom, 8)
@@ -319,10 +319,10 @@ public struct PhotoInfoSheetView: View {
     private var recipeParametersCard: some View {
         let items = buildRecipeBadges(item.recipeAtCapture)
         return VStack(alignment: .leading, spacing: 10) {
-            sectionHeader("色彩配方参数", symbol: "film")
+            sectionHeader(L10n.tr("info.section.recipe"), symbol: "film")
 
             if items.isEmpty {
-                Text("标准原色（未施加额外影调与色彩偏移）")
+                Text(L10n.tr("info.standard_original"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
@@ -365,12 +365,12 @@ public struct PhotoInfoSheetView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    sectionHeader("拍摄地点", symbol: "mappin.and.ellipse")
+                    sectionHeader(L10n.tr("info.section.location"), symbol: "mappin.and.ellipse")
                     Spacer()
                     Button {
                         openInAppleMaps(coordinate: coordinate, name: resolvedPlaceName ?? item.presetNameAtCapture)
                     } label: {
-                        Label("地图中打开", systemImage: "arrow.up.right.square")
+                        Label(L10n.tr("info.open_in_maps"), systemImage: "arrow.up.right.square")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.yellow)
                     }
@@ -378,7 +378,7 @@ public struct PhotoInfoSheetView: View {
                 }
 
                 Map(initialPosition: .region(region), interactionModes: []) {
-                    Marker(resolvedPlaceName ?? "拍摄位置", coordinate: coordinate)
+                    Marker(resolvedPlaceName ?? L10n.tr("info.map_pin"), coordinate: coordinate)
                         .tint(.yellow)
                 }
                 .mapStyle(.standard(elevation: .flat))
@@ -396,16 +396,16 @@ public struct PhotoInfoSheetView: View {
 
                 VStack(spacing: 6) {
                     if let coordText = info.formattedCoordinates {
-                        compactMetaRow("经纬度", coordText)
+                        compactMetaRow(L10n.tr("info.lat_lon"), coordText)
                     }
                     if let alt = info.formattedAltitude {
-                        compactMetaRow("海拔高度", alt)
+                        compactMetaRow(L10n.tr("info.altitude"), alt)
                     }
                     if let heading = info.formattedHeading {
-                        compactMetaRow("拍摄朝向", heading)
+                        compactMetaRow(L10n.tr("info.heading"), heading)
                     }
                     if let acc = info.formattedAccuracy {
-                        compactMetaRow("定位精度", acc)
+                        compactMetaRow(L10n.tr("info.accuracy"), acc)
                     }
                 }
             }
@@ -418,10 +418,10 @@ public struct PhotoInfoSheetView: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 24)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("未记录位置信息")
+                    Text(L10n.tr("info.no_location"))
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(.primary)
-                    Text("可在相机主界面右上角菜单开启“写入拍摄位置（EXIF GPS）”")
+                    Text(L10n.tr("info.no_location_hint"))
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -461,7 +461,7 @@ public struct PhotoInfoSheetView: View {
             }
             .padding(.top, 8)
         } label: {
-            sectionHeader("EXIF 原始注释与标签", symbol: "doc.text.magnifyingglass")
+            sectionHeader(L10n.tr("info.section.metadata"), symbol: "doc.text.magnifyingglass")
         }
         .tint(.secondary)
         .padding(14)
@@ -535,65 +535,65 @@ public struct PhotoInfoSheetView: View {
         var rows: [(String, String)] = []
 
         if let wbDetail = info.userCommentField(named: "WB") {
-            rows.append(("白平衡", wbDetail))
+            rows.append((L10n.tr("info.wb"), wbDetail))
         } else if let wbMode = info.whiteBalanceMode {
-            rows.append(("白平衡", wbMode))
+            rows.append((L10n.tr("info.wb"), wbMode))
         }
 
         switch (info.formattedFocalLengthPhysical, info.formattedFocalLength35mm) {
         case let (phys?, eq?):
-            rows.append(("镜头焦距", "\(phys)（等效 \(eq)）"))
+            rows.append((L10n.tr("info.focal_length"), L10n.fmt("info.focal_length_equiv_fmt", phys, eq)))
         case let (phys?, nil):
-            rows.append(("镜头焦距", phys))
+            rows.append((L10n.tr("info.focal_length"), phys))
         case let (nil, eq?):
-            rows.append(("等效焦距", eq))
+            rows.append((L10n.tr("info.focal_length_35mm"), eq))
         default:
             break
         }
 
         if let captionZoom = info.zoomStrategyFromCaption {
-            rows.append(("变焦管线", captionZoom))
+            rows.append((L10n.tr("info.zoom_pipeline"), captionZoom))
         } else if let zoomDetail = info.userCommentField(named: "Zoom"), !zoomDetail.contains("??") {
-            rows.append(("变焦管线", zoomDetail))
+            rows.append((L10n.tr("info.zoom_pipeline"), zoomDetail))
         } else if let dz = info.digitalZoomRatio, dz > 1.01 {
-            rows.append(("裁切倍率", String(format: "%.2f×", dz)))
+            rows.append((L10n.tr("info.crop_ratio"), String(format: "%.2f×", dz)))
         }
 
         if !item.oisStatusAtCapture.isEmpty {
-            rows.append(("防抖状态", item.oisStatusAtCapture))
+            rows.append((L10n.tr("info.ois_status"), item.oisStatusAtCapture))
         }
         if let flash = info.flashDescription {
-            rows.append(("闪光灯", flash))
+            rows.append((L10n.tr("info.flash"), flash))
         }
         if let metering = info.meteringModeDescription {
-            rows.append(("测光模式", metering))
+            rows.append((L10n.tr("info.metering"), metering))
         }
 
         let colorSummary = [info.colorProfileName, info.colorModel, info.bitDepth.map { "\($0) bit" }]
             .compactMap { $0 }
             .joined(separator: " · ")
         if !colorSummary.isEmpty {
-            rows.append(("色彩配置", colorSummary))
+            rows.append((L10n.tr("info.color_profile"), colorSummary))
         }
 
-        rows.append(("动态范围", info.formattedDynamicRangeSummary))
+        rows.append((L10n.tr("info.dynamic_range"), info.formattedDynamicRangeSummary))
 
         if let formatDetail = info.userCommentField(named: "Format") {
-            rows.append(("采集格式", formatDetail))
+            rows.append((L10n.tr("info.format"), formatDetail))
         }
 
-        rows.append(("直出文件", item.bakedFilename))
+        rows.append((L10n.tr("info.file"), item.bakedFilename))
 
         if let bakedSize = info.formattedFileSize {
             if let masterSize = info.formattedMasterFileSize {
-                rows.append(("磁盘体积", "直出 \(bakedSize) · 副底片 \(masterSize)"))
+                rows.append((L10n.tr("info.file_size"), L10n.fmt("info.file_size_dual_fmt", bakedSize, masterSize)))
             } else {
-                rows.append(("磁盘体积", bakedSize))
+                rows.append((L10n.tr("info.file_size"), bakedSize))
             }
         }
 
         if let software = info.software {
-            rows.append(("处理软件", software))
+            rows.append((L10n.tr("info.software"), software))
         }
 
         return rows
@@ -607,88 +607,82 @@ public struct PhotoInfoSheetView: View {
     private func buildRecipeBadges(_ r: FilmRecipe) -> [RecipeBadgeItem] {
         var list: [RecipeBadgeItem] = []
         if r.isMonochrome {
-            list.append(RecipeBadgeItem(title: "模式", value: "黑白"))
+            list.append(RecipeBadgeItem(title: L10n.tr("info.mode"), value: L10n.tr("info.mono")))
         }
         if abs(r.exposureEV) > 0.005 {
-            list.append(RecipeBadgeItem(title: "曝光", value: String(format: "%+.2f EV", r.exposureEV)))
+            list.append(RecipeBadgeItem(title: L10n.tr("ctrl.exposure"), value: String(format: "%+.2f EV", r.exposureEV)))
         }
         if abs(r.contrast) > 0.005 {
-            list.append(RecipeBadgeItem(title: "对比", value: String(format: "%+.0f", r.contrast * 100)))
+            list.append(RecipeBadgeItem(title: L10n.tr("ctrl.contrast"), value: String(format: "%+.0f", r.contrast * 100)))
         }
         if abs(r.highlightRollOff) > 0.005 {
-            list.append(RecipeBadgeItem(title: "高光", value: String(format: "%+.0f", -r.highlightRollOff * 100)))
+            list.append(RecipeBadgeItem(title: L10n.tr("ctrl.highlights"), value: String(format: "%+.0f", -r.highlightRollOff * 100)))
         }
         if abs(r.shadowToe) > 0.005 {
-            list.append(RecipeBadgeItem(title: "暗部", value: String(format: "%+.0f", -r.shadowToe * 100)))
+            list.append(RecipeBadgeItem(title: L10n.tr("ctrl.shadows"), value: String(format: "%+.0f", -r.shadowToe * 100)))
         }
         if abs(r.whitePoint) > 0.004 {
-            list.append(RecipeBadgeItem(title: "白点", value: String(format: "%+.0f", (r.whitePoint / 0.25) * 100)))
+            list.append(RecipeBadgeItem(title: L10n.tr("ctrl.white_point"), value: String(format: "%+.0f", (r.whitePoint / 0.25) * 100)))
         }
         if abs(r.blackFloorLift) > 0.003 {
-            list.append(RecipeBadgeItem(title: "黑点", value: String(format: "%+.0f", (r.blackFloorLift / 0.12) * 100)))
+            list.append(RecipeBadgeItem(title: L10n.tr("ctrl.black_point"), value: String(format: "%+.0f", (r.blackFloorLift / 0.12) * 100)))
         }
         if !r.isMonochrome {
             if abs(r.baseSaturation - 1.0) > 0.008 {
-                list.append(RecipeBadgeItem(title: "饱和度", value: String(format: "%.0f%%", r.baseSaturation * 100)))
+                list.append(RecipeBadgeItem(title: L10n.tr("ctrl.saturation"), value: String(format: "%.0f%%", r.baseSaturation * 100)))
             }
             if abs(r.midtoneSaturationBoost) > 0.008 {
-                list.append(RecipeBadgeItem(title: "中调饱和", value: String(format: "%+.0f", r.midtoneSaturationBoost * 100)))
+                list.append(RecipeBadgeItem(title: L10n.tr("info.midtone_sat"), value: String(format: "%+.0f", r.midtoneSaturationBoost * 100)))
             }
             if r.dirCouplerPurity > 0.008 {
-                list.append(RecipeBadgeItem(title: "纯净度", value: String(format: "%.0f", r.dirCouplerPurity * 100)))
+                list.append(RecipeBadgeItem(title: L10n.tr("info.purity"), value: String(format: "%.0f", r.dirCouplerPurity * 100)))
             }
             if r.colorChromeDensity > 0.008 {
-                list.append(RecipeBadgeItem(title: "色彩密度", value: String(format: "%.0f", r.colorChromeDensity * 100)))
+                list.append(RecipeBadgeItem(title: L10n.tr("info.color_chrome"), value: String(format: "%.0f", r.colorChromeDensity * 100)))
             }
         }
         if abs(r.wbTemperatureShift) > 0.008 {
-            list.append(RecipeBadgeItem(title: "色温偏移", value: String(format: "%+.0f", r.wbTemperatureShift * 100)))
+            list.append(RecipeBadgeItem(title: L10n.tr("info.wb_temp_shift"), value: String(format: "%+.0f", r.wbTemperatureShift * 100)))
         }
         if abs(r.wbTintShift) > 0.008 {
-            list.append(RecipeBadgeItem(title: "色调偏移", value: String(format: "%+.0f", r.wbTintShift * 100)))
+            list.append(RecipeBadgeItem(title: L10n.tr("info.wb_tint_shift"), value: String(format: "%+.0f", r.wbTintShift * 100)))
         }
         if abs(r.redHueShift) > 0.008 {
-            list.append(RecipeBadgeItem(title: "红相", value: String(format: "%+.0f", r.redHueShift * 100)))
+            list.append(RecipeBadgeItem(title: L10n.tr("info.red_hue"), value: String(format: "%+.0f", r.redHueShift * 100)))
         }
         if abs(r.greenHueShift) > 0.008 {
-            list.append(RecipeBadgeItem(title: "绿相", value: String(format: "%+.0f", r.greenHueShift * 100)))
+            list.append(RecipeBadgeItem(title: L10n.tr("info.green_hue"), value: String(format: "%+.0f", r.greenHueShift * 100)))
         }
         if abs(r.blueHueShift) > 0.008 {
-            list.append(RecipeBadgeItem(title: "蓝相", value: String(format: "%+.0f", r.blueHueShift * 100)))
+            list.append(RecipeBadgeItem(title: L10n.tr("info.blue_hue"), value: String(format: "%+.0f", r.blueHueShift * 100)))
         }
         if simd_length(r.shadowTint) > 0.002 {
-            list.append(RecipeBadgeItem(title: "暗部色调", value: SplitToneWheelMapper.describe(tint: r.shadowTint)))
+            list.append(RecipeBadgeItem(title: L10n.tr("info.shadow_tint"), value: SplitToneWheelMapper.describe(tint: r.shadowTint)))
         }
         if simd_length(r.highlightTint) > 0.002 {
-            list.append(RecipeBadgeItem(title: "高光色调", value: SplitToneWheelMapper.describe(tint: r.highlightTint)))
+            list.append(RecipeBadgeItem(title: L10n.tr("info.highlight_tint"), value: SplitToneWheelMapper.describe(tint: r.highlightTint)))
         }
         if abs(r.splitBalance - 0.50) > 0.015 {
-            list.append(RecipeBadgeItem(title: "分离平衡", value: String(format: "%.0f%%", r.splitBalance * 100)))
+            list.append(RecipeBadgeItem(title: L10n.tr("camera.split_balance"), value: String(format: "%.0f%%", r.splitBalance * 100)))
         }
         if r.vignetteAmount > 0.005 {
-            list.append(RecipeBadgeItem(title: "暗角", value: String(format: "%.0f", r.vignetteAmount * 100)))
+            list.append(RecipeBadgeItem(title: L10n.tr("info.vignette"), value: String(format: "%.0f", r.vignetteAmount * 100)))
         }
         if r.grainIntensity > 0.005 {
-            list.append(RecipeBadgeItem(title: "银盐颗粒", value: String(format: "%.0f", r.grainIntensity * 100)))
+            list.append(RecipeBadgeItem(title: L10n.tr("info.grain"), value: String(format: "%.0f", r.grainIntensity * 100)))
         }
         if r.halationAmount > 0.005 {
-            list.append(RecipeBadgeItem(title: "高光红晕", value: String(format: "%.0f", r.halationAmount * 100)))
+            list.append(RecipeBadgeItem(title: L10n.tr("info.halation"), value: String(format: "%.0f", r.halationAmount * 100)))
         }
         return list
     }
 
     private func formattedFullDate(_ date: Date) -> String {
-        let df = DateFormatter()
-        df.locale = Locale(identifier: "zh_CN")
-        df.dateFormat = "yyyy年M月d日 EEEE"
-        return df.string(from: date)
+        date.formatted(.dateTime.year().month().day().weekday(.wide))
     }
 
     private func formattedTimeOfDay(_ date: Date) -> String {
-        let df = DateFormatter()
-        df.locale = Locale(identifier: "zh_CN")
-        df.dateFormat = "HH:mm:ss"
-        return df.string(from: date)
+        date.formatted(date: .omitted, time: .standard)
     }
 
     private func openInAppleMaps(coordinate: CLLocationCoordinate2D, name: String) {
@@ -721,33 +715,6 @@ public struct PhotoInfoSheetView: View {
             }
         }
         return deduped.isEmpty ? nil : deduped.joined(separator: " ")
-    }
-}
-
-/// 展示当前照片色彩倾向的三色小圆点
-private struct InfoRecipeSwatchDots: View {
-    let recipe: FilmRecipe
-
-    var body: some View {
-        let shadow = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(0.18, 0.24, 0.34), recipe: recipe)
-        let mid    = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(0.24, 0.50, 0.26), recipe: recipe)
-        let warm   = CubeLUTGenerator.evaluateColor(srgb: SIMD3<Float>(0.84, 0.62, 0.44), recipe: recipe)
-
-        HStack(spacing: -5) {
-            Circle()
-                .fill(Color(red: Double(shadow.x), green: Double(shadow.y), blue: Double(shadow.z)))
-                .frame(width: 15, height: 15)
-                .overlay(Circle().strokeBorder(.black.opacity(0.45), lineWidth: 0.7))
-            Circle()
-                .fill(Color(red: Double(mid.x), green: Double(mid.y), blue: Double(mid.z)))
-                .frame(width: 15, height: 15)
-                .overlay(Circle().strokeBorder(.black.opacity(0.45), lineWidth: 0.7))
-            Circle()
-                .fill(Color(red: Double(warm.x), green: Double(warm.y), blue: Double(warm.z)))
-                .frame(width: 15, height: 15)
-                .overlay(Circle().strokeBorder(.black.opacity(0.45), lineWidth: 0.7))
-        }
-        .frame(width: 36)
     }
 }
 #endif

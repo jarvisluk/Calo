@@ -184,14 +184,21 @@ public final class PresetStore: @unchecked Sendable {
     @discardableResult
     public func saveUserPresetFromPhotoGrade(
         name: String,
-        subtitle: String = "实拍样张调色直出预设",
+        subtitle: String? = nil,
         recipe: FilmRecipe,
         referencePhotoFilename: String? = nil,
         existingPresetID: UUID? = nil,
         activateImmediatelyForSOOC: Bool = true
     ) throws -> FilmPreset {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let finalName = trimmedName.isEmpty ? "我的直出预设 \(userPresets.count + 1)" : trimmedName
+        let finalName = trimmedName.isEmpty ? CoreL10n.fmt("preset.default_name_fmt", userPresets.count + 1) : trimmedName
+        let resolvedSubtitle: String = {
+            if let subtitle {
+                let s = subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !s.isEmpty { return s }
+            }
+            return CoreL10n.tr("preset.custom_subtitle")
+        }()
         let now = Date()
 
         let savedPreset: FilmPreset
@@ -199,7 +206,7 @@ public final class PresetStore: @unchecked Sendable {
            let idx = userPresets.firstIndex(where: { $0.id == editID }) {
             var updated = userPresets[idx]
             updated.name = finalName
-            updated.subtitle = subtitle
+            updated.subtitle = resolvedSubtitle
             updated.recipe = recipe
             updated.updatedAt = now
             if let ref = referencePhotoFilename {
@@ -210,7 +217,7 @@ public final class PresetStore: @unchecked Sendable {
         } else {
             let created = FilmPreset(
                 name: finalName,
-                subtitle: subtitle,
+                subtitle: resolvedSubtitle,
                 inspiration: .customUser,
                 isBuiltIn: false,
                 createdAt: now,

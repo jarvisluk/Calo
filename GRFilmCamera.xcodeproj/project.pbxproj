@@ -20,7 +20,11 @@
 		A20000130000000000000001 /* Haptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000140000000000000001 /* Haptics.swift */; };
 		A20000140000000000000001 /* ColorGradingControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000150000000000000001 /* ColorGradingControls.swift */; };
 		A20000150000000000000001 /* PhotoInfoSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000160000000000000001 /* PhotoInfoSheetView.swift */; };
-		A20000160000000000000001 /* HistogramView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000170000000000000001 /* HistogramView.swift */; };
+		A20000160000000000000001 /* CameraSettingsSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000170000000000000001 /* CameraSettingsSheetView.swift */; };
+		A20000170000000000000001 /* Localization.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000180000000000000001 /* Localization.swift */; };
+		A20000180000000000000001 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F20000190000000000000001 /* Localizable.xcstrings */; };
+		A20000190000000000000001 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = F20000200000000000000001 /* InfoPlist.xcstrings */; };
+		A20000200000000000000001 /* HistogramView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F20000210000000000000001 /* HistogramView.swift */; };
 		A20000100000000000000001 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F20000110000000000000001 /* Assets.xcassets */; };
 		A30000010000000000000001 /* GRFilmCore in Frameworks */ = {isa = PBXBuildFile; productRef = P30000010000000000000001 /* GRFilmCore */; };
 /* End PBXBuildFile section */
@@ -41,7 +45,11 @@
 		F20000140000000000000001 /* Haptics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Utils/Haptics.swift; sourceTree = "<group>"; };
 		F20000150000000000000001 /* ColorGradingControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Views/ColorGradingControls.swift; sourceTree = "<group>"; };
 		F20000160000000000000001 /* PhotoInfoSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Views/PhotoInfoSheetView.swift; sourceTree = "<group>"; };
-		F20000170000000000000001 /* HistogramView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Views/HistogramView.swift; sourceTree = "<group>"; };
+		F20000170000000000000001 /* CameraSettingsSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Views/CameraSettingsSheetView.swift; sourceTree = "<group>"; };
+		F20000180000000000000001 /* Localization.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Utils/Localization.swift; sourceTree = "<group>"; };
+		F20000190000000000000001 /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = iOSApp/Resources/Localizable.xcstrings; sourceTree = "<group>"; };
+		F20000200000000000000001 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = iOSApp/Resources/InfoPlist.xcstrings; sourceTree = "<group>"; };
+		F20000210000000000000001 /* HistogramView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = iOSApp/Views/HistogramView.swift; sourceTree = "<group>"; };
 		F20000110000000000000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = iOSApp/Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -78,10 +86,14 @@
 				F20000060000000000000001 /* PhotoLabEditorView.swift */,
 				F20000100000000000000001 /* PhotoGalleryView.swift */,
 				F20000160000000000000001 /* PhotoInfoSheetView.swift */,
-				F20000170000000000000001 /* HistogramView.swift */,
+				F20000210000000000000001 /* HistogramView.swift */,
 				F20000120000000000000001 /* PresetPickerSheet.swift */,
+				F20000170000000000000001 /* CameraSettingsSheetView.swift */,
 				F20000150000000000000001 /* ColorGradingControls.swift */,
 				F20000140000000000000001 /* Haptics.swift */,
+				F20000180000000000000001 /* Localization.swift */,
+				F20000190000000000000001 /* Localizable.xcstrings */,
+				F20000200000000000000001 /* InfoPlist.xcstrings */,
 				F20000110000000000000001 /* Assets.xcassets */,
 				F20000080000000000000001 /* Info.plist */,
 			);
@@ -138,11 +150,14 @@
 			};
 			buildConfigurationList = C00000010000000000000001 /* Build configuration list for PBXProject "GRFilmCamera" */;
 			compatibilityVersion = "Xcode 15.0";
-			developmentRegion = zh_CN;
+			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				en,
-				zh_CN,
+				"zh-Hans",
+				"zh-Hant",
+				ja,
+				Base,
 			);
 			mainGroup = G00000010000000000000001;
 			packageReferences = (
@@ -163,6 +178,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				A20000100000000000000001 /* Assets.xcassets in Resources */,
+				A20000180000000000000001 /* Localizable.xcstrings in Resources */,
+				A20000190000000000000001 /* InfoPlist.xcstrings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -186,7 +203,9 @@
 				A20000130000000000000001 /* Haptics.swift in Sources */,
 				A20000140000000000000001 /* ColorGradingControls.swift in Sources */,
 				A20000150000000000000001 /* PhotoInfoSheetView.swift in Sources */,
-				A20000160000000000000001 /* HistogramView.swift in Sources */,
+				A20000160000000000000001 /* CameraSettingsSheetView.swift in Sources */,
+				A20000170000000000000001 /* Localization.swift in Sources */,
+				A20000200000000000000001 /* HistogramView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

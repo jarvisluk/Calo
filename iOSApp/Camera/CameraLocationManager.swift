@@ -35,6 +35,10 @@ public final class CameraLocationManager: NSObject {
         refreshAuthorizationSnapshot()
     }
 
+    public var authorizationStatus: CLAuthorizationStatus {
+        locationManager.authorizationStatus
+    }
+
     public var isAuthorized: Bool {
         let status = locationManager.authorizationStatus
         return status == .authorizedWhenInUse || status == .authorizedAlways
@@ -42,24 +46,24 @@ public final class CameraLocationManager: NSObject {
 
     public var statusDescription: String {
         if !isEnabled {
-            return "已关闭（不写入 GPS）"
+            return L10n.tr("loc.off")
         }
         switch locationManager.authorizationStatus {
         case .authorizedWhenInUse, .authorizedAlways:
             if let loc = stateLock.withLock({ $0.latestLocation }),
                abs(loc.timestamp.timeIntervalSinceNow) <= 900 {
                 if let acc = loc.horizontalAccuracy {
-                    return String(format: "已定位 (±%.0fm)", max(1.0, acc))
+                    return L10n.fmt("loc.active_acc_fmt", max(1.0, acc))
                 }
-                return "已定位"
+                return L10n.tr("loc.active")
             }
-            return "定位中…"
+            return L10n.tr("loc.locating")
         case .notDetermined:
-            return "待授权"
+            return L10n.tr("loc.not_determined")
         case .denied, .restricted:
-            return "未授权（点下方开启）"
+            return L10n.tr("loc.denied")
         @unknown default:
-            return "不可用"
+            return L10n.tr("loc.unavailable")
         }
     }
 
@@ -93,6 +97,17 @@ public final class CameraLocationManager: NSObject {
             stopHardwareUpdates()
         }
 
+        refreshAuthorizationSnapshot()
+        notifyStatus()
+    }
+
+    /// 供设置页等显式授权按钮主动触发系统定位权限弹窗（不依赖取景器是否处于前台活跃态）
+    public func requestWhenInUseAuthorizationDirectly() {
+        isEnabled = true
+        stateLock.withLock { $0.isEnabled = true }
+        if locationManager.authorizationStatus == .notDetermined {
+            locationManager.requestWhenInUseAuthorization()
+        }
         refreshAuthorizationSnapshot()
         notifyStatus()
     }

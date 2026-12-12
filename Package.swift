@@ -3,6 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "GRFilmCamera",
+    defaultLocalization: "en",
     platforms: [
         .iOS(.v17),
         .macOS(.v14)
@@ -20,7 +21,10 @@ let package = Package(
     targets: [
         .target(
             name: "GRFilmCore",
-            path: "Sources/GRFilmCore"
+            path: "Sources/GRFilmCore",
+            resources: [
+                .process("Resources")
+            ]
         ),
         .executableTarget(
             name: "GRFilmCLI",

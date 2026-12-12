@@ -1,0 +1,83 @@
+"format.heif" = "HEIF";
+"format.proraw" = "Apple ProRAW";
+"format.bayer_raw" = "Bayer RAW";
+
+"quality.speed" = "Speed";
+"quality.balanced" = "Balanced";
+"quality.quality" = "Quality";
+
+"vf_stab.off" = "Off";
+"vf_stab.standard" = "On";
+
+"supersample.12mp" = "12MP Super-Res";
+"supersample.crop" = "22MP Crop";
+
+"zoom.native_1x" = "1× Native (12MP)";
+"zoom.bayer_metalfx" = "%@ RAW · MetalFX";
+"zoom.bayer_linear" = "%@ RAW · Linear";
+"zoom.bayer_crop" = "%@ RAW Crop";
+"zoom.standard" = "%@ Standard";
+"zoom.native_2x" = "2× Native (12MP)";
+"zoom.48mp_2x_crop" = "2× 48MP Crop (12MP)";
+"zoom.48mp_center" = "%@ 48MP Super-Res";
+"zoom.48mp_12mp" = "%@ 48MP→12MP";
+"zoom.48mp_highres" = "%@ 48MP Crop (22MP)";
+"zoom.lowlight_metalfx" = "%@ Low-Light MetalFX";
+"zoom.lowlight_linear" = "%@ Low-Light Super-Res";
+"zoom.metalfx" = "%@ MetalFX";
+"zoom.linear" = "%@ Linear Super-Res";
+
+"telemetry.ois_auto" = "Auto";
+"telemetry.locating" = "Locating…";
+
+"split.neutral" = "Neutral 0%";
+"split.red" = "Red";
+"split.amber" = "Amber";
+"split.yellow" = "Yellow";
+"split.green" = "Green";
+"split.cyan" = "Cyan";
+"split.blue" = "Blue";
+"split.violet" = "Violet";
+"split.magenta" = "Magenta";
+
+"compass.n" = "N";
+"compass.ne" = "NE";
+"compass.e" = "E";
+"compass.se" = "SE";
+"compass.s" = "S";
+"compass.sw" = "SW";
+"compass.w" = "W";
+"compass.nw" = "NW";
+"compass.true_north" = "True";
+"compass.mag_north" = "Mag";
+
+"exif.wb_auto" = "Auto";
+"exif.wb_manual" = "Manual";
+"exif.flash_fired" = "Fired";
+"exif.flash_off" = "Off";
+"exif.metering_average" = "Average";
+"exif.metering_center" = "Center-Weighted";
+"exif.metering_spot" = "Spot";
+"exif.metering_multispot" = "Multi-Spot";
+"exif.metering_pattern" = "Multi";
+"exif.metering_partial" = "Partial";
+
+"preset.neutral.name" = "Original";
+"preset.neutral.subtitle" = "Standard Display P3 colors";
+"preset.ricoh_positive.subtitle" = "Crisp high-density reversal film";
+"preset.ricoh_negative.subtitle" = "Soft latitude & warm paper tone";
+"preset.ricoh_hibw.subtitle" = "High-contrast monochrome street";
+"preset.fuji_classic_chrome.subtitle" = "Muted documentary cyan tones";
+"preset.fuji_classic_neg.subtitle" = "Copper midtones & emerald shadows";
+"preset.kodak_portra400.subtitle" = "Warm skin tones & smooth highlights";
+"preset.kodak_kodachrome64.subtitle" = "Deep blacks & rich golden hues";
+"preset.custom_subtitle" = "Custom preset";
+"preset.default_name_fmt" = "Preset %d";
+
+
+"hdr.off" = "Off (SDR)";
+"hdr.standard" = "Standard HDR";
+"hdr.vivid" = "Vivid HDR";
+"histogram.rgb" = "RGB Overlay";
+"histogram.luma" = "Luminance";
+"dynamic_range.sdr" = "Standard Dynamic Range (SDR)";

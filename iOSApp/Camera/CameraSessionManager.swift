@@ -7,7 +7,16 @@ import Photos
 import UIKit
 import Observation
 import os
+import simd
 import GRFilmCore
+
+/// 点测白平衡（取白点）采样与锁定结果
+public enum SpotWhiteBalanceResult: Sendable {
+    case applied(temperature: Float, tint: Float, sampledPreviewRGB: SIMD3<Float>)
+    case tooDark
+    case clippedHighlights
+    case unavailable
+}
 
 /// 焦段快捷档位（结合设备原生广角/传感器裁切变焦提供理光 GR 经典 28mm/35mm/50mm 体验）
 public struct FocalZoomOption: Identifiable, Equatable, Sendable {
@@ -49,7 +58,7 @@ public final class CameraSessionManager: NSObject {
 
     // 硬件自动/手动白平衡（默认自动 AWB；拖动色温/色调时无缝切入硬件锁定白平衡，点击「自动」即刻恢复）
     public private(set) var isAutoWhiteBalance: Bool = true
-    public private(set) var whiteBalanceTemperature: Float = 5000.0
+    public private(set) var whiteBalanceTemperature: Float = 5200.0
     public private(set) var whiteBalanceTint: Float = 0.0
 
     public private(set) var currentZoomFactor: CGFloat = 1.0
@@ -79,6 +88,7 @@ public final class CameraSessionManager: NSObject {
     public private(set) var cameraAuthorized: Bool = false
     public private(set) var photoLibraryAuthorized: Bool = false
     public private(set) var locationAuthorized: Bool = false
+    public private(set) var permissionRevision: Int = 0
     public private(set) var permissionErrorMessage: String?
     public private(set) var saveFeedbackMessage: String?
     public private(set) var saveFeedbackIsError: Bool = false
@@ -147,18 +157,30 @@ public final class CameraSessionManager: NSObject {
         set { sessionBox.sessionRuntimeErrorObserver = newValue }
     }
 
+    private struct PendingSpotWBSample: Sendable {
+        let normalizedPoint: CGPoint
+        let viewfinderSize: CGSize
+        let isContinuousDrag: Bool
+        let completion: @MainActor @Sendable (SpotWhiteBalanceResult) -> Void
+    }
+
     private struct VideoThreadState {
         var bypassFilter: Bool = false
         var previewOrientation: CGImagePropertyOrientation = .right
         var softwareZoomFactor: CGFloat = 1.0
-        var activeZoomStrategy: String = "1× 原生广角 (12MP)"
+        var activeZoomStrategy: String = CaptureRuntimeTelemetry().activeZoomStrategyDescription
         var lastCapturedDimensions: String = "--"
-        var locationStatus: String = "等待定位"
+        var locationStatus: String = L10n.tr("loc.locating")
         var firstFrameNotified: Bool = false
-        var lastPhotoOISStatus: String = "硬件自动托管"
+        var lastPhotoOISStatus: String = L10n.tr("stab.ois_auto")
         var lastCapturedHDR: String = "--"
         var isAutoWhiteBalance: Bool = true
         var lastAWBPollTimestamp: CFAbsoluteTime = 0
+        var pendingSpotWBSample: PendingSpotWBSample?
+        var spotWBInFlight: Bool = false
+        var spotWBInFlightDeadline: CFAbsoluteTime = 0
+        var wbSettledSyncTime: CMTime = .zero
+        var wbFallbackReadyTime: CFAbsoluteTime = 0
     }
     private nonisolated let videoThreadState = OSAllocatedUnfairLock(initialState: VideoThreadState())
 
@@ -179,6 +201,7 @@ public final class CameraSessionManager: NSObject {
     private nonisolated let inFlightLock = OSAllocatedUnfairLock(initialState: [Int64: InFlightCapture]())
 
     private var isPausedByOverlayOrBackground = false
+    private var hasConfiguredSession = false
     private var hasStartedAudit = false
 
     public init(
@@ -244,27 +267,168 @@ public final class CameraSessionManager: NSObject {
         captureRotationObservation?.invalidate()
     }
 
+    public var cameraPermissionStatusDescription: String {
+        _ = permissionRevision
+        if cameraAuthorized {
+            return L10n.tr("settings.photos_allowed")
+        }
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            return L10n.tr("settings.photos_allowed")
+        case .notDetermined:
+            return L10n.tr("loc.not_determined")
+        default:
+            return L10n.tr("settings.photos_denied")
+        }
+    }
+
+    public var photoLibraryPermissionStatusDescription: String {
+        _ = permissionRevision
+        if photoLibraryAuthorized {
+            return L10n.tr("settings.photos_allowed")
+        }
+        let rw = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        let add = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+        if rw == .authorized || rw == .limited || add == .authorized || add == .limited {
+            return L10n.tr("settings.photos_allowed")
+        }
+        if rw == .notDetermined || add == .notDetermined {
+            return L10n.tr("loc.not_determined")
+        }
+        return L10n.tr("settings.photos_denied")
+    }
+
     // MARK: - 权限与会话生命周期
+    public func refreshPermissionStatuses() {
+        let camStatus = AVCaptureDevice.authorizationStatus(for: .video)
+        let camOK = (camStatus == .authorized)
+        let becameAuthorized = camOK && !cameraAuthorized
+        cameraAuthorized = camOK
+        if camOK {
+            permissionErrorMessage = nil
+            if becameAuthorized || !hasConfiguredSession {
+                configureAndStartSession(startImmediately: !isPausedByOverlayOrBackground)
+            }
+        } else if camStatus == .denied || camStatus == .restricted {
+            permissionErrorMessage = L10n.tr("session.camera_perm_denied")
+        }
+
+        let rwStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        let addStatus = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+        photoLibraryAuthorized = (rwStatus == .authorized || rwStatus == .limited || addStatus == .authorized || addStatus == .limited)
+
+        locationManager.updateTracking(
+            enabled: captureConfig.embedLocationMetadata,
+            isCameraActive: cameraAuthorized && !isPausedByOverlayOrBackground,
+            requestPermissionIfNeeded: false
+        )
+        permissionRevision &+= 1
+    }
+
+    /// 供设置页“相机信息”按钮调用：未决定时拉起系统相机授权弹窗，已被拒/受限时跳转系统设置
+    public func requestCameraPermissionOrOpenSettings() {
+        let status = AVCaptureDevice.authorizationStatus(for: .video)
+        switch status {
+        case .authorized:
+            refreshPermissionStatuses()
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.cameraAuthorized = granted
+                    self.permissionRevision &+= 1
+                    if granted {
+                        self.permissionErrorMessage = nil
+                        self.locationManager.updateTracking(
+                            enabled: self.captureConfig.embedLocationMetadata,
+                            isCameraActive: !self.isPausedByOverlayOrBackground,
+                            requestPermissionIfNeeded: false
+                        )
+                        self.configureAndStartSession(startImmediately: !self.isPausedByOverlayOrBackground)
+                    } else {
+                        self.permissionErrorMessage = L10n.tr("session.camera_perm_needed")
+                    }
+                }
+            }
+        default:
+            openSystemAppSettings()
+        }
+    }
+
+    /// 供设置页定位权限按钮调用：未决定时拉起系统定位授权弹窗，已被拒/受限时跳转系统设置
+    public func requestLocationPermissionOrOpenSettings() {
+        if !captureConfig.embedLocationMetadata {
+            captureConfig.embedLocationMetadata = true
+        }
+        switch locationManager.authorizationStatus {
+        case .authorizedWhenInUse, .authorizedAlways:
+            refreshPermissionStatuses()
+        case .notDetermined:
+            locationManager.requestWhenInUseAuthorizationDirectly()
+            permissionRevision &+= 1
+        default:
+            openSystemAppSettings()
+        }
+    }
+
+    /// 供设置页相册权限按钮调用：未决定时拉起系统相册授权弹窗，已被拒/受限时跳转系统设置
+    public func requestPhotoLibraryPermissionOrOpenSettings() {
+        let rwStatus = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        let addStatus = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+        if rwStatus == .authorized || rwStatus == .limited || addStatus == .authorized || addStatus == .limited {
+            photoLibraryAuthorized = true
+            permissionRevision &+= 1
+            return
+        }
+        if rwStatus == .notDetermined {
+            PHPhotoLibrary.requestAuthorization(for: .readWrite) { [weak self] newStatus in
+                let ok = (newStatus == .authorized || newStatus == .limited)
+                Task { @MainActor [weak self] in
+                    self?.photoLibraryAuthorized = ok
+                    self?.permissionRevision &+= 1
+                }
+            }
+        } else if addStatus == .notDetermined {
+            PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] newAddStatus in
+                let ok = (newAddStatus == .authorized || newAddStatus == .limited)
+                Task { @MainActor [weak self] in
+                    self?.photoLibraryAuthorized = ok
+                    self?.permissionRevision &+= 1
+                }
+            }
+        } else {
+            openSystemAppSettings()
+        }
+    }
+
+    private func openSystemAppSettings() {
+        if let url = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(url)
+        }
+    }
+
     public func requestPermissionsAndStart() {
         let camStatus = AVCaptureDevice.authorizationStatus(for: .video)
         switch camStatus {
         case .authorized:
             cameraAuthorized = true
+            permissionRevision &+= 1
             requestPhotoLibraryPermissionIfNeeded()
             locationManager.updateTracking(
                 enabled: captureConfig.embedLocationMetadata,
                 isCameraActive: !isPausedByOverlayOrBackground,
                 requestPermissionIfNeeded: true
             )
-            configureAndStartSession()
+            configureAndStartSession(startImmediately: !isPausedByOverlayOrBackground)
 
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     self.cameraAuthorized = granted
+                    self.permissionRevision &+= 1
                     if !granted {
-                        self.permissionErrorMessage = "需要相机权限以开启实时滤镜取景，请前往系统设置开启。"
+                        self.permissionErrorMessage = L10n.tr("session.camera_perm_needed")
                     }
                     self.requestPhotoLibraryPermissionIfNeeded()
                     if granted {
@@ -273,14 +437,15 @@ public final class CameraSessionManager: NSObject {
                             isCameraActive: !self.isPausedByOverlayOrBackground,
                             requestPermissionIfNeeded: true
                         )
-                        self.configureAndStartSession()
+                        self.configureAndStartSession(startImmediately: !self.isPausedByOverlayOrBackground)
                     }
                 }
             }
 
         default:
             cameraAuthorized = false
-            permissionErrorMessage = "相机访问已关闭，请点击下方按钮前往系统设置启用。"
+            permissionRevision &+= 1
+            permissionErrorMessage = L10n.tr("session.camera_perm_denied")
             requestPhotoLibraryPermissionIfNeeded()
         }
     }
@@ -290,13 +455,15 @@ public final class CameraSessionManager: NSObject {
         switch status {
         case .authorized, .limited:
             photoLibraryAuthorized = true
+            permissionRevision &+= 1
         case .notDetermined:
             PHPhotoLibrary.requestAuthorization(for: .readWrite) { [weak self] newStatus in
                 let ok = (newStatus == .authorized || newStatus == .limited)
                 Task { @MainActor [weak self] in
                     self?.photoLibraryAuthorized = ok
+                    self?.permissionRevision &+= 1
                     if !ok {
-                        self?.presentSaveBanner("未授予相册权限，照片仅保存在应用内胶卷", isError: true)
+                        self?.presentSaveBanner(L10n.tr("session.photos_perm_denied_banner"), isError: true)
                     }
                 }
             }
@@ -305,10 +472,14 @@ public final class CameraSessionManager: NSObject {
             if addStatus == .notDetermined {
                 PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] newAddStatus in
                     let ok = (newAddStatus == .authorized || newAddStatus == .limited)
-                    Task { @MainActor [weak self] in self?.photoLibraryAuthorized = ok }
+                    Task { @MainActor [weak self] in
+                        self?.photoLibraryAuthorized = ok
+                        self?.permissionRevision &+= 1
+                    }
                 }
             } else {
                 photoLibraryAuthorized = (addStatus == .authorized || addStatus == .limited)
+                permissionRevision &+= 1
             }
         }
     }
@@ -353,6 +524,13 @@ public final class CameraSessionManager: NSObject {
             isCameraActive: false,
             requestPermissionIfNeeded: false
         )
+        videoThreadState.withLock { state in
+            state.pendingSpotWBSample = nil
+            state.spotWBInFlight = false
+            state.spotWBInFlightDeadline = 0
+            state.wbSettledSyncTime = .zero
+            state.wbFallbackReadyTime = 0
+        }
         sessionQueue.async { [weak self] in
             guard let self, self.captureSession.isRunning else { return }
             self.captureSession.stopRunning()
@@ -426,7 +604,14 @@ public final class CameraSessionManager: NSObject {
     /// 恢复硬件连续自动白平衡 (AWB)
     public func setAutoWhiteBalance() {
         isAutoWhiteBalance = true
-        videoThreadState.withLock { $0.isAutoWhiteBalance = true }
+        videoThreadState.withLock { state in
+            state.isAutoWhiteBalance = true
+            state.pendingSpotWBSample = nil
+            state.spotWBInFlight = false
+            state.spotWBInFlightDeadline = 0
+            state.wbSettledSyncTime = .zero
+            state.wbFallbackReadyTime = CFAbsoluteTimeGetCurrent() + 0.14
+        }
         sessionQueue.async { [weak self] in
             guard let device = self?.activeVideoDevice,
                   device.isWhiteBalanceModeSupported(.continuousAutoWhiteBalance) else { return }
@@ -445,7 +630,14 @@ public final class CameraSessionManager: NSObject {
         isAutoWhiteBalance = false
         whiteBalanceTemperature = nextTemp
         whiteBalanceTint = nextTint
-        videoThreadState.withLock { $0.isAutoWhiteBalance = false }
+        videoThreadState.withLock { state in
+            state.isAutoWhiteBalance = false
+            state.pendingSpotWBSample = nil
+            state.spotWBInFlight = false
+            state.spotWBInFlightDeadline = 0
+            state.wbSettledSyncTime = .zero
+            state.wbFallbackReadyTime = CFAbsoluteTimeGetCurrent() + 0.14
+        }
 
         sessionQueue.async { [weak self] in
             guard let device = self?.activeVideoDevice,
@@ -467,6 +659,28 @@ public final class CameraSessionManager: NSObject {
                 device.unlockForConfiguration()
             } catch {}
         }
+    }
+
+    /// 点测白平衡（灰卡/白点取样，支持轻点与长按拖动实时采样）：
+    /// 在硬件白平衡生效后的滤镜前原生视频帧上采样线性 RGB 均值，结合当前传感器白平衡增益精确反解中和偏色的新色温/色调并锁定硬件白平衡
+    public func sampleWhiteBalance(
+        at normalizedViewPoint: CGPoint,
+        viewfinderSize: CGSize,
+        isContinuousDrag: Bool = false,
+        completion: @escaping @MainActor @Sendable (SpotWhiteBalanceResult) -> Void
+    ) {
+        guard isSessionRunning, hasReceivedFirstFrame,
+              viewfinderSize.width > 1, viewfinderSize.height > 1 else {
+            completion(.unavailable)
+            return
+        }
+        let req = PendingSpotWBSample(
+            normalizedPoint: normalizedViewPoint,
+            viewfinderSize: viewfinderSize,
+            isContinuousDrag: isContinuousDrag,
+            completion: completion
+        )
+        videoThreadState.withLock { $0.pendingSpotWBSample = req }
     }
 
     public func setZoomFactor(_ factor: CGFloat, animated: Bool = true) {
@@ -819,7 +1033,8 @@ public final class CameraSessionManager: NSObject {
     }
 
     // MARK: - 会话配置（原生 YUV、Display P3 广色域、RotationCoordinator、通知监听）
-    private func configureAndStartSession() {
+    private func configureAndStartSession(startImmediately: Bool = true) {
+        hasConfiguredSession = true
         let initialConfig = captureConfig
         sessionQueue.async { [weak self] in
             guard let self else { return }
@@ -833,7 +1048,7 @@ public final class CameraSessionManager: NSObject {
                       self.captureSession.canAddInput(input) else {
                     self.captureSession.commitConfiguration()
                     Task { @MainActor [weak self] in
-                        self?.permissionErrorMessage = "未检测到可用后置摄像头"
+                        self?.permissionErrorMessage = L10n.tr("session.no_rear_camera")
                     }
                     return
                 }
@@ -946,7 +1161,7 @@ public final class CameraSessionManager: NSObject {
             let hwMinZoom = self.activeVideoDevice?.minAvailableVideoZoomFactor ?? 1.0
             let hwMaxZoom = min(10.0, self.activeVideoDevice?.activeFormat.videoMaxZoomFactor ?? 6.0)
 
-            if !self.captureSession.isRunning {
+            if startImmediately && !self.captureSession.isRunning {
                 self.captureSession.startRunning()
             }
             let running = self.captureSession.isRunning
@@ -1085,13 +1300,46 @@ extension CameraSessionManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         from connection: AVCaptureConnection
     ) {
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        let (bypass, orientation, softwareZoom, needsNotifyFirst, shouldPollAWB) = videoThreadState.withLock { state -> (Bool, CGImagePropertyOrientation, CGFloat, Bool, Bool) in
+        let framePTS = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        let (bypass, orientation, softwareZoom, needsNotifyFirst, shouldPollAWB, spotWBRequest) = videoThreadState.withLock { state -> (Bool, CGImagePropertyOrientation, CGFloat, Bool, Bool, PendingSpotWBSample?) in
             let first = !state.firstFrameNotified
             if first { state.firstFrameNotified = true }
             let now = CFAbsoluteTimeGetCurrent()
             let poll = state.isAutoWhiteBalance && (now - state.lastAWBPollTimestamp > 0.35)
             if poll { state.lastAWBPollTimestamp = now }
-            return (state.bypassFilter, state.previewOrientation, state.softwareZoomFactor, first, poll)
+
+            var readySpotReq: PendingSpotWBSample? = nil
+            let effectiveInFlight = state.spotWBInFlight && now < state.spotWBInFlightDeadline
+            if !effectiveInFlight && state.spotWBInFlight {
+                state.spotWBInFlight = false
+            }
+            if let pending = state.pendingSpotWBSample, !effectiveInFlight {
+                let settled: Bool = {
+                    if state.wbSettledSyncTime.isValid && state.wbSettledSyncTime > .zero && framePTS.isValid {
+                        return CMTimeCompare(framePTS, state.wbSettledSyncTime) >= 0 || now >= state.wbFallbackReadyTime
+                    }
+                    return now >= state.wbFallbackReadyTime
+                }()
+                if settled {
+                    readySpotReq = pending
+                    state.pendingSpotWBSample = nil
+                    state.spotWBInFlight = true
+                    state.spotWBInFlightDeadline = now + 0.65
+                }
+            }
+            return (state.bypassFilter, state.previewOrientation, state.softwareZoomFactor, first, poll, readySpotReq)
+        }
+
+        // 若有待处理的画面取白点请求，直接对滤镜前原生视频帧做 1×1 线性均值采样，随即释放 PixelBuffer
+        if let spotWBRequest {
+            let linearRGB = measureLinearPatchRGB(
+                pixelBuffer: pixelBuffer,
+                orientation: orientation,
+                softwareZoom: softwareZoom,
+                normalizedPoint: spotWBRequest.normalizedPoint,
+                viewfinderSize: spotWBRequest.viewfinderSize
+            )
+            resolveAndApplySpotWhiteBalance(sampledLinearRGB: linearRGB, completion: spotWBRequest.completion)
         }
 
         let snapshot = presetStore.currentRenderSnapshot()
@@ -1131,6 +1379,154 @@ extension CameraSessionManager: AVCaptureVideoDataOutputSampleBufferDelegate {
             }
         }
     }
+
+    /// 在滤镜前原始方向/虚拟裁切图像上测量点击区域的线性 RGB 均值
+    private nonisolated func measureLinearPatchRGB(
+        pixelBuffer: CVPixelBuffer,
+        orientation: CGImagePropertyOrientation,
+        softwareZoom: CGFloat,
+        normalizedPoint: CGPoint,
+        viewfinderSize: CGSize
+    ) -> SIMD3<Float>? {
+        var ci = CIImage(cvPixelBuffer: pixelBuffer).oriented(orientation)
+        if softwareZoom > 1.001 {
+            ci = renderPipeline.centerCrop(ci, factor: softwareZoom)
+        }
+        guard !ci.extent.isEmpty else { return nil }
+
+        let sampleRect = WhiteBalanceSpotSolver.sampleRectInCIImage(
+            normalizedViewPoint: normalizedPoint,
+            viewfinderSize: viewfinderSize,
+            imageExtent: ci.extent
+        )
+        guard let avgFilter = CIFilter(name: "CIAreaAverage") else { return nil }
+        avgFilter.setValue(ci, forKey: kCIInputImageKey)
+        avgFilter.setValue(CIVector(cgRect: sampleRect), forKey: kCIInputExtentKey)
+        guard let avgOut = avgFilter.outputImage,
+              let linearSpace = CGColorSpace(name: CGColorSpace.linearSRGB) else {
+            return nil
+        }
+
+        var rgba = [Float](repeating: 0, count: 4)
+        renderPipeline.ciContext.render(
+            avgOut,
+            toBitmap: &rgba,
+            rowBytes: MemoryLayout<Float>.size * 4,
+            bounds: CGRect(x: 0, y: 0, width: 1, height: 1),
+            format: .RGBAf,
+            colorSpace: linearSpace
+        )
+        return SIMD3<Float>(rgba[0], rgba[1], rgba[2])
+    }
+
+    private nonisolated func resolveAndApplySpotWhiteBalance(
+        sampledLinearRGB: SIMD3<Float>?,
+        completion: @escaping @MainActor @Sendable (SpotWhiteBalanceResult) -> Void
+    ) {
+        guard let sampledLinearRGB else {
+            videoThreadState.withLock { $0.spotWBInFlight = false }
+            Task { @MainActor in completion(.unavailable) }
+            return
+        }
+
+        sessionQueue.async { [weak self] in
+            guard let self,
+                  let device = self.activeVideoDevice,
+                  device.isWhiteBalanceModeSupported(.locked) else {
+                self?.videoThreadState.withLock { $0.spotWBInFlight = false }
+                Task { @MainActor in completion(.unavailable) }
+                return
+            }
+
+            let rawCurrent = device.deviceWhiteBalanceGains
+            let maxGain = max(1.0, device.maxWhiteBalanceGain)
+            guard rawCurrent.redGain.isFinite,
+                  rawCurrent.greenGain.isFinite,
+                  rawCurrent.blueGain.isFinite else {
+                self.videoThreadState.withLock { $0.spotWBInFlight = false }
+                Task { @MainActor in completion(.unavailable) }
+                return
+            }
+
+            let currentGains = SIMD3<Float>(
+                min(maxGain, max(1.0, rawCurrent.redGain)),
+                min(maxGain, max(1.0, rawCurrent.greenGain)),
+                min(maxGain, max(1.0, rawCurrent.blueGain))
+            )
+
+            switch WhiteBalanceSpotSolver.solveNeutralizingGains(
+                currentGains: currentGains,
+                sampledLinearRGB: sampledLinearRGB,
+                maxGain: maxGain
+            ) {
+            case .tooDark:
+                self.videoThreadState.withLock { $0.spotWBInFlight = false }
+                Task { @MainActor in completion(.tooDark) }
+                return
+            case .clippedHighlights:
+                self.videoThreadState.withLock { $0.spotWBInFlight = false }
+                Task { @MainActor in completion(.clippedHighlights) }
+                return
+            case .resolved(let solvedGains):
+                let candidateGains = AVCaptureDevice.WhiteBalanceGains(
+                    redGain: solvedGains.x,
+                    greenGain: solvedGains.y,
+                    blueGain: solvedGains.z
+                )
+                let tt = device.temperatureAndTintValues(for: candidateGains)
+                let clampedTemp = min(8500.0, max(2500.0, tt.temperature.isFinite ? tt.temperature : 5200.0))
+                let clampedTint = min(100.0, max(-100.0, tt.tint.isFinite ? tt.tint : 0.0))
+
+                // 使用与 2D 矩阵完全一致的钳制色温/色调重新映射硬件增益，保证矩阵准星与实拍增益 1:1 严格对齐
+                let alignedTT = AVCaptureDevice.WhiteBalanceTemperatureAndTintValues(
+                    temperature: clampedTemp,
+                    tint: clampedTint
+                )
+                let alignedRaw = device.deviceWhiteBalanceGains(for: alignedTT)
+                let safeLockedGains = AVCaptureDevice.WhiteBalanceGains(
+                    redGain: min(maxGain, max(1.0, alignedRaw.redGain)),
+                    greenGain: min(maxGain, max(1.0, alignedRaw.greenGain)),
+                    blueGain: min(maxGain, max(1.0, alignedRaw.blueGain))
+                )
+
+                self.videoThreadState.withLock { $0.isAutoWhiteBalance = false }
+                do {
+                    try device.lockForConfiguration()
+                    device.setWhiteBalanceModeLocked(with: safeLockedGains) { [weak self] syncTime in
+                        self?.videoThreadState.withLock { state in
+                            let now = CFAbsoluteTimeGetCurrent()
+                            if syncTime.isValid && syncTime > .zero {
+                                state.wbSettledSyncTime = syncTime
+                                state.wbFallbackReadyTime = now + 0.35
+                            } else {
+                                state.wbSettledSyncTime = .zero
+                                state.wbFallbackReadyTime = now + 0.16
+                            }
+                            state.spotWBInFlight = false
+                            state.spotWBInFlightDeadline = 0
+                        }
+                    }
+                    device.unlockForConfiguration()
+                } catch {
+                    self.videoThreadState.withLock { $0.spotWBInFlight = false }
+                }
+
+                let previewRGB = SIMD3<Float>(
+                    pow(min(1, max(0, sampledLinearRGB.x)), 1.0 / 2.2),
+                    pow(min(1, max(0, sampledLinearRGB.y)), 1.0 / 2.2),
+                    pow(min(1, max(0, sampledLinearRGB.z)), 1.0 / 2.2)
+                )
+
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.isAutoWhiteBalance = false
+                    self.whiteBalanceTemperature = clampedTemp
+                    self.whiteBalanceTint = clampedTint
+                    completion(.applied(temperature: clampedTemp, tint: clampedTint, sampledPreviewRGB: previewRGB))
+                }
+            }
+        }
+    }
 }
 
 // MARK: - 静态拍照代理（按 uniqueID 隔离，单遍冲印，完整保留 EXIF 与 Display P3）
@@ -1143,7 +1539,7 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
         let uniqueID = photo.resolvedSettings.uniqueID
         if let error {
             Task { @MainActor [weak self] in
-                self?.presentSaveBanner("传感器抓拍失败: \(error.localizedDescription)", isError: true)
+                self?.presentSaveBanner(L10n.fmt("session.capture_failed_fmt", error.localizedDescription), isError: true)
             }
             return
         }
@@ -1188,7 +1584,7 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
         if let error {
             finished?.auditCompletion?(nil, nil, false, error.localizedDescription)
             Task { @MainActor [weak self] in
-                self?.presentSaveBanner("拍摄中断: \(error.localizedDescription)", isError: true)
+                self?.presentSaveBanner(L10n.fmt("session.interrupted_fmt", error.localizedDescription), isError: true)
             }
             return
         }
@@ -1197,9 +1593,10 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
 
         let useRAW = finished.expectsRAW && (finished.rawData != nil)
         guard let sourceData = (useRAW ? finished.rawData : nil) ?? finished.compressedData ?? finished.rawData else {
-            finished.auditCompletion?(nil, nil, false, "未获取到图像数据")
+            let noDataMsg = L10n.tr("session.no_image_data")
+            finished.auditCompletion?(nil, nil, false, noDataMsg)
             Task { @MainActor [weak self] in
-                self?.presentSaveBanner("未获取到图像数据", isError: true)
+                self?.presentSaveBanner(noDataMsg, isError: true)
             }
             return
         }
@@ -1235,11 +1632,12 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
                 captureMetadata: finalCaptureMetadata,
                 hdrMode: finished.hdrMode
             ) else {
-                auditCompletion?(nil, sourceData, useRAW, "胶片渲染导出失败")
+                let renderErr = L10n.tr("session.render_failed")
+                auditCompletion?(nil, sourceData, useRAW, renderErr)
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     self.developingPhotoCount = max(0, self.developingPhotoCount - 1)
-                    self.presentSaveBanner("胶片渲染导出失败", isError: true)
+                    self.presentSaveBanner(renderErr, isError: true)
                 }
                 return
             }
@@ -1317,10 +1715,10 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
                     self.developingPhotoCount = max(0, self.developingPhotoCount - 1)
                     if savedOK {
                         Haptics.success()
-                        self.presentSaveBanner("已存入相册", isError: false)
+                        self.presentSaveBanner(L10n.tr("session.saved"), isError: false)
                     } else {
                         Haptics.warning()
-                        self.presentSaveBanner(errText ?? "已存至应用内相册（系统相册权限未开）", isError: true)
+                        self.presentSaveBanner(errText ?? L10n.tr("session.saved_app_only"), isError: true)
                     }
                 }
             }
@@ -1345,7 +1743,7 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
                 if success {
                     completion(true, nil)
                 } else {
-                    completion(false, error?.localizedDescription ?? "写入系统相册失败")
+                    completion(false, error?.localizedDescription ?? L10n.tr("session.save_photos_failed"))
                 }
             })
         }
@@ -1369,11 +1767,11 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
                 if ok {
                     saveBlock()
                 } else {
-                    completion(false, "已存至应用内相册（系统相册未授权）")
+                    completion(false, L10n.tr("session.saved_app_only"))
                 }
             }
         } else {
-            completion(false, "已存至应用内相册（系统相册未授权）")
+            completion(false, L10n.tr("session.saved_app_only"))
         }
     }
 
@@ -1473,7 +1871,7 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
             if let jsonData = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
                 try? jsonData.write(to: auditDir.appendingPathComponent("audit_report.json"), options: .atomic)
             }
-            self.presentSaveBanner("真机实拍自检完成", isError: false)
+            self.presentSaveBanner(L10n.tr("session.audit_done"), isError: false)
         }
     }
 

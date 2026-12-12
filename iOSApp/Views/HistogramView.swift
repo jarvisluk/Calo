@@ -309,11 +309,11 @@ private struct CompactHistogramHUDFrame: View {
                 Button(role: .destructive) {
                     onHide()
                 } label: {
-                    Label("隐藏直方图", systemImage: "eye.slash")
+                    Label(L10n.tr("histogram.hide"), systemImage: "eye.slash")
                 }
             }
         }
-        .accessibilityLabel("直方图，当前为\(displayMode.displayTitle)，轻点切换显示模式")
+        .accessibilityLabel(L10n.fmt("histogram.a11y_fmt", displayMode.displayTitle))
     }
 }
 
@@ -336,15 +336,15 @@ public struct PhotoHistogramCard: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Label("直方图", systemImage: "chart.bar.xaxis")
+                Label(L10n.tr("histogram.title"), systemImage: "chart.bar.xaxis")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
 
                 Spacer()
 
                 HStack(spacing: 4) {
-                    modePill(title: "RGB", target: .rgbOverlay)
-                    modePill(title: "亮度", target: .luminance)
+                    modePill(title: L10n.tr("histogram.rgb_short"), target: .rgbOverlay)
+                    modePill(title: L10n.tr("histogram.luma_short"), target: .luminance)
                 }
             }
 
@@ -363,26 +363,26 @@ public struct PhotoHistogramCard: View {
                 let resolvedPeak = max(Double(hist.hdrPeakHeadroom), hdrHeadroom ?? 1.0)
                 HStack(spacing: 0) {
                     metricCell(
-                        title: "暗部溢出",
+                        title: L10n.tr("histogram.shadow_clip"),
                         value: String(format: "%.1f%%", hist.shadowClipFraction * 100.0),
                         tint: hist.shadowClipFraction >= 0.02 ? Color(red: 0.36, green: 0.74, blue: 1.0) : .primary
                     )
                     metricDivider
                     metricCell(
-                        title: "平均亮度",
+                        title: L10n.tr("histogram.mean_luma"),
                         value: String(format: "%.0f%%", hist.meanLuminance * 100.0),
                         tint: .primary
                     )
                     metricDivider
                     metricCell(
-                        title: "高光溢出",
+                        title: L10n.tr("histogram.highlight_clip"),
                         value: String(format: "%.1f%%", hist.highlightClipFraction * 100.0),
                         tint: hist.highlightClipFraction >= 0.02 ? Color(red: 1.0, green: 0.45, blue: 0.32) : .primary
                     )
                     if resolvedPeak > 1.03 {
                         metricDivider
                         metricCell(
-                            title: "HDR 余量",
+                            title: L10n.tr("histogram.hdr_headroom"),
                             value: String(format: "+%.1f EV", log2(resolvedPeak)),
                             tint: Color.appleCameraYellow
                         )
@@ -391,7 +391,7 @@ public struct PhotoHistogramCard: View {
             } else {
                 HStack(spacing: 8) {
                     ProgressView().tint(.white)
-                    Text("正在统计直方图…")
+                    Text(L10n.tr("histogram.loading"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

@@ -77,13 +77,13 @@ public enum StabilizationController {
         photoOutput: AVCapturePhotoOutput,
         device: AVCaptureDevice?,
         lastOISStatus: String,
-        activeZoomStrategy: String = "1× 原生广角 (12MP)",
+        activeZoomStrategy: String? = nil,
         lastCapturedDimensions: String = "--",
         supportsMetalFX: Bool = false,
-        locationStatus: String = "等待定位",
+        locationStatus: String? = nil,
         lastCapturedHDR: String = "--"
     ) -> CaptureRuntimeTelemetry {
-        var activeVFDesc = "关闭（1:1 取景）"
+        var activeVFDesc = L10n.tr("stab.vf_off")
 
         if let connection = videoOutput.connection(with: .video) {
             if connection.isVideoStabilizationSupported {
@@ -95,7 +95,7 @@ public enum StabilizationController {
                 }
                 activeVFDesc = describeVideoStabilizationMode(connection.activeVideoStabilizationMode)
             } else {
-                activeVFDesc = "当前格式不支持"
+                activeVFDesc = L10n.tr("stab.unsupported_format")
             }
         }
 
@@ -112,7 +112,7 @@ public enum StabilizationController {
 
         let dims = photoOutput.maxPhotoDimensions
         let resDesc = (dims.width > 0 && dims.height > 0)
-            ? String(format: "最高 %.0f MP (%dx%d)", Double(Int64(dims.width) * Int64(dims.height)) / 1_000_000.0, dims.width, dims.height)
+            ? L10n.fmt("stab.max_mp_fmt", Double(Int64(dims.width) * Int64(dims.height)) / 1_000_000.0, dims.width, dims.height)
             : "--"
 
         return CaptureRuntimeTelemetry(
@@ -123,11 +123,11 @@ public enum StabilizationController {
             supportsMetalFXSuperRes: supportsMetalFX,
             activeColorSpaceDescription: colorDesc,
             activePhotoResolutionDescription: resDesc,
-            activeZoomStrategyDescription: activeZoomStrategy,
+            activeZoomStrategyDescription: activeZoomStrategy ?? CaptureRuntimeTelemetry().activeZoomStrategyDescription,
             lastCapturedDimensionsDescription: lastCapturedDimensions,
             lastPhotoOISStatusDescription: lastOISStatus,
             activeViewfinderStabilizationDescription: activeVFDesc,
-            locationStatusDescription: locationStatus,
+            locationStatusDescription: locationStatus ?? L10n.tr("loc.locating"),
             activeHDRDescription: config.hdrMode.displayTitle,
             lastCapturedHDRDescription: lastCapturedHDR
         )
@@ -241,29 +241,29 @@ public enum StabilizationController {
     public static func describeLensStabilizationStatus(_ status: AVCaptureDevice.LensStabilizationStatus) -> String {
         switch status {
         case .active:
-            return "硬件 OIS 已生效"
+            return L10n.tr("stab.ois_active")
         case .off:
-            return "硬件 OIS 关闭"
+            return L10n.tr("stab.ois_off")
         case .outOfRange:
-            return "超出防抖行程"
+            return L10n.tr("stab.ois_out_of_range")
         case .unavailable:
-            return "暂不可用"
+            return L10n.tr("stab.ois_unavailable")
         case .unsupported:
-            return "硬件自动托管"
+            return L10n.tr("stab.ois_auto")
         @unknown default:
-            return "硬件自动托管"
+            return L10n.tr("stab.ois_auto")
         }
     }
 
     public static func describeVideoStabilizationMode(_ mode: AVCaptureVideoStabilizationMode) -> String {
         switch mode {
-        case .off: return "关闭（1:1 取景）"
-        case .standard: return "标准防抖"
-        case .cinematic: return "影院级"
-        case .cinematicExtended: return "影院级扩展"
-        case .previewOptimized: return "取景优化"
-        case .auto: return "自动"
-        @unknown default: return "开启"
+        case .off: return L10n.tr("stab.vf_off")
+        case .standard: return L10n.tr("stab.vf_standard")
+        case .cinematic: return L10n.tr("stab.vf_cinematic")
+        case .cinematicExtended: return L10n.tr("stab.vf_cinematic_ext")
+        case .previewOptimized: return L10n.tr("stab.vf_preview")
+        case .auto: return L10n.tr("stab.vf_auto")
+        @unknown default: return L10n.tr("stab.vf_on")
         }
     }
 

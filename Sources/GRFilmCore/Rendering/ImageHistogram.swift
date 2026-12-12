@@ -10,8 +10,8 @@ public enum HistogramDisplayMode: String, Codable, CaseIterable, Sendable {
 
     public var displayTitle: String {
         switch self {
-        case .rgbOverlay: return "RGB 叠加直方图"
-        case .luminance: return "亮度直方图"
+        case .rgbOverlay: return CoreL10n.tr("histogram.rgb")
+        case .luminance: return CoreL10n.tr("histogram.luma")
         }
     }
 

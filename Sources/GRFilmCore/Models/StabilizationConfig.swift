@@ -20,9 +20,9 @@ public enum CaptureFormatMode: String, Codable, CaseIterable, Sendable {
 
     public var displayTitle: String {
         switch self {
-        case .heif: return "HEIF 广色域直出（推荐）"
-        case .proRAW: return "Apple ProRAW（12-bit 线性）"
-        case .bayerRAW: return "纯 Bayer RAW（原始底片）"
+        case .heif: return CoreL10n.tr("format.heif")
+        case .proRAW: return CoreL10n.tr("format.proraw")
+        case .bayerRAW: return CoreL10n.tr("format.bayer_raw")
         }
     }
 }
@@ -38,9 +38,9 @@ public enum PhotoQualityMode: String, Codable, CaseIterable, Sendable {
 
     public var displayTitle: String {
         switch self {
-        case .speed: return "高速单帧（低延迟）"
-        case .balanced: return "均衡画质（推荐）"
-        case .quality: return "最高画质（多帧融合）"
+        case .speed: return CoreL10n.tr("quality.speed")
+        case .balanced: return CoreL10n.tr("quality.balanced")
+        case .quality: return CoreL10n.tr("quality.quality")
         }
     }
 
@@ -60,8 +60,8 @@ public enum ViewfinderStabilizationMode: String, Codable, CaseIterable, Sendable
 
     public var displayTitle: String {
         switch self {
-        case .off: return "关闭（1:1 零裁切取景）"
-        case .standard: return "取景画面防抖（轻度裁切）"
+        case .off: return CoreL10n.tr("vf_stab.off")
+        case .standard: return CoreL10n.tr("vf_stab.standard")
         }
     }
 }
@@ -75,16 +75,13 @@ public enum SuperSamplingOutputMode: String, Codable, CaseIterable, Sendable {
 
     public var displayTitle: String {
         switch self {
-        case .supersampled12MP: return "超采 12MP（48MP→12MP 推荐）"
-        case .highResCrop: return "保留高像素裁切（1.5× 21.7MP）"
+        case .supersampled12MP: return CoreL10n.tr("supersample.12mp")
+        case .highResCrop: return CoreL10n.tr("supersample.crop")
         }
     }
 
     public var shortBadge: String {
-        switch self {
-        case .supersampled12MP: return "12MP 超采"
-        case .highResCrop: return "22MP 直裁"
-        }
+        displayTitle
     }
 }
 
@@ -111,9 +108,9 @@ public enum PhotoHDRMode: String, Codable, CaseIterable, Sendable {
 
     public var displayTitle: String {
         switch self {
-        case .off: return "关闭 HDR（标准 SDR）"
-        case .standard: return "标准 HDR（自然高光·推荐）"
-        case .vivid: return "鲜明 HDR（宽广 XDR 高光）"
+        case .off: return CoreL10n.tr("hdr.off")
+        case .standard: return CoreL10n.tr("hdr.standard")
+        case .vivid: return CoreL10n.tr("hdr.vivid")
         }
     }
 
@@ -257,7 +254,7 @@ public struct ZoomSuperSamplingPlan: Equatable, Sendable {
                 softwareCropFactor: 1.0,
                 captureTier: .standard12MP,
                 postProcess: .none,
-                strategyDescription: "1× 原生广角 (12MP)"
+                strategyDescription: CoreL10n.tr("zoom.native_1x")
             )
         }
 
@@ -270,9 +267,10 @@ public struct ZoomSuperSamplingPlan: Equatable, Sendable {
                     softwareCropFactor: zoom,
                     captureTier: .standard12MP,
                     postProcess: .cropAndUpscale(factor: zoom, useMetalFX: supportsMetalFX),
-                    strategyDescription: supportsMetalFX
-                        ? "\(label) Bayer RAW + MetalFX 超分"
-                        : "\(label) Bayer RAW 线性光超分"
+                    strategyDescription: CoreL10n.fmt(
+                        supportsMetalFX ? "zoom.bayer_metalfx" : "zoom.bayer_linear",
+                        label
+                    )
                 )
             } else {
                 return ZoomSuperSamplingPlan(
@@ -281,7 +279,7 @@ public struct ZoomSuperSamplingPlan: Equatable, Sendable {
                     softwareCropFactor: zoom,
                     captureTier: .standard12MP,
                     postProcess: .cropOnly(factor: zoom),
-                    strategyDescription: "\(label) Bayer RAW 中心裁切"
+                    strategyDescription: CoreL10n.fmt("zoom.bayer_crop", label)
                 )
             }
         }
@@ -294,7 +292,7 @@ public struct ZoomSuperSamplingPlan: Equatable, Sendable {
                 softwareCropFactor: 1.0,
                 captureTier: .standard12MP,
                 postProcess: .none,
-                strategyDescription: "\(label) 标准变焦（超采已关）"
+                strategyDescription: CoreL10n.fmt("zoom.standard", label)
             )
         }
 
@@ -311,7 +309,7 @@ public struct ZoomSuperSamplingPlan: Equatable, Sendable {
                     softwareCropFactor: 1.0,
                     captureTier: .standard12MP,
                     postProcess: .none,
-                    strategyDescription: "2× 传感器原生 12MP (1:1)"
+                    strategyDescription: CoreL10n.tr("zoom.native_2x")
                 )
             }
 
@@ -328,8 +326,8 @@ public struct ZoomSuperSamplingPlan: Equatable, Sendable {
                             allowMetalFXFallback: supportsMetalFX
                         ),
                         strategyDescription: abs(zoom - 2.0) < 0.05
-                            ? "2× 48MP 中心无损裁切 (12MP)"
-                            : "\(label) 48MP 中心超分采样"
+                            ? CoreL10n.tr("zoom.48mp_2x_crop")
+                            : CoreL10n.fmt("zoom.48mp_center", label)
                     )
                 } else {
                     return ZoomSuperSamplingPlan(
@@ -338,9 +336,10 @@ public struct ZoomSuperSamplingPlan: Equatable, Sendable {
                         softwareCropFactor: zoom,
                         captureTier: .standard12MP,
                         postProcess: .cropAndUpscale(factor: zoom, useMetalFX: supportsMetalFX),
-                        strategyDescription: supportsMetalFX
-                            ? "\(label) 暗光/高速 MetalFX 超分"
-                            : "\(label) 暗光/高速线性超分"
+                        strategyDescription: CoreL10n.fmt(
+                            supportsMetalFX ? "zoom.lowlight_metalfx" : "zoom.lowlight_linear",
+                            label
+                        )
                     )
                 }
             }
@@ -351,9 +350,10 @@ public struct ZoomSuperSamplingPlan: Equatable, Sendable {
                 softwareCropFactor: zoom,
                 captureTier: .standard12MP,
                 postProcess: .cropAndUpscale(factor: zoom, useMetalFX: supportsMetalFX),
-                strategyDescription: supportsMetalFX
-                    ? "\(label) MetalFX 空间超分 (12MP)"
-                    : "\(label) 线性光 Lanczos 超分"
+                strategyDescription: CoreL10n.fmt(
+                    supportsMetalFX ? "zoom.metalfx" : "zoom.linear",
+                    label
+                )
             )
         }
 
@@ -372,7 +372,7 @@ public struct ZoomSuperSamplingPlan: Equatable, Sendable {
                             targetLongEdge: standard12MPLongEdge,
                             allowMetalFXFallback: supportsMetalFX
                         ),
-                        strategyDescription: "\(label) 48MP→12MP 真超采样"
+                        strategyDescription: CoreL10n.fmt("zoom.48mp_12mp", label)
                     )
                 case .highResCrop:
                     return ZoomSuperSamplingPlan(
@@ -381,7 +381,7 @@ public struct ZoomSuperSamplingPlan: Equatable, Sendable {
                         softwareCropFactor: zoom,
                         captureTier: .full48MP,
                         postProcess: .cropOnly(factor: zoom),
-                        strategyDescription: "\(label) 48MP 高像素裁切 (21.7MP)"
+                        strategyDescription: CoreL10n.fmt("zoom.48mp_highres", label)
                     )
                 }
             } else {
@@ -391,9 +391,10 @@ public struct ZoomSuperSamplingPlan: Equatable, Sendable {
                     softwareCropFactor: zoom,
                     captureTier: .standard12MP,
                     postProcess: .cropAndUpscale(factor: zoom, useMetalFX: supportsMetalFX),
-                    strategyDescription: supportsMetalFX
-                        ? "\(label) 暗光/高速 MetalFX 超分"
-                        : "\(label) 暗光/高速线性超分"
+                    strategyDescription: CoreL10n.fmt(
+                        supportsMetalFX ? "zoom.lowlight_metalfx" : "zoom.lowlight_linear",
+                        label
+                    )
                 )
             }
         }
@@ -404,9 +405,10 @@ public struct ZoomSuperSamplingPlan: Equatable, Sendable {
             softwareCropFactor: zoom,
             captureTier: .standard12MP,
             postProcess: .cropAndUpscale(factor: zoom, useMetalFX: supportsMetalFX),
-            strategyDescription: supportsMetalFX
-                ? "\(label) MetalFX 空间超分 (12MP)"
-                : "\(label) 线性光 Lanczos 超分"
+            strategyDescription: CoreL10n.fmt(
+                supportsMetalFX ? "zoom.metalfx" : "zoom.linear",
+                label
+            )
         )
     }
 }
@@ -496,12 +498,12 @@ public struct CaptureRuntimeTelemetry: Equatable, Sendable {
         supportsMetalFXSuperRes: Bool = false,
         activeColorSpaceDescription: String = "Display P3",
         activePhotoResolutionDescription: String = "--",
-        activeZoomStrategyDescription: String = "1× 原生广角 (12MP)",
+        activeZoomStrategyDescription: String? = nil,
         lastCapturedDimensionsDescription: String = "--",
-        lastPhotoOISStatusDescription: String = "硬件 OIS 自动管理",
-        activeViewfinderStabilizationDescription: String = "关闭（1:1 取景）",
-        locationStatusDescription: String = "等待定位",
-        activeHDRDescription: String = "标准 HDR（自然高光）",
+        lastPhotoOISStatusDescription: String? = nil,
+        activeViewfinderStabilizationDescription: String? = nil,
+        locationStatusDescription: String? = nil,
+        activeHDRDescription: String? = nil,
         lastCapturedHDRDescription: String = "--"
     ) {
         self.supportsProRAW = supportsProRAW
@@ -511,12 +513,12 @@ public struct CaptureRuntimeTelemetry: Equatable, Sendable {
         self.supportsMetalFXSuperRes = supportsMetalFXSuperRes
         self.activeColorSpaceDescription = activeColorSpaceDescription
         self.activePhotoResolutionDescription = activePhotoResolutionDescription
-        self.activeZoomStrategyDescription = activeZoomStrategyDescription
+        self.activeZoomStrategyDescription = activeZoomStrategyDescription ?? CoreL10n.tr("zoom.native_1x")
         self.lastCapturedDimensionsDescription = lastCapturedDimensionsDescription
-        self.lastPhotoOISStatusDescription = lastPhotoOISStatusDescription
-        self.activeViewfinderStabilizationDescription = activeViewfinderStabilizationDescription
-        self.locationStatusDescription = locationStatusDescription
-        self.activeHDRDescription = activeHDRDescription
+        self.lastPhotoOISStatusDescription = lastPhotoOISStatusDescription ?? CoreL10n.tr("telemetry.ois_auto")
+        self.activeViewfinderStabilizationDescription = activeViewfinderStabilizationDescription ?? CoreL10n.tr("vf_stab.off")
+        self.locationStatusDescription = locationStatusDescription ?? CoreL10n.tr("telemetry.locating")
+        self.activeHDRDescription = activeHDRDescription ?? PhotoHDRMode.standard.displayTitle
         self.lastCapturedHDRDescription = lastCapturedHDRDescription
     }
 }
