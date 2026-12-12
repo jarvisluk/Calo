@@ -96,7 +96,7 @@ public struct PhotoGalleryView: View {
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.primary)
                             Text(item.presetNameAtCapture)
-                                .font(.caption2.weight(.medium))
+                                .font(.caption.weight(.medium))
                                 .foregroundStyle(.secondary)
                         }
                     }
@@ -198,6 +198,8 @@ public struct PhotoGalleryView: View {
                                 captureStore: captureStore,
                                 isCurrent: isCurrent
                             )
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
                         .padding(.horizontal, isCurrent ? 5 : 0)

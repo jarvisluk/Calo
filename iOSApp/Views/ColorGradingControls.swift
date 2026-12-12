@@ -10,35 +10,32 @@ public extension Color {
     static let appleElevatedSurface = Color(uiColor: .secondarySystemGroupedBackground)
 }
 
-/// iOS 26+ 原生 Liquid Glass 与 iOS 17–25 原生控件样式统一适配（无手绘假按钮）
+/// 取景画面与样张上方的无玻璃态高对比度暗色承托样式（避免玻璃态在画面上折射/泛白导致文字消失或干扰色彩判断）
 public extension View {
-    @ViewBuilder
-    func nativeGlassButtonStyle() -> some View {
-        if #available(iOS 26.0, *) {
-            self.buttonStyle(.glass)
-        } else {
-            self.buttonStyle(.bordered)
-        }
+    nonisolated func viewfinderScrimSurface<S: InsettableShape>(
+        in shape: S,
+        opacity: Double = 0.68,
+        borderOpacity: Double = 0.16
+    ) -> some View {
+        self
+            .background(Color.black.opacity(opacity), in: shape)
+            .overlay(shape.strokeBorder(Color.white.opacity(borderOpacity), lineWidth: 0.5))
+    }
+}
+
+/// 相机界面统一触控按压反馈样式（保持稳定视图身份，绝不在切换状态时销毁/重建按钮导致文字闪失）
+public struct CameraPressButtonStyle: ButtonStyle {
+    public var pressedScale: CGFloat = 0.94
+
+    public init(pressedScale: CGFloat = 0.94) {
+        self.pressedScale = pressedScale
     }
 
-    @ViewBuilder
-    func nativeGlassProminentButtonStyle() -> some View {
-        if #available(iOS 26.0, *) {
-            self.buttonStyle(.glassProminent)
-        } else {
-            self.buttonStyle(.borderedProminent)
-        }
-    }
-
-    @ViewBuilder
-    func nativeGlassSurface<S: InsettableShape>(in shape: S) -> some View {
-        if #available(iOS 26.0, *) {
-            self.glassEffect(.regular, in: shape)
-        } else {
-            self
-                .background(.ultraThinMaterial, in: shape)
-                .overlay(shape.strokeBorder(.white.opacity(0.14), lineWidth: 0.5))
-        }
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? pressedScale : 1.0)
+            .opacity(configuration.isPressed ? 0.82 : 1.0)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
@@ -54,8 +51,8 @@ public struct AppleCircularDialButton: View {
     let normalizedDelta: Float
     let action: () -> Void
 
-    @ScaledMetric(relativeTo: .callout) private var dialDiameter: CGFloat = 38
-    @ScaledMetric(relativeTo: .caption2) private var minItemWidth: CGFloat = 46
+    @ScaledMetric(relativeTo: .body) private var dialDiameter: CGFloat = 44
+    @ScaledMetric(relativeTo: .caption) private var minItemWidth: CGFloat = 54
 
     public init(
         title: String,
@@ -74,15 +71,16 @@ public struct AppleCircularDialButton: View {
     }
 
     public var body: some View {
-        Button(action: action) {
+        let clampedDial = min(52, max(44, dialDiameter))
+        return Button(action: action) {
             VStack(spacing: 5) {
                 ZStack {
                     Circle()
-                        .fill(isSelected ? Color.white.opacity(0.16) : Color.white.opacity(0.08))
+                        .fill(isSelected ? Color.white.opacity(0.18) : Color.white.opacity(0.09))
 
                     Circle()
                         .strokeBorder(
-                            isSelected ? Color.white.opacity(0.32) : Color.white.opacity(0.14),
+                            isSelected ? Color.white.opacity(0.36) : Color.white.opacity(0.16),
                             lineWidth: 1.25
                         )
 
@@ -92,7 +90,7 @@ public struct AppleCircularDialButton: View {
                         Circle()
                             .trim(from: 0, to: mag)
                             .stroke(
-                                isSelected ? Color.appleCameraYellow : Color.white.opacity(0.90),
+                                isSelected ? Color.appleCameraYellow : Color.white.opacity(0.92),
                                 style: StrokeStyle(lineWidth: 2.0, lineCap: .round)
                             )
                             .rotationEffect(.degrees(-90))
@@ -101,30 +99,30 @@ public struct AppleCircularDialButton: View {
                     }
 
                     Image(systemName: symbol)
-                        .font(.callout.weight(isSelected ? .semibold : .regular))
+                        .font(.body.weight(isSelected ? .semibold : .regular))
                         .symbolRenderingMode(.hierarchical)
                         .foregroundStyle(
                             isSelected
                                 ? Color.appleCameraYellow
-                                : (isModified ? Color.white : Color.white.opacity(0.72))
+                                : (isModified ? Color.white : Color.white.opacity(0.78))
                         )
                 }
-                .frame(width: dialDiameter, height: dialDiameter)
+                .frame(width: clampedDial, height: clampedDial)
 
                 Text(title)
-                    .font(.caption2.weight(isSelected ? .semibold : .regular))
+                    .font(.caption.weight(isSelected ? .semibold : .medium))
                     .foregroundStyle(
                         isSelected
                             ? Color.appleCameraYellow
-                            : (isModified ? Color.white.opacity(0.92) : Color.white.opacity(0.58))
+                            : (isModified ? Color.white.opacity(0.94) : Color.white.opacity(0.72))
                     )
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
             }
-            .frame(minWidth: minItemWidth)
+            .frame(minWidth: minItemWidth, minHeight: 62)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(CameraPressButtonStyle(pressedScale: 0.94))
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
@@ -137,8 +135,8 @@ public struct PrecisionRulerSlider: View {
     let accentGradient: [Color]
     var onDoubleTapReset: (() -> Void)? = nil
 
-    @ScaledMetric(relativeTo: .body) private var sliderHeight: CGFloat = 34
-    @ScaledMetric(relativeTo: .body) private var needleHeight: CGFloat = 22
+    @ScaledMetric(relativeTo: .body) private var sliderHeight: CGFloat = 44
+    @ScaledMetric(relativeTo: .body) private var needleHeight: CGFloat = 24
 
     @State private var lastNotchIndex: Int?
     @State private var snappedToBaseline: Bool = false
@@ -450,38 +448,38 @@ public struct WhiteBalanceMatrixPad: View {
 
                 VStack {
                     Text("G")
-                        .font(.caption2.weight(.semibold))
+                        .font(.caption.weight(.semibold))
                         .fontDesign(.rounded)
-                        .foregroundStyle(.white.opacity(0.48))
+                        .foregroundStyle(.white.opacity(0.66))
                     Spacer()
                     Text("M")
-                        .font(.caption2.weight(.semibold))
+                        .font(.caption.weight(.semibold))
                         .fontDesign(.rounded)
-                        .foregroundStyle(.white.opacity(0.48))
+                        .foregroundStyle(.white.opacity(0.66))
                 }
                 .padding(.vertical, 6)
                 .allowsHitTesting(false)
 
                 HStack {
                     Text("B")
-                        .font(.caption2.weight(.semibold))
+                        .font(.caption.weight(.semibold))
                         .fontDesign(.rounded)
-                        .foregroundStyle(.white.opacity(0.48))
+                        .foregroundStyle(.white.opacity(0.66))
                     Spacer()
                     Text("A")
-                        .font(.caption2.weight(.semibold))
+                        .font(.caption.weight(.semibold))
                         .fontDesign(.rounded)
-                        .foregroundStyle(.white.opacity(0.48))
+                        .foregroundStyle(.white.opacity(0.66))
                 }
                 .padding(.horizontal, 9)
                 .allowsHitTesting(false)
 
                 ZStack {
                     Circle()
-                        .fill(.ultraThinMaterial)
+                        .fill(Color(white: 0.08, opacity: 0.88))
                         .frame(width: clampedPuck, height: clampedPuck)
                     Circle()
-                        .strokeBorder(isAutoIndicator ? Color.white.opacity(0.85) : Color.appleCameraYellow, lineWidth: 2.0)
+                        .strokeBorder(isAutoIndicator ? Color.white.opacity(0.88) : Color.appleCameraYellow, lineWidth: 2.0)
                         .frame(width: clampedPuck, height: clampedPuck)
                     Circle()
                         .fill(isAutoIndicator ? Color.white : Color.appleCameraYellow)
@@ -716,10 +714,10 @@ public struct ColorGradingWheel: View {
 
                 ZStack {
                     Circle()
-                        .fill(.ultraThinMaterial)
+                        .fill(Color(white: 0.08, opacity: 0.88))
                         .frame(width: clampedKnob, height: clampedKnob)
                     Circle()
-                        .strokeBorder(isNeutral ? Color.white.opacity(0.82) : Color.appleCameraYellow, lineWidth: 1.8)
+                        .strokeBorder(isNeutral ? Color.white.opacity(0.88) : Color.appleCameraYellow, lineWidth: 1.8)
                         .frame(width: clampedKnob, height: clampedKnob)
                     Circle()
                         .fill(isNeutral ? Color.white : Color.appleCameraYellow)
@@ -806,15 +804,15 @@ public struct ColorGradingWheel: View {
                 pendingSingleTapTask = nil
             }
 
-            VStack(spacing: 1) {
+            VStack(spacing: 2) {
                 Text(title)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.white.opacity(0.88))
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.92))
                 Text(SplitToneWheelMapper.describe(tint: rgbTint))
-                    .font(.caption2.weight(.medium))
+                    .font(.caption.weight(.medium))
                     .fontDesign(.rounded)
                     .monospacedDigit()
-                    .foregroundStyle(isNeutral ? Color.white.opacity(0.45) : Color.appleCameraYellow)
+                    .foregroundStyle(isNeutral ? Color.white.opacity(0.68) : Color.appleCameraYellow)
             }
         }
     }
@@ -866,7 +864,7 @@ public struct ContinuousZoomRuler: View {
     let onZoomChange: (CGFloat, Bool) -> Void
     var onInteractionChanged: ((Bool) -> Void)? = nil
 
-    @ScaledMetric(relativeTo: .body) private var rulerHeight: CGFloat = 34
+    @ScaledMetric(relativeTo: .body) private var rulerHeight: CGFloat = 44
 
     @State private var lastTickBucket: Int?
     @State private var lastDetentAnchor: CGFloat?
@@ -917,19 +915,23 @@ public struct ContinuousZoomRuler: View {
         let focalMM = Int((zoomFactor * 26.0).rounded())
         let visibleAnchors = anchors.filter { $0.zoom >= minZoom - 0.01 && $0.zoom <= maxZoom + 0.01 }
 
-        VStack(spacing: 5) {
-            HStack(spacing: 6) {
+        VStack(spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(ZoomSuperSamplingPlan.formatZoomLabel(zoomFactor))
-                    .font(.caption.weight(.semibold))
+                    .font(.headline.weight(.bold))
                     .fontDesign(.rounded)
                     .monospacedDigit()
                     .foregroundStyle(Color.appleCameraYellow)
+                    .lineLimit(1)
+                    .fixedSize()
 
                 Text("\(focalMM)mm")
-                    .font(.caption2.weight(.medium))
+                    .font(.footnote.weight(.semibold))
                     .fontDesign(.rounded)
                     .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.68))
+                    .foregroundStyle(.white.opacity(0.78))
+                    .lineLimit(1)
+                    .fixedSize()
             }
 
             GeometryReader { geo in

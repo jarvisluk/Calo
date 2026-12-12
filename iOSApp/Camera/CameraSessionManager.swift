@@ -575,7 +575,7 @@ public final class CameraSessionManager: NSObject {
 
         Task { @MainActor [weak self] in
             guard let self else { return }
-            if animated {
+            if animated, abs(self.currentZoomFactor - effectiveLogicalZoom) > 0.005 {
                 self.currentZoomFactor = effectiveLogicalZoom
             }
             self.telemetry.activeZoomStrategyDescription = strategyDesc

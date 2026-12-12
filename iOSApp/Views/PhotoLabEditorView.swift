@@ -286,33 +286,34 @@ public struct PhotoLabEditorView: View {
                 HStack {
                     if isPressingOriginal {
                         Text("原片")
-                            .font(.caption.weight(.semibold))
+                            .font(.footnote.weight(.semibold))
                             .foregroundStyle(.white)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 4.5)
-                            .nativeGlassSurface(in: Capsule())
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .viewfinderScrimSurface(in: Capsule(), opacity: 0.76)
                     } else if let savedTitle = savedBannerTitle {
                         Label(savedTitle, systemImage: "checkmark.circle.fill")
-                            .font(.caption.weight(.semibold))
+                            .font(.footnote.weight(.semibold))
                             .foregroundStyle(.green)
                             .padding(.horizontal, 12)
-                            .padding(.vertical, 5)
-                            .nativeGlassSurface(in: Capsule())
+                            .padding(.vertical, 6)
+                            .viewfinderScrimSurface(in: Capsule(), opacity: 0.80)
                             .transition(.move(edge: .top).combined(with: .opacity))
                     }
                     Spacer()
 
                     PhotosPicker(selection: $pickedPhotoItem, matching: .images) {
                         Image(systemName: "photo.badge.arrow.down")
-                            .font(.callout.weight(.medium))
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 38, height: 38)
+                            .viewfinderScrimSurface(in: Circle(), opacity: 0.72)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
-                    .nativeGlassButtonStyle()
-                    .buttonBorderShape(.circle)
-                    .controlSize(.small)
-                    .tint(.white)
                     .accessibilityLabel("更换参考照片")
                 }
-                .padding(12)
+                .padding(10)
                 Spacer()
             }
         }
@@ -395,7 +396,7 @@ public struct PhotoLabEditorView: View {
         Section("饱和度与色彩密度") {
             Toggle(isOn: $workingRecipe.isMonochrome) {
                 Label("黑白模式", systemImage: "circle.grid.cross.left.filled")
-                    .font(.subheadline)
+                    .font(.body)
             }
             .tint(.appleCameraYellow)
 
@@ -489,28 +490,35 @@ public struct PhotoLabEditorView: View {
         return Group {
             Section {
                 VStack(spacing: 10) {
-                    HStack {
+                    HStack(spacing: 8) {
                         Label("2D 白平衡矩阵", systemImage: "square.grid.3x3")
-                            .font(.subheadline.weight(.medium))
+                            .font(.callout.weight(.semibold))
                             .foregroundStyle(.primary)
                         Spacer()
                         Text(String(format: "A/B %+.0f · G/M %+.0f",
                                     workingRecipe.wbTemperatureShift * 100.0,
                                     workingRecipe.wbTintShift * 100.0))
-                            .font(.caption.monospacedDigit().weight(.medium))
+                            .font(.subheadline.monospacedDigit().weight(.medium))
                             .foregroundStyle(isWBModified ? Color.appleCameraYellow : .secondary)
 
                         if isWBModified {
-                            Button("复位") {
+                            Button {
                                 Haptics.detent()
                                 withAnimation(.snappy(duration: 0.18)) {
                                     workingRecipe.wbTemperatureShift = 0.0
                                     workingRecipe.wbTintShift = 0.0
                                 }
+                            } label: {
+                                Text("复位")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(Color.appleCameraYellow)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(Color.appleCameraYellow.opacity(0.16), in: Capsule())
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
-                            .buttonStyle(.borderless)
-                            .font(.caption.weight(.semibold))
-                            .tint(.appleCameraYellow)
+                            .buttonStyle(CameraPressButtonStyle(pressedScale: 0.94))
                         }
                     }
 
@@ -537,17 +545,24 @@ public struct PhotoLabEditorView: View {
                     if isSplitModified {
                         HStack {
                             Spacer()
-                            Button("复位色调分离") {
+                            Button {
                                 Haptics.detent()
                                 withAnimation(.snappy(duration: 0.18)) {
                                     workingRecipe.shadowTint = .zero
                                     workingRecipe.highlightTint = .zero
                                     workingRecipe.splitBalance = 0.50
                                 }
+                            } label: {
+                                Text("复位色调分离")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(Color.appleCameraYellow)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 6)
+                                    .background(Color.appleCameraYellow.opacity(0.16), in: Capsule())
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
-                            .buttonStyle(.borderless)
-                            .font(.caption.weight(.semibold))
-                            .tint(.appleCameraYellow)
+                            .buttonStyle(CameraPressButtonStyle(pressedScale: 0.94))
                         }
                     }
 
@@ -628,18 +643,18 @@ public struct PhotoLabEditorView: View {
                         presetStore.activePresetID = userPreset.id
                     } label: {
                         HStack {
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: 3) {
                                 Text(userPreset.name)
-                                    .font(.subheadline.weight(presetStore.activePresetID == userPreset.id ? .semibold : .regular))
+                                    .font(.body.weight(presetStore.activePresetID == userPreset.id ? .semibold : .regular))
                                     .foregroundStyle(presetStore.activePresetID == userPreset.id ? Color.appleCameraYellow : .primary)
                                 Text(userPreset.updatedAt.formatted(date: .abbreviated, time: .shortened))
-                                    .font(.caption)
+                                    .font(.footnote)
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
                             if presetStore.activePresetID == userPreset.id {
                                 Image(systemName: "checkmark")
-                                    .font(.subheadline.weight(.semibold))
+                                    .font(.body.weight(.semibold))
                                     .foregroundStyle(Color.appleCameraYellow)
                             }
                         }
@@ -877,19 +892,19 @@ private struct HIGSliderRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Image(systemName: symbol)
-                    .font(.subheadline)
+                    .font(.callout)
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(isModified ? Color.appleCameraYellow : .secondary)
                     .frame(width: symbolWidth)
 
                 Text(title)
-                    .font(.subheadline)
+                    .font(.callout)
                     .foregroundStyle(.primary)
 
                 Spacer()
 
                 Text(String(format: format, value))
-                    .font(.caption.monospacedDigit().weight(isModified ? .semibold : .regular))
+                    .font(.subheadline.monospacedDigit().weight(isModified ? .semibold : .regular))
                     .foregroundStyle(isModified ? Color.appleCameraYellow : .secondary)
                     .fixedSize()
             }

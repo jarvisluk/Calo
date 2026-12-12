@@ -95,24 +95,24 @@ public struct PresetPickerSheet: View {
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: "slider.horizontal.3")
-                                .font(.body.weight(.medium))
+                                .font(.title3.weight(.medium))
                                 .symbolRenderingMode(.hierarchical)
                                 .foregroundStyle(Color.appleCameraYellow)
                                 .frame(width: leadingSlotWidth)
 
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: 3) {
                                 Text("以样张制作自定义预设")
-                                    .font(.subheadline.weight(.medium))
+                                    .font(.body.weight(.medium))
                                     .foregroundStyle(.primary)
                                 Text("从相册或样张精调三原色、质感与导出 .cube")
-                                    .font(.caption)
+                                    .font(.footnote)
                                     .foregroundStyle(.secondary)
                             }
 
                             Spacer()
 
                             Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold))
+                                .font(.footnote.weight(.semibold))
                                 .foregroundStyle(.tertiary)
                         }
                     }
@@ -145,7 +145,8 @@ public struct PresetPickerSheet: View {
                 .font(.subheadline.weight(.semibold))
                 .frame(maxWidth: .infinity)
         }
-        .nativeGlassProminentButtonStyle()
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
         .tint(.appleCameraYellow)
         .foregroundStyle(.black)
     }
@@ -158,7 +159,8 @@ public struct PresetPickerSheet: View {
             Text("复位微调")
                 .font(.subheadline.weight(.medium))
         }
-        .nativeGlassButtonStyle()
+        .buttonStyle(.bordered)
+        .controlSize(.large)
         .tint(.white)
     }
 
@@ -170,15 +172,15 @@ public struct PresetPickerSheet: View {
         } label: {
             HStack(spacing: 12) {
                 Image(systemName: "circle.slash")
-                    .font(.body.weight(.medium))
+                    .font(.title3.weight(.medium))
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(isSelected ? Color.appleCameraYellow : .secondary)
                     .frame(width: leadingSlotWidth)
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text("无预设（标准原色）")
-                            .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                            .font(.body.weight(isSelected ? .semibold : .regular))
                             .foregroundStyle(isSelected ? Color.appleCameraYellow : .primary)
 
                         if isSelected && presetStore.hasLiveRecipeModifications {
@@ -187,7 +189,7 @@ public struct PresetPickerSheet: View {
                     }
 
                     Text("不套用模板，还原 Display P3 传感器本色")
-                        .font(.caption)
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
@@ -196,10 +198,11 @@ public struct PresetPickerSheet: View {
 
                 if isSelected {
                     Image(systemName: "checkmark")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.body.weight(.semibold))
                         .foregroundStyle(Color.appleCameraYellow)
                 }
             }
+            .padding(.vertical, 2)
         }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
@@ -213,10 +216,10 @@ public struct PresetPickerSheet: View {
             HStack(spacing: 12) {
                 PresetSwatchDots(recipe: preset.recipe)
 
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(preset.name)
-                            .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                            .font(.body.weight(isSelected ? .semibold : .regular))
                             .foregroundStyle(isSelected ? Color.appleCameraYellow : .primary)
 
                         if isSelected && presetStore.hasLiveRecipeModifications {
@@ -226,7 +229,7 @@ public struct PresetPickerSheet: View {
 
                     if !preset.subtitle.isEmpty {
                         Text(preset.subtitle)
-                            .font(.caption)
+                            .font(.footnote)
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                     }
@@ -236,10 +239,11 @@ public struct PresetPickerSheet: View {
 
                 if isSelected {
                     Image(systemName: "checkmark")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.body.weight(.semibold))
                         .foregroundStyle(Color.appleCameraYellow)
                 }
             }
+            .padding(.vertical, 2)
         }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
