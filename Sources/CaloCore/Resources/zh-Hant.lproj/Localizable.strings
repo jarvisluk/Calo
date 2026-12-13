@@ -69,7 +69,6 @@
 "preset.neutral.subtitle" = "標準 Display P3 原色";
 "preset.apple_natural.subtitle" = "蘋果原彩自然 · 系統局部影調與真實膚色";
 "preset.apple_auto_enhance.subtitle" = "蘋果智慧最佳化 · 系統自適應影調與平衡";
-"preset.apple_rich_contrast.subtitle" = "蘋果高反差自然 · 系統深度暗部與通透層次";
 "preset.apple_neutral_mono.subtitle" = "蘋果純淨黑白 · 系統中性灰階與自然立體感";
 "preset.ricoh_positive.subtitle" = "Ricoh 正片 · 通透高密度";
 "preset.ricoh_negative.subtitle" = "Ricoh 負片 · 柔和微暖";
@@ -90,9 +89,6 @@
 "pipeline.apple_auto_enhance.name" = "Apple 系統智慧最佳化";
 "pipeline.apple_auto_enhance.badge" = "Apple · Auto Fusion";
 "pipeline.apple_auto_enhance.desc" = "可調強度 Deep Fusion + Core Image autoAdjustmentFilters 場景自適應影調與平衡";
-"pipeline.apple_rich_contrast.name" = "Apple 原生高反差";
-"pipeline.apple_rich_contrast.badge" = "Apple · Contrast Fusion";
-"pipeline.apple_rich_contrast.desc" = "可調強度 Deep Fusion + 五點 CIToneCurve 深度反差與局部高光保護，無色偏";
 "pipeline.apple_neutral_mono.name" = "Apple 純淨單色";
 "pipeline.apple_neutral_mono.badge" = "Apple · Mono Fusion";
 "pipeline.apple_neutral_mono.desc" = "可調強度 Deep Fusion 局部層次 + Apple 原生 CIPhotoEffectMono 中性灰階";

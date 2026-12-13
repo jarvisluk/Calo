@@ -12,7 +12,6 @@ public enum BuiltinPresets {
     public static let kodakKodachrome64ID = UUID(uuidString: "10000000-0000-0000-0000-000000000007")!
     public static let appleNaturalID = UUID(uuidString: "10000000-0000-0000-0000-000000000008")!
     public static let appleAutoEnhanceID = UUID(uuidString: "10000000-0000-0000-0000-000000000009")!
-    public static let appleRichContrastID = UUID(uuidString: "10000000-0000-0000-0000-00000000000A")!
     public static let appleNeutralMonoID = UUID(uuidString: "10000000-0000-0000-0000-00000000000B")!
 
     public static var neutral: FilmPreset {
@@ -45,17 +44,6 @@ public enum BuiltinPresets {
             inspiration: .apple,
             isBuiltIn: true,
             recipe: FilmRecipe(pipeline: .appleAutoEnhance, appleFusionStrength: 0.70)
-        )
-    }
-
-    public static var appleRichContrast: FilmPreset {
-        FilmPreset(
-            id: appleRichContrastID,
-            name: "Apple Contrast",
-            subtitle: CoreL10n.tr("preset.apple_rich_contrast.subtitle"),
-            inspiration: .apple,
-            isBuiltIn: true,
-            recipe: FilmRecipe(pipeline: .appleRichContrast, appleFusionStrength: 0.65)
         )
     }
 
@@ -311,7 +299,6 @@ public enum BuiltinPresets {
         [
             appleNatural,
             appleAutoEnhance,
-            appleRichContrast,
             appleNeutralMono
         ]
     }

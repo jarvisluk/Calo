@@ -4,7 +4,6 @@ public enum FilmColorPipeline: String, Codable, CaseIterable, Identifiable, Send
     case standard = "standard"
     case appleNatural = "apple_natural"
     case appleAutoEnhance = "apple_auto_enhance"
-    case appleRichContrast = "apple_rich_contrast"
     case appleNeutralMono = "apple_neutral_mono"
     case ricohPositive = "ricoh_positive_isp"
     case ricohNegative = "ricoh_negative_isp"
@@ -16,12 +15,27 @@ public enum FilmColorPipeline: String, Codable, CaseIterable, Identifiable, Send
 
     public var id: String { rawValue }
 
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let raw = try container.decode(String.self)
+        if raw == "apple_rich_contrast" {
+            self = .appleNatural
+            return
+        }
+        guard let decoded = FilmColorPipeline(rawValue: raw) else {
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Unknown FilmColorPipeline: \(raw)"
+            )
+        }
+        self = decoded
+    }
+
     public var asciiIdentifier: String {
         switch self {
         case .standard:            return "Standard-DisplayP3-OKLab"
         case .appleNatural:        return "Apple-CoreImage-Natural"
         case .appleAutoEnhance:    return "Apple-CoreImage-AutoEnhance"
-        case .appleRichContrast:   return "Apple-CoreImage-RichContrast"
         case .appleNeutralMono:    return "Apple-CoreImage-NeutralMono"
         case .ricohPositive:       return "Ricoh-GR-Positive-ISP"
         case .ricohNegative:       return "Ricoh-GR-Negative-ISP"
@@ -38,7 +52,6 @@ public enum FilmColorPipeline: String, Codable, CaseIterable, Identifiable, Send
         case .standard:            return CoreL10n.tr("pipeline.standard.name")
         case .appleNatural:        return CoreL10n.tr("pipeline.apple_natural.name")
         case .appleAutoEnhance:    return CoreL10n.tr("pipeline.apple_auto_enhance.name")
-        case .appleRichContrast:   return CoreL10n.tr("pipeline.apple_rich_contrast.name")
         case .appleNeutralMono:    return CoreL10n.tr("pipeline.apple_neutral_mono.name")
         case .ricohPositive:       return CoreL10n.tr("pipeline.ricoh_positive.name")
         case .ricohNegative:       return CoreL10n.tr("pipeline.ricoh_negative.name")
@@ -55,7 +68,6 @@ public enum FilmColorPipeline: String, Codable, CaseIterable, Identifiable, Send
         case .standard:            return CoreL10n.tr("pipeline.standard.badge")
         case .appleNatural:        return CoreL10n.tr("pipeline.apple_natural.badge")
         case .appleAutoEnhance:    return CoreL10n.tr("pipeline.apple_auto_enhance.badge")
-        case .appleRichContrast:   return CoreL10n.tr("pipeline.apple_rich_contrast.badge")
         case .appleNeutralMono:    return CoreL10n.tr("pipeline.apple_neutral_mono.badge")
         case .ricohPositive:       return CoreL10n.tr("pipeline.ricoh_positive.badge")
         case .ricohNegative:       return CoreL10n.tr("pipeline.ricoh_negative.badge")
@@ -72,7 +84,6 @@ public enum FilmColorPipeline: String, Codable, CaseIterable, Identifiable, Send
         case .standard:            return CoreL10n.tr("pipeline.standard.desc")
         case .appleNatural:        return CoreL10n.tr("pipeline.apple_natural.desc")
         case .appleAutoEnhance:    return CoreL10n.tr("pipeline.apple_auto_enhance.desc")
-        case .appleRichContrast:   return CoreL10n.tr("pipeline.apple_rich_contrast.desc")
         case .appleNeutralMono:    return CoreL10n.tr("pipeline.apple_neutral_mono.desc")
         case .ricohPositive:       return CoreL10n.tr("pipeline.ricoh_positive.desc")
         case .ricohNegative:       return CoreL10n.tr("pipeline.ricoh_negative.desc")
@@ -86,7 +97,7 @@ public enum FilmColorPipeline: String, Codable, CaseIterable, Identifiable, Send
 
     public var isAppleNative: Bool {
         switch self {
-        case .appleNatural, .appleAutoEnhance, .appleRichContrast, .appleNeutralMono:
+        case .appleNatural, .appleAutoEnhance, .appleNeutralMono:
             return true
         case .standard, .ricohPositive, .ricohNegative, .ricohHiBW,
              .fujiClassicChrome, .fujiClassicNeg, .kodakPortraRA4, .kodakKodachromeK14:
@@ -106,7 +117,7 @@ public enum FilmColorPipeline: String, Codable, CaseIterable, Identifiable, Send
         switch self {
         case .kodakPortraRA4, .kodakKodachromeK14, .fujiClassicNeg:
             return true
-        case .standard, .appleNatural, .appleAutoEnhance, .appleRichContrast, .appleNeutralMono,
+        case .standard, .appleNatural, .appleAutoEnhance, .appleNeutralMono,
              .ricohPositive, .ricohNegative, .ricohHiBW, .fujiClassicChrome:
             return false
         }

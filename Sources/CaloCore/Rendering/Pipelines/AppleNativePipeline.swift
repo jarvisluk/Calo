@@ -131,11 +131,6 @@ internal enum AppleNativePipeline {
         ys: [0.00, 0.138, 0.278, 0.568, 0.812, 0.934, 1.00]
     )
 
-    private static let richContrastToneSpline = MonotoneCubicSpline(
-        xs: [0.00, 0.25, 0.50, 0.75, 1.00],
-        ys: [0.00, 0.195, 0.492, 0.788, 1.00]
-    )
-
     private static let neutralMonoToneSpline = MonotoneCubicSpline(
         xs: [0.00, 0.18, 0.50, 0.85, 1.00],
         ys: [0.008, 0.145, 0.515, 0.898, 0.992]
@@ -207,30 +202,6 @@ internal enum AppleNativePipeline {
             }
             if applySpatialAlgorithms && !proRAWPreFused {
                 out = applySharpenLuminance(to: out, extent: extent, sharpness: 0.20 * s, radius: 1.4)
-            }
-            return out.cropped(to: extent)
-
-        case .appleRichContrast:
-            guard s > 1e-4 else { return safeSDR }
-            let sc = CGFloat(s)
-            var out = applyToneCurve(
-                to: safeSDR,
-                p0: CGPoint(x: 0.0, y: 0.0),
-                p1: CGPoint(x: 0.25, y: 0.25 + (0.195 - 0.25) * sc),
-                p2: CGPoint(x: 0.50, y: 0.50 + (0.492 - 0.50) * sc),
-                p3: CGPoint(x: 0.75, y: 0.75 + (0.788 - 0.75) * sc),
-                p4: CGPoint(x: 1.0, y: 1.0)
-            )
-            if applySpatialAlgorithms && effSpatial > 1e-4 {
-                out = applyHighlightShadow(
-                    to: out,
-                    shadowAmount: 0.10 * effSpatial,
-                    highlightAmount: 1.0 - 0.15 * effSpatial
-                )
-            }
-            out = applyVibrance(to: out, amount: 0.24 * s)
-            if applySpatialAlgorithms && !proRAWPreFused {
-                out = applySharpenLuminance(to: out, extent: extent, sharpness: 0.34 * s, radius: 1.5)
             }
             return out.cropped(to: extent)
 
@@ -349,9 +320,6 @@ internal enum AppleNativePipeline {
         case .appleAutoEnhance:
             toneSpline = autoEnhanceReferenceSpline
             vibranceBase = 0.22
-        case .appleRichContrast:
-            toneSpline = richContrastToneSpline
-            vibranceBase = 0.24
         default:
             toneSpline = naturalToneSpline
             vibranceBase = 0.0

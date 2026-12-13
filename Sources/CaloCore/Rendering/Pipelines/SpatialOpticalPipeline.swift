@@ -54,7 +54,7 @@ internal enum SpatialOpticalPipeline {
     ) -> CIImage {
         let params: (radiusFraction: CGFloat, minRadius: Float, intensity: Float)? = {
             switch pipeline {
-            case .standard, .appleNatural, .appleAutoEnhance, .appleRichContrast, .appleNeutralMono,
+            case .standard, .appleNatural, .appleAutoEnhance, .appleNeutralMono,
                  .ricohNegative, .kodakPortraRA4:
                 return nil
             case .ricohPositive:
@@ -162,7 +162,7 @@ internal enum SpatialOpticalPipeline {
                 strength: CGFloat(effectiveAmount) * 0.24
             )
 
-        case .standard, .appleNatural, .appleAutoEnhance, .appleRichContrast, .appleNeutralMono,
+        case .standard, .appleNatural, .appleAutoEnhance, .appleNeutralMono,
              .ricohPositive, .ricohHiBW, .fujiClassicChrome, .fujiClassicNeg:
             guard userAmount > 0.005 else { return input }
             let baseR = max(0.004, min(0.04, recipe.halationRadius)) * 0.55
@@ -309,7 +309,7 @@ internal enum SpatialOpticalPipeline {
             )
             return out
 
-        case .standard, .appleNatural, .appleAutoEnhance, .appleRichContrast, .appleNeutralMono,
+        case .standard, .appleNatural, .appleAutoEnhance, .appleNeutralMono,
              .ricohPositive, .ricohNegative:
             let blurR: Float = (pipeline == .ricohNegative) ? 0.35 : 0.0
             return blendGrainLayer(
@@ -385,7 +385,7 @@ internal enum SpatialOpticalPipeline {
             case .fujiClassicNeg:      return (1.16, 1.62)
             case .kodakPortraRA4:      return (1.05, 1.80)
             case .kodakKodachromeK14:  return (1.12, 1.72)
-            case .appleNatural, .appleAutoEnhance, .appleRichContrast, .appleNeutralMono:
+            case .appleNatural, .appleAutoEnhance, .appleNeutralMono:
                 return (1.10, 1.70)
             case .standard:            return (1.15, 1.65)
             }

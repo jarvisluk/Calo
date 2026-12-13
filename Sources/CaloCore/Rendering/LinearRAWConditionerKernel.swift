@@ -71,12 +71,6 @@ public struct RAWDecodeProfile: Equatable, Sendable {
                     exposure = 0.0
                     sharpnessAmount = 0.20 * fusion
                     detailAmount = 0.65 * fusion
-                case .appleRichContrast:
-                    boostAmount = 0.35 + 0.65 * fusion
-                    localToneMapAmount = 0.78 * fusion
-                    exposure = 0.0
-                    sharpnessAmount = 0.30 * fusion
-                    detailAmount = 0.80 * fusion
                 case .appleNeutralMono:
                     boostAmount = 0.35 + 0.65 * fusion
                     localToneMapAmount = 0.88 * fusion
@@ -92,7 +86,7 @@ public struct RAWDecodeProfile: Equatable, Sendable {
                 }
             } else {
                 switch pipeline {
-                case .appleNatural, .appleRichContrast, .appleNeutralMono:
+                case .appleNatural, .appleNeutralMono:
                     boostAmount = 0.30 + 0.65 * fusion
                     exposure = 0.0
                     sharpnessAmount = 0.0

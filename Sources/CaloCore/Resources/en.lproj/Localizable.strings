@@ -69,7 +69,6 @@
 "preset.neutral.subtitle" = "Standard Display P3 colors";
 "preset.apple_natural.subtitle" = "Native local tone mapping & true-to-life skin";
 "preset.apple_auto_enhance.subtitle" = "System adaptive histogram & tone balance";
-"preset.apple_rich_contrast.subtitle" = "Crisp natural depth & neutral color fidelity";
 "preset.apple_neutral_mono.subtitle" = "Clean neutral monochrome & local tonal depth";
 "preset.ricoh_positive.subtitle" = "Crisp high-density reversal film";
 "preset.ricoh_negative.subtitle" = "Soft latitude & warm paper tone";
@@ -90,9 +89,6 @@
 "pipeline.apple_auto_enhance.name" = "Apple Auto Enhance";
 "pipeline.apple_auto_enhance.badge" = "Apple · Auto Fusion";
 "pipeline.apple_auto_enhance.desc" = "Adjustable Deep Fusion + Core Image autoAdjustmentFilters scene-adaptive tone balance";
-"pipeline.apple_rich_contrast.name" = "Apple Rich Contrast";
-"pipeline.apple_rich_contrast.badge" = "Apple · Contrast Fusion";
-"pipeline.apple_rich_contrast.desc" = "Adjustable Deep Fusion + 5-point CIToneCurve depth & local highlight guard with zero tint";
 "pipeline.apple_neutral_mono.name" = "Apple Neutral Mono";
 "pipeline.apple_neutral_mono.badge" = "Apple · Mono Fusion";
 "pipeline.apple_neutral_mono.desc" = "Adjustable Deep Fusion local depth + native CIPhotoEffectMono neutral grayscale";

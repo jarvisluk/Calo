@@ -1834,19 +1834,15 @@ struct CaloCoreTests {
         let vividRedCG = try makeSolidP3CG(0.86, 0.20, 0.18)
 
         let natDark = sampleRGBA(of: try #require(pipeline.renderGradedCGImage(from: darkGrayCG, recipe: BuiltinPresets.appleNatural.recipe)), x: 16, y: 16)
-        let conDark = sampleRGBA(of: try #require(pipeline.renderGradedCGImage(from: darkGrayCG, recipe: BuiltinPresets.appleRichContrast.recipe)), x: 16, y: 16)
         let natMid = sampleRGBA(of: try #require(pipeline.renderGradedCGImage(from: midGrayCG, recipe: BuiltinPresets.appleNatural.recipe)), x: 16, y: 16)
-        let conMid = sampleRGBA(of: try #require(pipeline.renderGradedCGImage(from: midGrayCG, recipe: BuiltinPresets.appleRichContrast.recipe)), x: 16, y: 16)
         let natWhite = sampleRGBA(of: try #require(pipeline.renderGradedCGImage(from: whiteCG, recipe: BuiltinPresets.appleNatural.recipe)), x: 16, y: 16)
-        let conWhite = sampleRGBA(of: try #require(pipeline.renderGradedCGImage(from: whiteCG, recipe: BuiltinPresets.appleRichContrast.recipe)), x: 16, y: 16)
 
-        for px in [natDark, conDark, natMid, conMid, natWhite, conWhite] {
+        for px in [natDark, natMid, natWhite] {
             let spread = max(abs(Int(px.r) - Int(px.g)), abs(Int(px.g) - Int(px.b)))
             #expect(spread <= 1, "Apple 去风格化管线中性灰不应产生色偏: \(px)")
         }
         #expect(Int(natDark.g) > 46, "Apple Natural 应温和提亮暗部细节: \(natDark)")
-        #expect(Int(conDark.g) < Int(natDark.g) - 6, "Apple Contrast 暗部应比 Apple Natural 更深邃: \(conDark) vs \(natDark)")
-        #expect(natWhite.g >= 253 && conWhite.g >= 253, "Apple 管线应保持纯净亮白")
+        #expect(natWhite.g >= 253, "Apple 管线应保持纯净亮白")
 
         var monoWithSpatial = BuiltinPresets.appleNeutralMono.recipe
         monoWithSpatial.halationAmount = 0.50
@@ -1945,6 +1941,10 @@ struct CaloCoreTests {
         let legacyAppleJSON = #"{"pipeline":"apple_natural"}"#.data(using: .utf8)!
         let decodedLegacyApple = try JSONDecoder().decode(FilmRecipe.self, from: legacyAppleJSON)
         #expect(abs(decodedLegacyApple.appleFusionStrength - 0.65) < 1e-5)
+
+        let retiredContrastJSON = #"{"pipeline":"apple_rich_contrast"}"#.data(using: .utf8)!
+        let decodedRetiredContrast = try JSONDecoder().decode(FilmRecipe.self, from: retiredContrastJSON)
+        #expect(decodedRetiredContrast.pipeline == .appleNatural)
 
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("CaloAppleTest_\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
