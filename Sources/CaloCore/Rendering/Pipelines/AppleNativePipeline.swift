@@ -73,49 +73,60 @@ internal struct AppleAutoEnhanceParameters: Equatable, Sendable {
 
 internal final class AppleAutoEnhancePreviewState: @unchecked Sendable {
     private struct Slot {
-        var smoothed: AppleAutoEnhanceParameters?
+        var smoothed: AppleAutoEnhanceParameters = .identity
+        var hasSample: Bool = false
         var lastAnalysisTime: CFAbsoluteTime = 0
+        var inFlight: Bool = false
+    }
+
+    private struct UncheckedCIImageBox: @unchecked Sendable {
+        let image: CIImage
+        let extent: CGRect
     }
 
     private let lock = OSAllocatedUnfairLock(initialState: Slot())
-    private let refreshInterval: CFAbsoluteTime = 0.15
+    private let analysisQueue = DispatchQueue(label: "com.jarvislu.calo.appleAutoPreview", qos: .utility)
+    private let refreshInterval: CFAbsoluteTime = 0.18
     private let smoothingAlpha: CGFloat = 0.35
 
     func resolveBaseParameters(for image: CIImage, extent: CGRect) -> AppleAutoEnhanceParameters {
         let now = CFAbsoluteTimeGetCurrent()
-        let cached: (params: AppleAutoEnhanceParameters?, shouldRefresh: Bool) = lock.withLock { slot in
-            guard let existing = slot.smoothed else {
-                return (nil, true)
+        let (current, shouldSchedule): (AppleAutoEnhanceParameters, Bool) = lock.withLock { slot in
+            let needsRefresh = !slot.inFlight && (!slot.hasSample || now - slot.lastAnalysisTime >= refreshInterval)
+            if needsRefresh {
+                slot.inFlight = true
             }
-            if now - slot.lastAnalysisTime >= refreshInterval {
-                slot.lastAnalysisTime = now
-                return (existing, true)
-            }
-            return (existing, false)
+            return (slot.smoothed, needsRefresh)
         }
 
-        if !cached.shouldRefresh, let existing = cached.params {
-            return existing
-        }
-
-        let measured = AppleNativePipeline.analyzeAutoEnhance(image: image, extent: extent)
-        return lock.withLock { slot in
-            slot.lastAnalysisTime = now
-            if let prev = slot.smoothed {
-                let next = prev.blended(toward: measured, alpha: smoothingAlpha)
-                slot.smoothed = next
-                return next
-            } else {
-                slot.smoothed = measured
-                return measured
+        if shouldSchedule {
+            let box = UncheckedCIImageBox(image: image, extent: extent)
+            analysisQueue.async { [weak self] in
+                guard let self else { return }
+                let measured = AppleNativePipeline.analyzeAutoEnhance(image: box.image, extent: box.extent)
+                let finishedAt = CFAbsoluteTimeGetCurrent()
+                self.lock.withLock { slot in
+                    if slot.hasSample {
+                        slot.smoothed = slot.smoothed.blended(toward: measured, alpha: self.smoothingAlpha)
+                    } else {
+                        slot.smoothed = measured
+                        slot.hasSample = true
+                    }
+                    slot.lastAnalysisTime = finishedAt
+                    slot.inFlight = false
+                }
             }
         }
+
+        return current
     }
 
     func reset() {
         lock.withLock { slot in
-            slot.smoothed = nil
+            slot.smoothed = .identity
+            slot.hasSample = false
             slot.lastAnalysisTime = 0
+            slot.inFlight = false
         }
     }
 }

@@ -1394,7 +1394,7 @@ extension CameraSessionManager: AVCaptureVideoDataOutputSampleBufferDelegate {
         }
 
         var rgba = [Float](repeating: 0, count: 4)
-        renderPipeline.ciContext.render(
+        renderPipeline.photoCIContext.render(
             avgOut,
             toBitmap: &rgba,
             rowBytes: MemoryLayout<Float>.size * 4,

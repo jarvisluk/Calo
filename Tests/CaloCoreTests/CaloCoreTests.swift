@@ -1963,6 +1963,10 @@ struct CaloCoreTests {
         let inspected = PhotoFileInspector.inspect(data: bundle.bakedData, fileName: "apple_auto.\(bundle.bakedFileExtension)")
         #expect(inspected.userComment?.contains("Engine: Apple-CoreImage-AutoEnhance") == true)
         #expect(inspected.userComment?.contains("DeepFusion: 45%") == true)
+        #expect(pipeline.photoCIContext !== pipeline.ciContext, "拍照后台渲染与实时取景必须隔离独立 CIContext 以避免 GPU 队列死锁")
+        if let q1 = pipeline.commandQueue, let q2 = pipeline.photoCommandQueue {
+            #expect(q1 !== q2, "拍照与实时取景必须使用独立 MTLCommandQueue")
+        }
     }
 }
 #endif

@@ -1457,7 +1457,7 @@ public struct PhotoLabEditorView: View {
             }
             let sdrScaled = Self.downsampleCIImageIfNeeded(sources.sdr, maxEdge: 1600)
             let hdrScaled = sources.hdr.map { Self.downsampleCIImageIfNeeded($0, maxEdge: 1600) }
-            guard let masterCG = pipeline.ciContext.createCGImage(
+            guard let masterCG = pipeline.photoCIContext.createCGImage(
                 sdrScaled,
                 from: sdrScaled.extent,
                 format: .RGBA8,
@@ -1473,11 +1473,11 @@ public struct PhotoLabEditorView: View {
                     if #available(iOS 26.0, macOS 26.0, *) {
                         let peak = HDRPipelineHelper.measureLinearPeak(
                             of: hdrCI,
-                            using: pipeline.ciContext,
+                            using: pipeline.photoCIContext,
                             workingColorSpace: pipeline.workingColorSpace
                         )
                         let tagged = hdrCI.settingContentHeadroom(max(1.0, peak))
-                        if let cg = pipeline.ciContext.createCGImage(
+                        if let cg = pipeline.photoCIContext.createCGImage(
                             tagged,
                             from: tagged.extent,
                             format: .RGBAh,
@@ -1487,14 +1487,14 @@ public struct PhotoLabEditorView: View {
                             return cg
                         }
                     }
-                    return pipeline.ciContext.createCGImage(hdrCI, from: hdrCI.extent, format: .RGBA16, colorSpace: pq)
+                    return pipeline.photoCIContext.createCGImage(hdrCI, from: hdrCI.extent, format: .RGBA16, colorSpace: pq)
                 }
                 return masterCG
             }()
 
             let hist = HistogramCalculator.compute(
                 from: sources.hasOpticalHDR ? (hdrScaled ?? sdrScaled) : sdrScaled,
-                using: pipeline.ciContext,
+                using: pipeline.photoCIContext,
                 workingColorSpace: pipeline.workingColorSpace,
                 outputColorSpace: pipeline.outputColorSpace,
                 binCount: 128,

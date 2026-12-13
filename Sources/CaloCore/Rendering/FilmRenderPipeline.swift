@@ -68,6 +68,8 @@ public final class FilmRenderPipeline: @unchecked Sendable {
     public let metalDevice: MTLDevice?
     public let commandQueue: MTLCommandQueue?
     public let ciContext: CIContext
+    public let photoCommandQueue: MTLCommandQueue?
+    public let photoCIContext: CIContext
     private let softwareFallbackContext: CIContext
     public let workingColorSpace: CGColorSpace
     public let outputColorSpace: CGColorSpace
@@ -81,6 +83,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
     ) {
         self.metalDevice = metalDevice
         self.commandQueue = metalDevice?.makeCommandQueue()
+        self.photoCommandQueue = metalDevice?.makeCommandQueue()
         self.lutColorSpace = lutColorSpace
 
         let linearP3 = CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3)
@@ -114,6 +117,16 @@ public final class FilmRenderPipeline: @unchecked Sendable {
             self.ciContext = CIContext(mtlDevice: device, options: options)
         } else {
             self.ciContext = CIContext(options: options)
+        }
+
+        var photoOptions = options
+        photoOptions[.name] = "Calo.LinearP3PhotoCIContext"
+        if let photoQueue = self.photoCommandQueue {
+            self.photoCIContext = CIContext(mtlCommandQueue: photoQueue, options: photoOptions)
+        } else if let device = metalDevice {
+            self.photoCIContext = CIContext(mtlDevice: device, options: photoOptions)
+        } else {
+            self.photoCIContext = CIContext(options: photoOptions)
         }
 
         self.softwareFallbackContext = CIContext(options: [
@@ -243,7 +256,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
     private func metalFXUpscale(_ image: CIImage, to targetSize: CGSize) -> CIImage? {
         #if canImport(MetalFX)
         guard let device = metalDevice,
-              let queue = commandQueue,
+              let queue = photoCommandQueue ?? commandQueue,
               MTLFXSpatialScalerDescriptor.supportsDevice(device) else {
             return nil
         }
@@ -302,7 +315,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
             ? image
             : image.transformed(by: CGAffineTransform(translationX: -extent.origin.x, y: -extent.origin.y))
 
-        ciContext.render(
+        photoCIContext.render(
             normalized,
             to: inTex,
             commandBuffer: commandBuffer,
@@ -489,7 +502,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
 
         let histogram = HistogramCalculator.compute(
             from: isHDR ? result.hdr : result.sdr,
-            using: ciContext,
+            using: photoCIContext,
             workingColorSpace: workingColorSpace,
             outputColorSpace: outputColorSpace,
             binCount: 128,
@@ -530,7 +543,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
             let normalizedHDR = normalizeOrigin(hdrIn)
             let sourcePeak = HDRPipelineHelper.measureLinearPeak(
                 of: normalizedHDR,
-                using: ciContext,
+                using: photoCIContext,
                 workingColorSpace: workingColorSpace
             )
             if sourcePeak > 1.05 {
@@ -556,7 +569,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
 
         let measuredPeak = HDRPipelineHelper.measureLinearPeak(
             of: gradedHDR,
-            using: ciContext,
+            using: photoCIContext,
             workingColorSpace: workingColorSpace
         )
         let achievedHeadroom = max(1.0, min(hdrMode.maxHeadroom, measuredPeak))
@@ -877,7 +890,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
                 let scaledHDR = scaleImage(hdrMaster, maxEdge: masterMaxDimension)
                 let masterPeak = HDRPipelineHelper.measureLinearPeak(
                     of: scaledHDR,
-                    using: ciContext,
+                    using: photoCIContext,
                     workingColorSpace: workingColorSpace
                 )
                 if masterPeak > 1.03 {
@@ -886,7 +899,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
                     let sdrWithMeta = sdrOpaque.settingProperties(masterMeta)
                     let hdrWithHeadroom = attachHDRHeadroomMetadata(to: hdrOpaque, headroom: masterPeak)
                     let qualityOpt = CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String)
-                    if let hdrJPG = ciContext.jpegRepresentation(
+                    if let hdrJPG = photoCIContext.jpegRepresentation(
                         of: sdrWithMeta,
                         colorSpace: outputColorSpace,
                         options: [
@@ -974,7 +987,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
             ]
 
             if preferHEIC,
-               let heicData = ciContext.heifRepresentation(
+               let heicData = photoCIContext.heifRepresentation(
                    of: sdrWithMeta,
                    format: .RGBA8,
                    colorSpace: outputColorSpace,
@@ -983,7 +996,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
                 return (heicData, "heic")
             }
 
-            if let jpgData = ciContext.jpegRepresentation(
+            if let jpgData = photoCIContext.jpegRepresentation(
                 of: sdrWithMeta,
                 colorSpace: outputColorSpace,
                 options: opts
@@ -998,7 +1011,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
                 .hdrGainMapImage: gainMap
             ]
             if preferHEIC,
-               let heicData = ciContext.heifRepresentation(
+               let heicData = photoCIContext.heifRepresentation(
                    of: sdrWithMeta,
                    format: .RGBA8,
                    colorSpace: outputColorSpace,
@@ -1006,7 +1019,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
                ) {
                 return (heicData, "heic")
             }
-            if let jpgData = ciContext.jpegRepresentation(
+            if let jpgData = photoCIContext.jpegRepresentation(
                 of: sdrWithMeta,
                 colorSpace: outputColorSpace,
                 options: legacyOpts
@@ -1017,7 +1030,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
 
         if preferHEIC,
            let pqSpace = CGColorSpace(name: CGColorSpace.displayP3_PQ),
-           let heic10 = try? ciContext.heif10Representation(
+           let heic10 = try? photoCIContext.heif10Representation(
                of: hdrNormalized.settingProperties(sanitizedMeta),
                colorSpace: pqSpace,
                options: [qualityOpt: quality]
@@ -1193,7 +1206,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
             ? ciImage
             : ciImage.transformed(by: CGAffineTransform(translationX: -extent.origin.x, y: -extent.origin.y))
         let targetRect = CGRect(origin: .zero, size: extent.size)
-        if let gpuCG = ciContext.createCGImage(normalized, from: targetRect, format: .RGBA8, colorSpace: outputColorSpace) {
+        if let gpuCG = photoCIContext.createCGImage(normalized, from: targetRect, format: .RGBA8, colorSpace: outputColorSpace) {
             return gpuCG
         }
         return softwareFallbackContext.createCGImage(normalized, from: targetRect, format: .RGBA8, colorSpace: outputColorSpace)
@@ -1206,7 +1219,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         let targetRect = CGRect(origin: .zero, size: extent.size)
 
         if #available(iOS 26.0, macOS 26.0, *) {
-            if let gpuCG = ciContext.createCGImage(
+            if let gpuCG = photoCIContext.createCGImage(
                 normalized,
                 from: targetRect,
                 format: .RGBAh,
@@ -1227,7 +1240,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         }
 
         if let pqSpace = CGColorSpace(name: CGColorSpace.displayP3_PQ) {
-            if let gpuCG = ciContext.createCGImage(normalized, from: targetRect, format: .RGBA16, colorSpace: pqSpace) {
+            if let gpuCG = photoCIContext.createCGImage(normalized, from: targetRect, format: .RGBA16, colorSpace: pqSpace) {
                 return gpuCG
             }
             return softwareFallbackContext.createCGImage(normalized, from: targetRect, format: .RGBA16, colorSpace: pqSpace)

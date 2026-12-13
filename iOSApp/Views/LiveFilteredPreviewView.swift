@@ -114,7 +114,7 @@ public final class MetalPreviewRenderer: NSObject, MTKViewDelegate, @unchecked S
     public func captureLatestPreviewJPEG(quality: Float = 0.90) -> Data? {
         let latest: CIImage? = lock.withLock { $0.lastRenderedCIImage }
         guard let ci = latest, !ci.extent.isEmpty else { return nil }
-        guard let cg = renderPipeline.ciContext.createCGImage(
+        guard let cg = renderPipeline.photoCIContext.createCGImage(
             ci,
             from: ci.extent,
             format: .RGBA8,
