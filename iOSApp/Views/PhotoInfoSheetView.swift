@@ -599,6 +599,9 @@ public struct PhotoInfoSheetView: View {
     private func buildRecipeBadges(_ r: FilmRecipe) -> [RecipeBadgeItem] {
         var list: [RecipeBadgeItem] = []
         list.append(RecipeBadgeItem(title: L10n.tr("info.pipeline"), value: r.pipeline.shortBadge))
+        if r.pipeline.isAppleNative {
+            list.append(RecipeBadgeItem(title: L10n.tr("ctrl.deep_fusion"), value: String(format: "%.0f%%", r.appleFusionStrength * 100)))
+        }
         if r.isMonochrome || r.pipeline.isInherentMonochrome {
             list.append(RecipeBadgeItem(title: L10n.tr("info.mode"), value: L10n.tr("info.mono")))
         }

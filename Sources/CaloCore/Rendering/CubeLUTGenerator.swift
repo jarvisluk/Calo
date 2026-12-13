@@ -169,6 +169,7 @@ public enum CubeLUTGenerator {
         let hasSplitTone: Bool
         let isMonochrome: Bool
         let monoWeights: SIMD3<Float>
+        let appleFusionStrength: Float
 
         init(recipe: FilmRecipe, space: LUTColorSpace) {
             self.pipeline = recipe.pipeline
@@ -229,6 +230,7 @@ public enum CubeLUTGenerator {
             self.isMonochrome = recipe.isMonochrome || recipe.pipeline.isInherentMonochrome
             let wSum = max(1e-4, recipe.monoChannelWeights.x + recipe.monoChannelWeights.y + recipe.monoChannelWeights.z)
             self.monoWeights = simd_max(.zero, recipe.monoChannelWeights) / wSum
+            self.appleFusionStrength = min(1.0, max(0.0, recipe.appleFusionStrength))
         }
     }
 

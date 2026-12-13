@@ -80,6 +80,7 @@ public struct FilmRecipe: Codable, Equatable, Sendable {
     public var grainIntensity: Float
     public var grainSize: Float
     public var vignetteAmount: Float
+    public var appleFusionStrength: Float
 
     public var hasSpatialEffects: Bool {
         halationAmount > 0.005 || grainIntensity > 0.005 || vignetteAmount > 0.005
@@ -98,6 +99,7 @@ public struct FilmRecipe: Codable, Equatable, Sendable {
         delta.grainIntensity = 0.0
         delta.grainSize = 1.0
         delta.vignetteAmount = 0.0
+        delta.appleFusionStrength = FilmRecipe.neutral.appleFusionStrength
         if pipeline.isInherentMonochrome {
             delta.isMonochrome = false
             delta.monoChannelWeights = FilmRecipe.neutral.monoChannelWeights
@@ -140,7 +142,8 @@ public struct FilmRecipe: Codable, Equatable, Sendable {
         halationRadius: Float = 0.018,
         grainIntensity: Float = 0.0,
         grainSize: Float = 1.0,
-        vignetteAmount: Float = 0.0
+        vignetteAmount: Float = 0.0,
+        appleFusionStrength: Float = 0.65
     ) {
         self.pipeline = pipeline
         self.exposureEV = exposureEV
@@ -169,6 +172,7 @@ public struct FilmRecipe: Codable, Equatable, Sendable {
         self.grainIntensity = grainIntensity
         self.grainSize = grainSize
         self.vignetteAmount = vignetteAmount
+        self.appleFusionStrength = min(1.0, max(0.0, appleFusionStrength))
     }
 
     public init(from decoder: Decoder) throws {
@@ -201,6 +205,7 @@ public struct FilmRecipe: Codable, Equatable, Sendable {
         grainIntensity = try c.decodeIfPresent(Float.self, forKey: .grainIntensity) ?? 0.0
         grainSize = try c.decodeIfPresent(Float.self, forKey: .grainSize) ?? 1.0
         vignetteAmount = try c.decodeIfPresent(Float.self, forKey: .vignetteAmount) ?? 0.0
+        appleFusionStrength = min(1.0, max(0.0, try c.decodeIfPresent(Float.self, forKey: .appleFusionStrength) ?? 0.65))
     }
 
     public static let neutral = FilmRecipe()

@@ -639,6 +639,35 @@
         }
       }
     },
+    "ctrl.deep_fusion": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deep Fusion"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "深度融合"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "深度融合"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deep Fusion"
+          }
+        }
+      }
+    },
     "ctrl.exposure": {
       "extractionState": "manual",
       "localizations": {
@@ -7073,6 +7102,35 @@
           "stringUnit": {
             "state": "translated",
             "value": "緑フィルタ"
+          }
+        }
+      }
+    },
+    "lab.detail.deep_fusion": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Deep Fusion Strength"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Deep Fusion 融合强度"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Deep Fusion 融合強度"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Deep Fusion 強度"
           }
         }
       }

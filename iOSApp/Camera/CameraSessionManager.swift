@@ -936,7 +936,8 @@ public final class CameraSessionManager: NSObject {
                 photoOutput: self.photoOutput,
                 device: self.activeVideoDevice,
                 flashMode: flash,
-                zoomPlan: zoomPlan
+                zoomPlan: zoomPlan,
+                recipe: lockedPreset.recipe
             )
 
             let colorSpaceName: String = {

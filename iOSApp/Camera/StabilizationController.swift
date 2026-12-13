@@ -135,7 +135,8 @@ public enum StabilizationController {
         photoOutput: AVCapturePhotoOutput,
         device: AVCaptureDevice? = nil,
         flashMode: AVCaptureDevice.FlashMode,
-        zoomPlan: ZoomSuperSamplingPlan? = nil
+        zoomPlan: ZoomSuperSamplingPlan? = nil,
+        recipe: FilmRecipe? = nil
     ) -> ResolvedCaptureRequest {
         let processedFormat: [String: Any] = photoOutput.availablePhotoCodecTypes.contains(.hevc)
             ? [AVVideoCodecKey: AVVideoCodecType.hevc]
@@ -203,6 +204,16 @@ public enum StabilizationController {
             case .speed: desired = .speed
             case .balanced: desired = .balanced
             case .quality: desired = .quality
+            }
+            if let recipe, recipe.pipeline.isAppleNative {
+                let fusion = min(1.0, max(0.0, recipe.appleFusionStrength))
+                if fusion <= 0.05 && !expectsProRAW {
+                    desired = .speed
+                } else if fusion > 0.55 {
+                    desired = .quality
+                } else if desired == .speed {
+                    desired = .balanced
+                }
             }
             if (zoomPlan?.captureTier == .full48MP || config.hdrMode.isEnabled) && desired == .speed {
                 desired = .balanced

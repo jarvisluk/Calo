@@ -33,7 +33,7 @@ public enum BuiltinPresets {
             subtitle: CoreL10n.tr("preset.apple_natural.subtitle"),
             inspiration: .apple,
             isBuiltIn: true,
-            recipe: FilmRecipe(pipeline: .appleNatural)
+            recipe: FilmRecipe(pipeline: .appleNatural, appleFusionStrength: 0.60)
         )
     }
 
@@ -44,7 +44,7 @@ public enum BuiltinPresets {
             subtitle: CoreL10n.tr("preset.apple_auto_enhance.subtitle"),
             inspiration: .apple,
             isBuiltIn: true,
-            recipe: FilmRecipe(pipeline: .appleAutoEnhance)
+            recipe: FilmRecipe(pipeline: .appleAutoEnhance, appleFusionStrength: 0.70)
         )
     }
 
@@ -55,7 +55,7 @@ public enum BuiltinPresets {
             subtitle: CoreL10n.tr("preset.apple_rich_contrast.subtitle"),
             inspiration: .apple,
             isBuiltIn: true,
-            recipe: FilmRecipe(pipeline: .appleRichContrast)
+            recipe: FilmRecipe(pipeline: .appleRichContrast, appleFusionStrength: 0.65)
         )
     }
 
@@ -70,7 +70,8 @@ public enum BuiltinPresets {
                 pipeline: .appleNeutralMono,
                 baseSaturation: 0.0,
                 isMonochrome: true,
-                monoChannelWeights: SIMD3<Float>(0.22897456, 0.69173852, 0.07928691)
+                monoChannelWeights: SIMD3<Float>(0.22897456, 0.69173852, 0.07928691),
+                appleFusionStrength: 0.60
             )
         )
     }

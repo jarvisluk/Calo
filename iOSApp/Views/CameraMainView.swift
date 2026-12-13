@@ -7,6 +7,7 @@ import simd
 import CaloCore
 
 private enum PrimaryCameraControl: String, CaseIterable, Identifiable {
+    case deepFusion
     case brightness
     case whitePoint
     case blackPoint
@@ -21,6 +22,7 @@ private enum PrimaryCameraControl: String, CaseIterable, Identifiable {
 
     var localizedTitle: String {
         switch self {
+        case .deepFusion:   return L10n.tr("ctrl.deep_fusion")
         case .brightness:   return L10n.tr("ctrl.exposure")
         case .whitePoint:   return L10n.tr("ctrl.white_point")
         case .blackPoint:   return L10n.tr("ctrl.black_point")
@@ -35,6 +37,7 @@ private enum PrimaryCameraControl: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
+        case .deepFusion:   return "square.3.layers.3d"
         case .brightness:   return "sun.max"
         case .whitePoint:   return "circle.fill"
         case .blackPoint:   return "circle.bottomhalf.filled"
@@ -110,6 +113,13 @@ public struct CameraMainView: View {
 
     public init(camera: CameraSessionManager) {
         self.camera = camera
+    }
+
+    private var visiblePrimaryControls: [PrimaryCameraControl] {
+        if camera.presetStore.liveRecipe.pipeline.isAppleNative {
+            return PrimaryCameraControl.allCases
+        }
+        return PrimaryCameraControl.allCases.filter { $0 != .deepFusion }
     }
 
     private var hasNonNeutralPreset: Bool {
@@ -449,6 +459,11 @@ public struct CameraMainView: View {
         }
         .onChange(of: isShowingSettings) { _, _ in
             syncSessionPauseState()
+        }
+        .onChange(of: camera.presetStore.liveRecipe.pipeline.isAppleNative) { _, isApple in
+            if !isApple && selectedControl == .deepFusion {
+                selectedControl = .brightness
+            }
         }
         .sheet(isPresented: $isShowingSettings) {
             CameraSettingsSheetView(
@@ -1216,7 +1231,7 @@ public struct CameraMainView: View {
             ScrollViewReader { dialProxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(PrimaryCameraControl.allCases) { control in
+                        ForEach(visiblePrimaryControls) { control in
                             let isSelected = (selectedControl == control)
                             let isModified = isControlModified(control)
 
@@ -2001,6 +2016,11 @@ public struct CameraMainView: View {
 
     private func binding(for control: PrimaryCameraControl) -> Binding<Float> {
         switch control {
+        case .deepFusion:
+            return Binding(
+                get: { camera.presetStore.liveRecipe.appleFusionStrength },
+                set: { val in camera.presetStore.updateLiveRecipe { $0.appleFusionStrength = val } }
+            )
         case .brightness:
             return Binding(
                 get: { camera.exposureBias },
@@ -2043,6 +2063,7 @@ public struct CameraMainView: View {
 
     private func range(for control: PrimaryCameraControl) -> ClosedRange<Float> {
         switch control {
+        case .deepFusion:  return 0.0...1.0
         case .brightness:  return camera.minExposureBias...camera.maxExposureBias
         case .whitePoint:  return -0.25...0.25
         case .blackPoint:  return -0.12...0.12
@@ -2057,6 +2078,7 @@ public struct CameraMainView: View {
     private func baselineValue(for control: PrimaryCameraControl) -> Float {
         let base = camera.presetStore.activePreset.recipe
         switch control {
+        case .deepFusion:  return base.appleFusionStrength
         case .brightness:  return 0.0
         case .whitePoint:  return base.whitePoint
         case .blackPoint:  return base.blackFloorLift
@@ -2071,6 +2093,7 @@ public struct CameraMainView: View {
     private func currentValue(for control: PrimaryCameraControl) -> Float {
         let live = camera.presetStore.liveRecipe
         switch control {
+        case .deepFusion:  return live.appleFusionStrength
         case .brightness:  return camera.exposureBias
         case .whitePoint:  return live.whitePoint
         case .blackPoint:  return live.blackFloorLift
@@ -2128,6 +2151,8 @@ public struct CameraMainView: View {
     private func formattedValue(for control: PrimaryCameraControl) -> String {
         let v = currentValue(for: control)
         switch control {
+        case .deepFusion:
+            return String(format: "%.0f%%", v * 100.0)
         case .brightness:
             return abs(v) < 0.05 ? "0.0 EV" : String(format: "%+.1f EV", v)
         case .whitePoint:
@@ -2181,6 +2206,8 @@ public struct CameraMainView: View {
     private func resetSingleControl(_ control: PrimaryCameraControl) {
         let base = camera.presetStore.activePreset.recipe
         switch control {
+        case .deepFusion:
+            camera.presetStore.updateLiveRecipe { $0.appleFusionStrength = base.appleFusionStrength }
         case .brightness:
             camera.setExposureBias(0.0)
         case .whitePoint:

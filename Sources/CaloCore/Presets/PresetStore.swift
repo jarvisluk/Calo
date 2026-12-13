@@ -151,7 +151,20 @@ public final class PresetStore: @unchecked Sendable {
 
         var effective = activePreset
         effective.recipe = updated
-        scheduleLiveSnapshotBake(for: effective)
+        let snapshotPreset = effective
+        if updated.pipeline.isAppleNative {
+            stateLock.withLock { state in
+                state.liveBakeGeneration &+= 1
+                state.activeSnapshot = ActivePresetRenderSnapshot(
+                    preset: snapshotPreset,
+                    cubeData: state.activeSnapshot.cubeData,
+                    lutDimension: state.activeSnapshot.lutDimension,
+                    colorSpace: lutColorSpace
+                )
+            }
+        } else {
+            scheduleLiveSnapshotBake(for: snapshotPreset)
+        }
     }
 
     public func resetLiveRecipeToActivePreset() {

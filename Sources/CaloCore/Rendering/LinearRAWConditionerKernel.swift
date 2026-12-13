@@ -24,7 +24,8 @@ public struct RAWDecodeProfile: Equatable, Sendable {
         mode: RAWDevelopMode,
         pipeline: FilmColorPipeline,
         iso: Float?,
-        hdrMode: PhotoHDRMode
+        hdrMode: PhotoHDRMode,
+        appleFusionStrength: Float = 0.65
     ) -> RAWDecodeProfile {
         let clampedISO = max(25.0, min(25600.0, (iso?.isFinite == true && (iso ?? 0) > 0) ? (iso ?? 100.0) : 100.0))
         let isoStopsAbove100 = max(0.0, log2f(clampedISO / 100.0))
@@ -44,45 +45,68 @@ public struct RAWDecodeProfile: Equatable, Sendable {
         }
 
         let edrAmount: Float = hdrMode.isEnabled ? max(1.0, hdrMode.rawEDRAmount) : 1.0
+        let fusion = min(1.0, max(0.0, appleFusionStrength))
 
         let boostAmount: Float
         let localToneMapAmount: Float
         let exposure: Float
+        let sharpnessAmount: Float
+        let detailAmount: Float
         let softKneeThreshold: Float
         let highlightDesaturation: Float
 
         switch mode {
         case .cleanFilmic:
             if isProRAW {
-                boostAmount = 1.0
                 switch pipeline {
                 case .appleNatural:
-                    localToneMapAmount = 0.78
+                    boostAmount = 0.35 + 0.65 * fusion
+                    localToneMapAmount = 0.95 * fusion
                     exposure = 0.0
+                    sharpnessAmount = 0.25 * fusion
+                    detailAmount = 0.75 * fusion
                 case .appleAutoEnhance:
-                    localToneMapAmount = 0.68
+                    boostAmount = 0.35 + 0.60 * fusion
+                    localToneMapAmount = 0.85 * fusion
                     exposure = 0.0
+                    sharpnessAmount = 0.20 * fusion
+                    detailAmount = 0.65 * fusion
                 case .appleRichContrast:
-                    localToneMapAmount = 0.62
+                    boostAmount = 0.35 + 0.65 * fusion
+                    localToneMapAmount = 0.78 * fusion
                     exposure = 0.0
+                    sharpnessAmount = 0.30 * fusion
+                    detailAmount = 0.80 * fusion
                 case .appleNeutralMono:
-                    localToneMapAmount = 0.72
+                    boostAmount = 0.35 + 0.65 * fusion
+                    localToneMapAmount = 0.88 * fusion
                     exposure = 0.0
+                    sharpnessAmount = 0.26 * fusion
+                    detailAmount = 0.72 * fusion
                 default:
+                    boostAmount = 1.0
                     localToneMapAmount = pipeline.prefersSceneReferredRAW ? 0.34 : 0.48
                     exposure = pipeline.prefersSceneReferredRAW ? 0.06 : 0.0
+                    sharpnessAmount = 0.0
+                    detailAmount = 0.0
                 }
             } else {
                 switch pipeline {
                 case .appleNatural, .appleRichContrast, .appleNeutralMono:
-                    boostAmount = 0.85
+                    boostAmount = 0.30 + 0.65 * fusion
                     exposure = 0.0
+                    sharpnessAmount = 0.0
+                    detailAmount = 0.45 * fusion
                 case .appleAutoEnhance:
-                    boostAmount = 0.75
+                    boostAmount = 0.30 + 0.60 * fusion
                     exposure = 0.0
+                    sharpnessAmount = 0.0
+                    detailAmount = 0.40 * fusion
                 default:
                     boostAmount = pipeline.prefersSceneReferredRAW ? 0.25 : 0.50
                     exposure = pipeline.prefersSceneReferredRAW ? 0.12 : 0.0
+                    sharpnessAmount = 0.0
+                    detailAmount = 0.0
                 }
                 localToneMapAmount = 0.0
             }
@@ -93,6 +117,8 @@ public struct RAWDecodeProfile: Equatable, Sendable {
             boostAmount = 0.0
             localToneMapAmount = 0.0
             exposure = isProRAW ? 0.15 : 0.25
+            sharpnessAmount = 0.0
+            detailAmount = 0.0
             softKneeThreshold = 0.78
             highlightDesaturation = 0.42
         }
@@ -102,9 +128,9 @@ public struct RAWDecodeProfile: Equatable, Sendable {
             boostShadowAmount: 1.0,
             localToneMapAmount: localToneMapAmount,
             exposure: exposure,
-            sharpnessAmount: 0.0,
+            sharpnessAmount: sharpnessAmount,
             contrastAmount: 0.0,
-            detailAmount: 0.0,
+            detailAmount: detailAmount,
             luminanceNoiseReductionAmount: lumaNR,
             colorNoiseReductionAmount: colorNR,
             extendedDynamicRangeAmount: edrAmount,

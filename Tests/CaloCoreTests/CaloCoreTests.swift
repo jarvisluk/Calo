@@ -1896,33 +1896,73 @@ struct CaloCoreTests {
         let natMidBoosted = sampleRGBA(of: try #require(pipeline.renderGradedCGImage(from: midGrayCG, recipe: boostedApple)), x: 16, y: 16)
         #expect(Int(natMidBoosted.g) > Int(natMid.g) + 20, "在 Apple 管线上叠加曝光滑块应平滑生效: \(natMidBoosted) vs \(natMid)")
 
-        let proApple = RAWDecodeProfile.resolve(isProRAW: true, mode: .cleanFilmic, pipeline: .appleNatural, iso: 200, hdrMode: .off)
-        let proAppleHDR = RAWDecodeProfile.resolve(isProRAW: true, mode: .cleanFilmic, pipeline: .appleNatural, iso: 200, hdrMode: .vivid)
+        let proApple0 = RAWDecodeProfile.resolve(isProRAW: true, mode: .cleanFilmic, pipeline: .appleNatural, iso: 200, hdrMode: .off, appleFusionStrength: 0.0)
+        let proApple50 = RAWDecodeProfile.resolve(isProRAW: true, mode: .cleanFilmic, pipeline: .appleNatural, iso: 200, hdrMode: .off, appleFusionStrength: 0.5)
+        let proApple100 = RAWDecodeProfile.resolve(isProRAW: true, mode: .cleanFilmic, pipeline: .appleNatural, iso: 200, hdrMode: .off, appleFusionStrength: 1.0)
+        let proApple100HDR = RAWDecodeProfile.resolve(isProRAW: true, mode: .cleanFilmic, pipeline: .appleNatural, iso: 200, hdrMode: .vivid, appleFusionStrength: 1.0)
         let proGR = RAWDecodeProfile.resolve(isProRAW: true, mode: .cleanFilmic, pipeline: .ricohPositive, iso: 200, hdrMode: .off)
-        let bayerApple = RAWDecodeProfile.resolve(isProRAW: false, mode: .cleanFilmic, pipeline: .appleNatural, iso: 200, hdrMode: .off)
-        let bayerGR = RAWDecodeProfile.resolve(isProRAW: false, mode: .cleanFilmic, pipeline: .ricohPositive, iso: 200, hdrMode: .off)
-        let pureApple = RAWDecodeProfile.resolve(isProRAW: true, mode: .pureLinear, pipeline: .appleNatural, iso: 200, hdrMode: .off)
+        let bayerApple0 = RAWDecodeProfile.resolve(isProRAW: false, mode: .cleanFilmic, pipeline: .appleNatural, iso: 200, hdrMode: .off, appleFusionStrength: 0.0)
+        let bayerApple100 = RAWDecodeProfile.resolve(isProRAW: false, mode: .cleanFilmic, pipeline: .appleNatural, iso: 200, hdrMode: .off, appleFusionStrength: 1.0)
+        let pureApple = RAWDecodeProfile.resolve(isProRAW: true, mode: .pureLinear, pipeline: .appleNatural, iso: 200, hdrMode: .off, appleFusionStrength: 1.0)
 
-        #expect(proApple.localToneMapAmount == proAppleHDR.localToneMapAmount)
-        #expect(proApple.localToneMapAmount > proGR.localToneMapAmount + 0.20)
-        #expect(bayerApple.boostAmount > bayerGR.boostAmount + 0.25)
-        #expect(proApple.sharpnessAmount == 0.0 && proApple.boostShadowAmount == 1.0)
-        #expect(pureApple.localToneMapAmount == 0.0 && pureApple.boostAmount == 0.0)
+        #expect(proApple0.localToneMapAmount == 0.0 && proApple0.detailAmount == 0.0 && proApple0.sharpnessAmount == 0.0)
+        #expect(proApple50.localToneMapAmount > proApple0.localToneMapAmount && proApple100.localToneMapAmount > proApple50.localToneMapAmount)
+        #expect(proApple50.detailAmount > proApple0.detailAmount && proApple100.detailAmount > proApple50.detailAmount)
+        #expect(proApple50.sharpnessAmount > proApple0.sharpnessAmount && proApple100.sharpnessAmount > proApple50.sharpnessAmount)
+        #expect(proApple100.localToneMapAmount == proApple100HDR.localToneMapAmount)
+        #expect(proApple100.localToneMapAmount > proGR.localToneMapAmount + 0.40)
+        #expect(bayerApple100.boostAmount > bayerApple0.boostAmount + 0.55)
+        #expect(proApple100.boostShadowAmount == 1.0)
+        #expect(pureApple.localToneMapAmount == 0.0 && pureApple.boostAmount == 0.0 && pureApple.detailAmount == 0.0)
+
+        var natZero = BuiltinPresets.appleNatural.recipe
+        natZero.appleFusionStrength = 0.0
+        var natFull = BuiltinPresets.appleNatural.recipe
+        natFull.appleFusionStrength = 1.0
+        #expect(natZero.appleUserAdjustmentDeltaRecipe == nil && natFull.appleUserAdjustmentDeltaRecipe == nil)
+        let pxRawDark = sampleRGBA(of: darkGrayCG, x: 16, y: 16)
+        let pxNatZero = sampleRGBA(of: try #require(pipeline.renderGradedCGImage(from: darkGrayCG, recipe: natZero)), x: 16, y: 16)
+        let pxNatFull = sampleRGBA(of: try #require(pipeline.renderGradedCGImage(from: darkGrayCG, recipe: natFull)), x: 16, y: 16)
+        #expect(abs(Int(pxNatZero.g) - Int(pxRawDark.g)) <= 1, "0% Deep Fusion 应接近零干预直通: \(pxNatZero) vs \(pxRawDark)")
+        #expect(Int(pxNatFull.g) > Int(natDark.g) && Int(natDark.g) > Int(pxNatZero.g), "Deep Fusion 强度 0% -> 60% -> 100% 应单调增强局部影调: \(pxNatZero.g) -> \(natDark.g) -> \(pxNatFull.g)")
+
+        var autoZero = BuiltinPresets.appleAutoEnhance.recipe
+        autoZero.appleFusionStrength = 0.0
+        var autoFull = BuiltinPresets.appleAutoEnhance.recipe
+        autoFull.appleFusionStrength = 1.0
+        let autoZeroOut = try #require(pipeline.renderGradedCGImage(from: flatCG, recipe: autoZero))
+        let autoFullOut = try #require(pipeline.renderGradedCGImage(from: flatCG, recipe: autoFull))
+        let zeroSpan = Int(sampleRGBA(of: autoZeroOut, x: 123, y: 48).r) - Int(sampleRGBA(of: autoZeroOut, x: 4, y: 48).r)
+        let fullSpan = Int(sampleRGBA(of: autoFullOut, x: 123, y: 48).r) - Int(sampleRGBA(of: autoFullOut, x: 4, y: 48).r)
+        #expect(abs(zeroSpan - flatSpan) <= 2, "Auto 0% 强度不应拉伸反差: \(zeroSpan) vs \(flatSpan)")
+        #expect(fullSpan > autoSpan && autoSpan > zeroSpan, "Auto Deep Fusion 强度 0% -> 70% -> 100% 应单调扩展动态范围: \(zeroSpan) -> \(autoSpan) -> \(fullSpan)")
+
+        var monoZero = BuiltinPresets.appleNeutralMono.recipe
+        monoZero.appleFusionStrength = 0.0
+        let monoZeroRed = sampleRGBA(of: try #require(pipeline.renderGradedCGImage(from: vividRedCG, recipe: monoZero)), x: 16, y: 16)
+        #expect(max(abs(Int(monoZeroRed.r) - Int(monoZeroRed.g)), abs(Int(monoZeroRed.g) - Int(monoZeroRed.b))) <= 1, "Apple Mono 0% 融合强度仍应保持纯净黑白")
+
+        let legacyAppleJSON = #"{"pipeline":"apple_natural"}"#.data(using: .utf8)!
+        let decodedLegacyApple = try JSONDecoder().decode(FilmRecipe.self, from: legacyAppleJSON)
+        #expect(abs(decodedLegacyApple.appleFusionStrength - 0.65) < 1e-5)
 
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("CaloAppleTest_\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
         let store = PresetStore(storageDirectory: tempDir)
         let jpgIn = try #require(FilmRenderPipeline.encodeCGImage(flatCG, utType: .jpeg, quality: 0.95))
+        var customAutoPreset = BuiltinPresets.appleAutoEnhance
+        customAutoPreset.recipe.appleFusionStrength = 0.45
         let bundle = try #require(pipeline.developCapturedPhoto(
             rawOrCompressedData: jpgIn,
             isRAW: false,
-            preset: BuiltinPresets.appleAutoEnhance,
+            preset: customAutoPreset,
             store: store,
             hdrMode: .standard,
             exportFormat: .heic
         ))
         let inspected = PhotoFileInspector.inspect(data: bundle.bakedData, fileName: "apple_auto.\(bundle.bakedFileExtension)")
         #expect(inspected.userComment?.contains("Engine: Apple-CoreImage-AutoEnhance") == true)
+        #expect(inspected.userComment?.contains("DeepFusion: 45%") == true)
     }
 }
 #endif

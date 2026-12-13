@@ -338,7 +338,8 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         prebakedCubeData: Data? = nil,
         lutDimension: Int = CubeLUTGenerator.defaultDimension,
         applySpatialEffects: Bool = true,
-        isRealTimePreview: Bool = false
+        isRealTimePreview: Bool = false,
+        proRAWPreFused: Bool = false
     ) -> CIImage {
         let extent = inputImage.extent
         guard !extent.isEmpty, !extent.isInfinite else { return inputImage }
@@ -352,7 +353,9 @@ public final class FilmRenderPipeline: @unchecked Sendable {
                 to: inputImage,
                 extent: extent,
                 pipeline: recipe.pipeline,
+                fusionStrength: recipe.appleFusionStrength,
                 applySpatialAlgorithms: applySpatialEffects,
+                proRAWPreFused: proRAWPreFused,
                 previewState: isRealTimePreview ? autoEnhancePreviewState : nil
             )
 
@@ -503,7 +506,8 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         hdrMode: PhotoHDRMode,
         prebakedCubeData: Data? = nil,
         lutDimension: Int = CubeLUTGenerator.defaultDimension,
-        applySpatialEffects: Bool = true
+        applySpatialEffects: Bool = true,
+        proRAWPreFused: Bool = false
     ) -> (sdr: CIImage, hdr: CIImage, achievedHeadroom: Float) {
         let normalizedSDR = normalizeOrigin(sdrInput)
         let gradedSDR = normalizeOrigin(
@@ -512,7 +516,8 @@ public final class FilmRenderPipeline: @unchecked Sendable {
                 recipe: recipe,
                 prebakedCubeData: prebakedCubeData,
                 lutDimension: lutDimension,
-                applySpatialEffects: applySpatialEffects
+                applySpatialEffects: applySpatialEffects,
+                proRAWPreFused: proRAWPreFused
             )
         )
 
@@ -574,14 +579,16 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         isRAW: Bool,
         isProRAW: Bool = false,
         rawDevelopMode: RAWDevelopMode = .cleanFilmic,
-        pipeline: FilmColorPipeline = .standard
+        pipeline: FilmColorPipeline = .standard,
+        appleFusionStrength: Float = 0.65
     ) -> CIImage? {
         if isRAW, let branches = decodeRAWBranches(
             data: data,
             isProRAW: isProRAW,
             hdrMode: .off,
             rawDevelopMode: rawDevelopMode,
-            pipeline: pipeline
+            pipeline: pipeline,
+            appleFusionStrength: appleFusionStrength
         ) {
             return branches.sdr
         }
@@ -603,14 +610,16 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         isProRAW: Bool = false,
         hdrMode: PhotoHDRMode = .standard,
         rawDevelopMode: RAWDevelopMode = .cleanFilmic,
-        pipeline: FilmColorPipeline = .standard
+        pipeline: FilmColorPipeline = .standard,
+        appleFusionStrength: Float = 0.65
     ) -> DecodedPhotoSources? {
         if isRAW, let branches = decodeRAWBranches(
             data: data,
             isProRAW: isProRAW,
             hdrMode: hdrMode,
             rawDevelopMode: rawDevelopMode,
-            pipeline: pipeline
+            pipeline: pipeline,
+            appleFusionStrength: appleFusionStrength
         ) {
             return DecodedPhotoSources(
                 sdr: branches.sdr,
@@ -671,7 +680,8 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         isProRAW: Bool,
         hdrMode: PhotoHDRMode,
         rawDevelopMode: RAWDevelopMode,
-        pipeline: FilmColorPipeline
+        pipeline: FilmColorPipeline,
+        appleFusionStrength: Float
     ) -> (sdr: CIImage, hdr: CIImage?)? {
         guard let rawFilter = CIRAWFilter(imageData: data, identifierHint: "com.adobe.raw-image") else {
             return nil
@@ -683,7 +693,8 @@ public final class FilmRenderPipeline: @unchecked Sendable {
             mode: rawDevelopMode,
             pipeline: pipeline,
             iso: iso,
-            hdrMode: hdrMode
+            hdrMode: hdrMode,
+            appleFusionStrength: appleFusionStrength
         )
 
         rawFilter.isGamutMappingEnabled = true
@@ -707,7 +718,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
             if rawFilter.isLocalToneMapSupported {
                 rawFilter.localToneMapAmount = profile.localToneMapAmount
             }
-            if rawDevelopMode == .pureLinear {
+            if rawDevelopMode == .pureLinear || pipeline.isAppleNative {
                 rawFilter.boostAmount = profile.boostAmount
                 rawFilter.boostShadowAmount = profile.boostShadowAmount
             }
@@ -774,7 +785,8 @@ public final class FilmRenderPipeline: @unchecked Sendable {
             isProRAW: isProRAW,
             hdrMode: hdrMode,
             rawDevelopMode: rawDevelopMode,
-            pipeline: preset.recipe.pipeline
+            pipeline: preset.recipe.pipeline,
+            appleFusionStrength: preset.recipe.appleFusionStrength
         ) else {
             return nil
         }
@@ -793,6 +805,7 @@ public final class FilmRenderPipeline: @unchecked Sendable {
         guard extent.width > 0, extent.height > 0 else { return nil }
 
         let cube = store.cubeData(for: preset)
+        let proRAWPreFused = isRAW && isProRAW && rawDevelopMode == .cleanFilmic && preset.recipe.pipeline.isAppleNative
         let filmResult = applyFilmRecipeWithHDR(
             toSDR: baseSDR,
             hdrInput: baseHDR,
@@ -801,7 +814,8 @@ public final class FilmRenderPipeline: @unchecked Sendable {
             hdrMode: hdrMode,
             prebakedCubeData: cube,
             lutDimension: store.lutDimension,
-            applySpatialEffects: true
+            applySpatialEffects: true,
+            proRAWPreFused: proRAWPreFused
         )
         let finalIsHDR = hdrMode.isEnabled && filmResult.achievedHeadroom > 1.03
         let finalHeadroom: Float = finalIsHDR ? filmResult.achievedHeadroom : 1.0

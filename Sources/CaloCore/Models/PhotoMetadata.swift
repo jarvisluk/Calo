@@ -190,6 +190,9 @@ public struct PhotoCaptureMetadata: Equatable, Sendable {
             "Engine: \(recipe.pipeline.asciiIdentifier)",
             "Format: \(captureFormat.shortBadge) (\(qualityMode.shortBadge))"
         ]
+        if recipe.pipeline.isAppleNative {
+            segments.append(String(format: "DeepFusion: %.0f%%", min(1.0, max(0.0, recipe.appleFusionStrength)) * 100.0))
+        }
         if captureFormat.isRAW, let rawMode = rawDevelopMode {
             segments.append("RAW: \(rawMode.asciiIdentifier)")
         }

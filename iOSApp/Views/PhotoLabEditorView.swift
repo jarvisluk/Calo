@@ -851,6 +851,7 @@ public struct PhotoLabEditorView: View {
                         } else if wasInherentMono {
                             workingRecipe.isMonochrome = false
                         }
+                        ensureValidDialSelected(for: activeTab)
                     } label: {
                         if workingRecipe.pipeline == engine {
                             Label(engine.localizedName, systemImage: "checkmark")
@@ -1203,6 +1204,9 @@ public struct PhotoLabEditorView: View {
         case .presets, .whiteBalance:
             return []
         case .tone:
+            if workingRecipe.pipeline.isAppleNative {
+                return [.deepFusion, .exposure, .contrast, .highlights, .shadows, .whitePoint, .blackPoint]
+            }
             return [.exposure, .contrast, .highlights, .shadows, .whitePoint, .blackPoint]
         case .color:
             if workingRecipe.isMonochrome {
@@ -1244,6 +1248,7 @@ public struct PhotoLabEditorView: View {
 
     private func dialValue(for dial: AdjustmentDialID) -> Float {
         switch dial {
+        case .deepFusion:  return workingRecipe.appleFusionStrength
         case .exposure:    return workingRecipe.exposureEV
         case .contrast:    return workingRecipe.contrast
         case .highlights:  return -workingRecipe.highlightRollOff
@@ -1268,6 +1273,7 @@ public struct PhotoLabEditorView: View {
 
     private func setDialValue(_ val: Float, for dial: AdjustmentDialID) {
         switch dial {
+        case .deepFusion:  workingRecipe.appleFusionStrength = min(1.0, max(0.0, val))
         case .exposure:    workingRecipe.exposureEV = val
         case .contrast:    workingRecipe.contrast = val
         case .highlights:  workingRecipe.highlightRollOff = -val
@@ -1883,6 +1889,7 @@ private enum EditorModeTab: String, CaseIterable, Identifiable, Hashable {
 }
 
 private enum AdjustmentDialID: String, Identifiable, Hashable {
+    case deepFusion
     case exposure
     case contrast
     case highlights
@@ -1907,6 +1914,7 @@ private enum AdjustmentDialID: String, Identifiable, Hashable {
 
     var shortTitle: String {
         switch self {
+        case .deepFusion:  return L10n.tr("ctrl.deep_fusion")
         case .exposure:    return L10n.tr("ctrl.exposure")
         case .contrast:    return L10n.tr("ctrl.contrast")
         case .highlights:  return L10n.tr("ctrl.highlights")
@@ -1931,6 +1939,7 @@ private enum AdjustmentDialID: String, Identifiable, Hashable {
 
     var detailTitle: String {
         switch self {
+        case .deepFusion:  return L10n.tr("lab.detail.deep_fusion")
         case .exposure:    return L10n.tr("lab.detail.exposure")
         case .contrast:    return L10n.tr("lab.detail.contrast")
         case .highlights:  return L10n.tr("lab.detail.highlights")
@@ -1955,6 +1964,7 @@ private enum AdjustmentDialID: String, Identifiable, Hashable {
 
     var symbol: String {
         switch self {
+        case .deepFusion:  return "square.3.layers.3d"
         case .exposure:    return "plusminus.circle"
         case .contrast:    return "circle.lefthalf.filled"
         case .highlights:  return "sun.haze"
@@ -1979,6 +1989,7 @@ private enum AdjustmentDialID: String, Identifiable, Hashable {
 
     var range: ClosedRange<Float> {
         switch self {
+        case .deepFusion:  return 0.0...1.0
         case .exposure:    return -1.0...1.0
         case .contrast:    return -0.60...0.85
         case .highlights:  return -0.85...0.85
@@ -2003,6 +2014,7 @@ private enum AdjustmentDialID: String, Identifiable, Hashable {
 
     var defaultValue: Float {
         switch self {
+        case .deepFusion: return 0.65
         case .saturation: return 1.0
         case .monoRed:    return 0.299
         case .monoGreen:  return 0.587
@@ -2053,6 +2065,8 @@ private enum AdjustmentDialID: String, Identifiable, Hashable {
             return String(format: "%+.0f", (value - 1.0) * 100.0)
         case .monoRed, .monoGreen:
             return String(format: "%.0f", value * 100.0)
+        case .deepFusion:
+            return String(format: "%.0f%%", value * 100.0)
         case .dirPurity, .colorChrome, .vignette, .grain, .halation:
             return String(format: "%.0f", value * 100.0)
         default:
@@ -2069,6 +2083,8 @@ private enum AdjustmentDialID: String, Identifiable, Hashable {
         case .blackPoint:
             return String(format: "%+.0f", (value / 0.12) * 100.0)
         case .saturation:
+            return String(format: "%.0f%%", value * 100.0)
+        case .deepFusion:
             return String(format: "%.0f%%", value * 100.0)
         case .monoRed, .monoGreen:
             return String(format: "%.0f%%", value * 100.0)
