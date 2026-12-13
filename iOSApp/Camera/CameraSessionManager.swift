@@ -772,12 +772,13 @@ public final class CameraSessionManager: NSObject {
     ) {
         guard let device = activeVideoDevice else { return }
         let caps = StabilizationController.inspectCapabilities(photoOutput: photoOutput, device: device)
+        let activeRecipe = presetStore.currentRenderSnapshot().preset.recipe
         let plan = ZoomSuperSamplingPlan.resolve(
             requestedZoomFactor: requestedZoom,
             superSamplingEnabled: config.superSamplingZoomEnabled,
             outputMode: config.superSamplingOutputMode,
             formatMode: config.formatMode,
-            qualityMode: config.qualityMode,
+            qualityMode: StabilizationController.requestedQualityMode(for: config, recipe: activeRecipe),
             supports48MP: caps.supports48MPSensor,
             supportsHardware2xNative: caps.supportsHardware2xNative,
             supportsMetalFX: renderPipeline.supportsMetalFXSpatialScaling,
@@ -907,7 +908,7 @@ public final class CameraSessionManager: NSObject {
                 superSamplingEnabled: config.superSamplingZoomEnabled,
                 outputMode: config.superSamplingOutputMode,
                 formatMode: config.formatMode,
-                qualityMode: config.qualityMode,
+                qualityMode: StabilizationController.requestedQualityMode(for: config, recipe: lockedPreset.recipe),
                 supports48MP: caps.supports48MPSensor,
                 supportsHardware2xNative: caps.supportsHardware2xNative,
                 supportsMetalFX: self.renderPipeline.supportsMetalFXSpatialScaling,
@@ -966,7 +967,7 @@ public final class CameraSessionManager: NSObject {
                 recipe: lockedPreset.recipe,
                 captureFormat: config.formatMode,
                 rawDevelopMode: config.formatMode.isRAW ? config.rawDevelopMode : nil,
-                qualityMode: config.qualityMode,
+                qualityMode: resolved.effectiveQualityMode,
                 requestedZoomFactor: requestedZoom,
                 softwareCropFactor: zoomPlan.softwareCropFactor,
                 zoomStrategyDescription: zoomPlan.strategyDescription,
@@ -1790,10 +1791,13 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
 
             try? await Task.sleep(for: .seconds(2.2))
 
+            let supportedDimsList: [String] = (self.activeVideoDevice?.activeFormat.supportedMaxPhotoDimensions ?? [])
+                .map { "\($0.width)x\($0.height)" }
             var report: [String: Any] = [
                 "timestamp": ISO8601DateFormatter().string(from: Date()),
                 "supportsProRAW": self.telemetry.supportsProRAW,
                 "supportsBayerRAW": self.telemetry.supportsBayerRAW,
+                "supportedMaxPhotoDimensions": supportedDimsList,
                 "activeColorSpace": self.telemetry.activeColorSpaceDescription,
                 "activePhotoResolution": self.telemetry.activePhotoResolutionDescription,
                 "viewfinderStabilization": self.telemetry.activeViewfinderStabilizationDescription,
@@ -1812,11 +1816,25 @@ extension CameraSessionManager: AVCapturePhotoCaptureDelegate {
             if let bundle = heifResult.bundle, let rawInput = heifResult.sourceData {
                 try? bundle.masterJPEGData.write(to: auditDir.appendingPathComponent("01_HEIF_MASTER.jpg"))
                 try? bundle.bakedData.write(to: auditDir.appendingPathComponent("02_HEIF_SOOC_GR_Positive.\(bundle.bakedFileExtension)"))
+                let heifInfo = PhotoFileInspector.inspect(data: bundle.bakedData, fileName: "02_HEIF_SOOC_GR_Positive.\(bundle.bakedFileExtension)")
                 report["heifWidth"] = Int(bundle.pixelSize.width)
                 report["heifHeight"] = Int(bundle.pixelSize.height)
                 report["heifBakedBytes"] = bundle.bakedData.count
                 report["heifBakedExt"] = bundle.bakedFileExtension
                 report["heifOISStatus"] = heifResult.oisDesc
+                report["heifUserComment"] = heifInfo.userComment ?? ""
+
+                let appleResult = await self.performAuditShot(
+                    config: CapturePipelineConfig(formatMode: .heif, qualityMode: .balanced, viewfinderStabilization: .off),
+                    preset: BuiltinPresets.appleNatural
+                )
+                if let appleBundle = appleResult.bundle {
+                    try? appleBundle.bakedData.write(to: auditDir.appendingPathComponent("02b_HEIF_SOOC_Apple_Natural.\(appleBundle.bakedFileExtension)"))
+                    let appleInfo = PhotoFileInspector.inspect(data: appleBundle.bakedData, fileName: "02b_HEIF_SOOC_Apple_Natural.\(appleBundle.bakedFileExtension)")
+                    report["appleNaturalWidth"] = Int(appleBundle.pixelSize.width)
+                    report["appleNaturalHeight"] = Int(appleBundle.pixelSize.height)
+                    report["appleNaturalUserComment"] = appleInfo.userComment ?? ""
+                }
 
                 let pipeline = self.renderPipeline
                 let store = self.presetStore

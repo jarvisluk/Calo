@@ -128,6 +128,20 @@ public enum StabilizationController {
         public let settings: AVCapturePhotoSettings
         public let expectsRAW: Bool
         public let expectsProRAW: Bool
+        public let effectiveQualityMode: PhotoQualityMode
+    }
+
+    public static func requestedQualityMode(
+        for config: CapturePipelineConfig,
+        recipe: FilmRecipe?
+    ) -> PhotoQualityMode {
+        if config.formatMode == .bayerRAW {
+            return .speed
+        }
+        if let recipe, recipe.pipeline.isAppleNative {
+            return .quality
+        }
+        return config.qualityMode
     }
 
     public static func makePhotoCaptureSettings(
@@ -219,6 +233,15 @@ public enum StabilizationController {
             settings.photoQualityPrioritization = .speed
         }
 
+        let effectiveQualityMode: PhotoQualityMode = {
+            switch settings.photoQualityPrioritization {
+            case .speed: return .speed
+            case .balanced: return .balanced
+            case .quality: return .quality
+            @unknown default: return config.qualityMode
+            }
+        }()
+
         if photoOutput.supportedFlashModes.contains(flashMode) {
             settings.flashMode = flashMode
         }
@@ -226,7 +249,8 @@ public enum StabilizationController {
         return ResolvedCaptureRequest(
             settings: settings,
             expectsRAW: expectsRAW,
-            expectsProRAW: expectsProRAW
+            expectsProRAW: expectsProRAW,
+            effectiveQualityMode: effectiveQualityMode
         )
     }
 
