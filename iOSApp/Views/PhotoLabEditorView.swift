@@ -758,6 +758,10 @@ public struct PhotoLabEditorView: View {
             .padding(.horizontal, 16)
             .padding(.top, 10)
 
+            if workingRecipe.pipeline.isAppleNative {
+                appleDeepFusionInlineBar
+            }
+
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 10) {
                     ForEach(presetsList) { preset in
@@ -835,6 +839,84 @@ public struct PhotoLabEditorView: View {
             }
             .frame(height: 98)
             .padding(.bottom, 6)
+        }
+    }
+
+    private var appleDeepFusionInlineBar: some View {
+        let current = workingRecipe.appleFusionStrength
+        let presetDefault = matchedBuiltinPresetRecipe?.appleFusionStrength ?? 0.65
+        let isModified = abs(current - presetDefault) > 0.015
+
+        return HStack(spacing: 10) {
+            HStack(spacing: 4) {
+                Image(systemName: "square.3.layers.3d")
+                    .font(.system(size: 11, weight: .semibold))
+                Text(L10n.tr("ctrl.deep_fusion"))
+                    .font(.system(size: 11, weight: .medium))
+            }
+            .foregroundStyle(.white.opacity(0.82))
+
+            PrecisionRulerSlider(
+                value: Binding(
+                    get: { workingRecipe.appleFusionStrength },
+                    set: { workingRecipe.appleFusionStrength = min(1.0, max(0.0, $0)) }
+                ),
+                range: 0.0...1.0,
+                baseline: 0.0,
+                presetAnchor: presetDefault,
+                onDoubleTapReset: {
+                    withAnimation(.snappy(duration: 0.16)) {
+                        workingRecipe.appleFusionStrength = presetDefault
+                    }
+                }
+            )
+            .frame(height: 32)
+            .accessibilityLabel(L10n.tr("ctrl.deep_fusion"))
+            .accessibilityValue(String(format: "%.0f%%", current * 100.0))
+
+            Button {
+                guard isModified else { return }
+                Haptics.detent()
+                withAnimation(.snappy(duration: 0.16)) {
+                    workingRecipe.appleFusionStrength = presetDefault
+                }
+            } label: {
+                Text(String(format: "%.0f%%", current * 100.0))
+                    .font(.system(size: 11, weight: .semibold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(isModified ? Color.appleCameraYellow : .white.opacity(0.76))
+                    .frame(width: 38, alignment: .trailing)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L10n.fmt("camera.reset_single_fmt", L10n.tr("ctrl.deep_fusion")))
+        }
+        .padding(.horizontal, 16)
+    }
+
+    private var matchedBuiltinPresetRecipe: FilmRecipe? {
+        BuiltinPresets.all.first(where: { $0.recipe.pipeline == workingRecipe.pipeline && $0.id != BuiltinPresets.neutralID })?.recipe
+    }
+
+    private func presetAnchorValue(for dial: AdjustmentDialID) -> Float? {
+        guard let base = matchedBuiltinPresetRecipe else { return nil }
+        switch dial {
+        case .deepFusion:  return base.appleFusionStrength
+        case .exposure:    return base.exposureEV
+        case .contrast:    return base.contrast
+        case .highlights:  return -base.highlightRollOff
+        case .shadows:     return -base.shadowToe
+        case .whitePoint:  return base.whitePoint
+        case .blackPoint:  return base.blackFloorLift
+        case .saturation:  return base.baseSaturation
+        case .midtoneSat:  return base.midtoneSaturationBoost
+        case .dirPurity:   return base.dirCouplerPurity
+        case .colorChrome: return base.colorChromeDensity
+        case .redHue:      return base.redHueShift
+        case .greenHue:    return base.greenHueShift
+        case .blueHue:     return base.blueHueShift
+        case .vignette:    return base.vignetteAmount
+        case .grain:       return base.grainIntensity
+        case .halation:    return base.halationAmount
+        case .monochrome, .monoRed, .monoGreen: return nil
         }
     }
 
@@ -999,6 +1081,7 @@ public struct PhotoLabEditorView: View {
                             value: $workingRecipe.splitBalance,
                             range: 0.15...0.85,
                             baseline: 0.50,
+                            presetAnchor: matchedBuiltinPresetRecipe?.splitBalance,
                             onDoubleTapReset: {
                                 withAnimation(.snappy(duration: 0.16)) {
                                     workingRecipe.splitBalance = 0.50
@@ -1125,7 +1208,8 @@ public struct PhotoLabEditorView: View {
                 PrecisionRulerSlider(
                     value: dialBinding(for: activeDial),
                     range: activeDial.range,
-                    baseline: activeDial.defaultValue,
+                    baseline: activeDial.rulerOrigin,
+                    presetAnchor: presetAnchorValue(for: activeDial),
                     accentGradient: activeDial.spectrumColors ?? [],
                     onDoubleTapReset: {
                         withAnimation(.snappy(duration: 0.16)) {
@@ -1243,6 +1327,10 @@ public struct PhotoLabEditorView: View {
         if dial == .monochrome {
             return workingRecipe.isMonochrome
         }
+        if dial == .deepFusion {
+            let ref = matchedBuiltinPresetRecipe?.appleFusionStrength ?? dial.defaultValue
+            return abs(dialValue(for: dial) - ref) > dial.epsilon
+        }
         return abs(dialValue(for: dial) - dial.defaultValue) > dial.epsilon
     }
 
@@ -1313,6 +1401,8 @@ public struct PhotoLabEditorView: View {
             if workingRecipe.pipeline.isInherentMonochrome {
                 workingRecipe.pipeline = .standard
             }
+        } else if dial == .deepFusion {
+            setDialValue(matchedBuiltinPresetRecipe?.appleFusionStrength ?? dial.defaultValue, for: dial)
         } else {
             setDialValue(dial.defaultValue, for: dial)
         }
@@ -2012,6 +2102,13 @@ private enum AdjustmentDialID: String, Identifiable, Hashable {
         }
     }
 
+    var rulerOrigin: Float {
+        switch self {
+        case .deepFusion: return 0.0
+        default:          return defaultValue
+        }
+    }
+
     var defaultValue: Float {
         switch self {
         case .deepFusion: return 0.65
@@ -2043,12 +2140,13 @@ private enum AdjustmentDialID: String, Identifiable, Hashable {
     }
 
     func normalizedDeviation(for value: Float) -> Double {
-        let delta = value - defaultValue
+        let origin = rulerOrigin
+        let delta = value - origin
         if delta >= 0 {
-            let maxPos = max(1e-5, range.upperBound - defaultValue)
+            let maxPos = max(1e-5, range.upperBound - origin)
             return min(1.0, Double(delta / maxPos))
         } else {
-            let maxNeg = max(1e-5, defaultValue - range.lowerBound)
+            let maxNeg = max(1e-5, origin - range.lowerBound)
             return max(-1.0, Double(delta / maxNeg))
         }
     }

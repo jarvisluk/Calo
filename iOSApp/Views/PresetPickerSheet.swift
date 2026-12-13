@@ -65,6 +65,10 @@ public struct PresetPickerSheet: View {
                     ForEach(BuiltinPresets.filmPresets.filter { $0.inspiration == .apple }) { preset in
                         presetRow(preset)
                     }
+
+                    if presetStore.liveRecipe.pipeline.isAppleNative {
+                        appleDeepFusionSliderRow
+                    }
                 }
 
                 Section(L10n.tr("presets.ricoh_gr")) {
@@ -246,6 +250,58 @@ public struct PresetPickerSheet: View {
             .padding(.vertical, 2)
         }
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var appleDeepFusionSliderRow: some View {
+        let current = presetStore.liveRecipe.appleFusionStrength
+        let base = presetStore.activePreset.recipe.appleFusionStrength
+        let isModified = abs(current - base) > 0.015
+
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Label(L10n.tr("lab.detail.deep_fusion"), systemImage: "square.3.layers.3d")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(.primary)
+
+                Spacer()
+
+                Button {
+                    guard isModified else { return }
+                    Haptics.detent()
+                    presetStore.updateLiveRecipe { $0.appleFusionStrength = base }
+                } label: {
+                    HStack(spacing: 4) {
+                        if isModified {
+                            Image(systemName: "arrow.counterclockwise")
+                                .font(.system(size: 10, weight: .bold))
+                        }
+                        Text(String(format: "%.0f%%", current * 100.0))
+                            .font(.footnote.weight(.semibold))
+                            .fontDesign(.rounded)
+                            .monospacedDigit()
+                    }
+                    .foregroundStyle(isModified ? Color.appleCameraYellow : .secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.fmt("camera.reset_single_fmt", L10n.tr("ctrl.deep_fusion")))
+            }
+
+            PrecisionRulerSlider(
+                value: Binding(
+                    get: { presetStore.liveRecipe.appleFusionStrength },
+                    set: { val in presetStore.updateLiveRecipe { $0.appleFusionStrength = val } }
+                ),
+                range: 0.0...1.0,
+                baseline: 0.0,
+                presetAnchor: base,
+                onDoubleTapReset: {
+                    presetStore.updateLiveRecipe { $0.appleFusionStrength = base }
+                }
+            )
+            .accessibilityLabel(L10n.tr("ctrl.deep_fusion"))
+            .accessibilityValue(String(format: "%.0f%%", current * 100.0))
+        }
+        .padding(.vertical, 4)
     }
 
     private var modifiedBadge: some View {

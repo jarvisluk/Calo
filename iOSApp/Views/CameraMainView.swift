@@ -116,10 +116,14 @@ public struct CameraMainView: View {
     }
 
     private var visiblePrimaryControls: [PrimaryCameraControl] {
-        if camera.presetStore.liveRecipe.pipeline.isAppleNative {
-            return PrimaryCameraControl.allCases
+        let recipe = camera.presetStore.liveRecipe
+        let isApple = recipe.pipeline.isAppleNative
+        let isMono = recipe.isMonochrome || recipe.pipeline.isInherentMonochrome
+        return PrimaryCameraControl.allCases.filter { control in
+            if control == .deepFusion && !isApple { return false }
+            if control == .saturation && isMono { return false }
+            return true
         }
-        return PrimaryCameraControl.allCases.filter { $0 != .deepFusion }
     }
 
     private var hasNonNeutralPreset: Bool {
@@ -461,8 +465,16 @@ public struct CameraMainView: View {
             syncSessionPauseState()
         }
         .onChange(of: camera.presetStore.liveRecipe.pipeline.isAppleNative) { _, isApple in
-            if !isApple && selectedControl == .deepFusion {
+            if isApple {
+                isTwoDPanelExpanded = false
+                selectedControl = .deepFusion
+            } else if selectedControl == .deepFusion {
                 selectedControl = .brightness
+            }
+        }
+        .onChange(of: camera.presetStore.liveRecipe.isMonochrome || camera.presetStore.liveRecipe.pipeline.isInherentMonochrome) { _, isMono in
+            if isMono && selectedControl == .saturation {
+                selectedControl = camera.presetStore.liveRecipe.pipeline.isAppleNative ? .deepFusion : .brightness
             }
         }
         .sheet(isPresented: $isShowingSettings) {
@@ -1201,7 +1213,12 @@ public struct CameraMainView: View {
                         set: { val in camera.presetStore.updateLiveRecipe { $0.splitBalance = val } }
                     ),
                     range: 0.15...0.85,
-                    baseline: camera.presetStore.activePreset.recipe.splitBalance
+                    baseline: 0.50,
+                    presetAnchor: camera.presetStore.activePreset.recipe.splitBalance,
+                    onDoubleTapReset: {
+                        let baseBalance = camera.presetStore.activePreset.recipe.splitBalance
+                        camera.presetStore.updateLiveRecipe { $0.splitBalance = baseBalance }
+                    }
                 )
                 .accessibilityLabel(L10n.tr("camera.split_balance_a11y"))
 
@@ -1370,7 +1387,11 @@ public struct CameraMainView: View {
             PrecisionRulerSlider(
                 value: binding(for: selectedControl),
                 range: range(for: selectedControl),
-                baseline: baselineValue(for: selectedControl)
+                baseline: neutralOrigin(for: selectedControl),
+                presetAnchor: baselineValue(for: selectedControl),
+                onDoubleTapReset: {
+                    resetSingleControl(selectedControl)
+                }
             )
             .id(selectedControl)
             .accessibilityLabel(selectedControl.localizedTitle)
@@ -2072,6 +2093,20 @@ public struct CameraMainView: View {
         case .contrast:    return -0.60...0.85
         case .saturation:  return 0.20...1.40
         case .whiteBalance, .splitToning: return -1.0...1.0
+        }
+    }
+
+    private func neutralOrigin(for control: PrimaryCameraControl) -> Float {
+        switch control {
+        case .deepFusion:  return 0.0
+        case .brightness:  return 0.0
+        case .whitePoint:  return 0.0
+        case .blackPoint:  return 0.0
+        case .highlights:  return 0.0
+        case .shadows:     return 0.0
+        case .contrast:    return 0.0
+        case .saturation:  return 1.0
+        case .whiteBalance, .splitToning: return 0.0
         }
     }
 

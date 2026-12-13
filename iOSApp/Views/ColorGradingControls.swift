@@ -123,6 +123,7 @@ public struct PrecisionRulerSlider: View {
     @Binding var value: Float
     let range: ClosedRange<Float>
     let baseline: Float
+    let presetAnchor: Float?
     let accentGradient: [Color]
     let showsActiveHighlight: Bool
     var onDoubleTapReset: (() -> Void)? = nil
@@ -149,6 +150,7 @@ public struct PrecisionRulerSlider: View {
         value: Binding<Float>,
         range: ClosedRange<Float>,
         baseline: Float,
+        presetAnchor: Float? = nil,
         accentGradient: [Color] = [],
         showsActiveHighlight: Bool = true,
         onDoubleTapReset: (() -> Void)? = nil
@@ -156,6 +158,7 @@ public struct PrecisionRulerSlider: View {
         self._value = value
         self.range = range
         self.baseline = baseline
+        self.presetAnchor = presetAnchor
         self.accentGradient = accentGradient
         self.showsActiveHighlight = showsActiveHighlight
         self.onDoubleTapReset = onDoubleTapReset
@@ -205,6 +208,16 @@ public struct PrecisionRulerSlider: View {
             let normBase = normalizedPosition(for: baseline)
             let thumbX = normVal * width
             let baseX = normBase * width
+            let validPresetAnchor: Float? = {
+                guard let anchor = presetAnchor,
+                      anchor >= range.lowerBound - span * 1e-3,
+                      anchor <= range.upperBound + span * 1e-3,
+                      abs(anchor - baseline) > span * 0.015 else {
+                    return nil
+                }
+                return anchor
+            }()
+            let presetAnchorX: CGFloat? = validPresetAnchor.map { normalizedPosition(for: $0) * width }
             let isModified = abs(value - baseline) > span * 0.01
             let highlightActive = isModified && showsActiveHighlight
             let hasSpectrumBar = !accentGradient.isEmpty
@@ -244,6 +257,16 @@ public struct PrecisionRulerSlider: View {
                     }()
                     let dotRect = CGRect(x: baseX - 2, y: 2.0, width: 4, height: 4)
                     ctx.fill(Path(ellipseIn: dotRect), with: .color(dotColor))
+
+                    if let anchorX = presetAnchorX {
+                        let atAnchor = validPresetAnchor.map { abs(value - $0) <= span * 0.01 } ?? false
+                        let anchorRect = CGRect(x: anchorX - 2.25, y: 1.75, width: 4.5, height: 4.5)
+                        ctx.stroke(
+                            Path(ellipseIn: anchorRect),
+                            with: .color(atAnchor ? Color.appleCameraYellow : Color.white.opacity(0.65)),
+                            lineWidth: 1.0
+                        )
+                    }
 
                     if hasSpectrumBar {
                         let barHeight: CGFloat = 3.0
@@ -296,7 +319,7 @@ public struct PrecisionRulerSlider: View {
                                     if let onDoubleTapReset {
                                         onDoubleTapReset()
                                     } else {
-                                        value = baseline
+                                        value = validPresetAnchor ?? baseline
                                     }
                                 }
                                 return
@@ -377,12 +400,29 @@ public struct PrecisionRulerSlider: View {
         let clampedX = min(width, max(0, x))
         let ratio = Float(clampedX / width)
         let baseRatio = Float(normalizedPosition(for: baseline))
+        let anchorCandidate: Float? = {
+            guard let anchor = presetAnchor,
+                  anchor >= range.lowerBound - span * 1e-3,
+                  anchor <= range.upperBound + span * 1e-3,
+                  abs(anchor - baseline) > span * 0.015 else {
+                return nil
+            }
+            return anchor
+        }()
+        let anchorRatio = anchorCandidate.map { Float(normalizedPosition(for: $0)) }
 
         let snapRatioThreshold: Float = snappedToBaseline ? 0.024 : 0.014
         let nearBase = abs(ratio - baseRatio) < snapRatioThreshold
+        let nearAnchor = anchorRatio.map { abs(ratio - $0) < snapRatioThreshold } ?? false
         var nextVal = value(forNormalizedRatio: ratio)
         if nearBase {
             nextVal = baseline
+            if !snappedToBaseline || animated {
+                snappedToBaseline = true
+                Haptics.detent()
+            }
+        } else if nearAnchor, let anchorCandidate {
+            nextVal = anchorCandidate
             if !snappedToBaseline || animated {
                 snappedToBaseline = true
                 Haptics.detent()
