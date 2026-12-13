@@ -59,24 +59,18 @@ public struct RAWDecodeProfile: Equatable, Sendable {
         case .cleanFilmic:
             if isProRAW {
                 switch pipeline {
-                case .appleNatural:
+                case .appleNatural, .appleNeutralMono:
                     boostAmount = 0.35 + 0.65 * fusion
                     localToneMapAmount = 0.95 * fusion
                     exposure = 0.0
-                    sharpnessAmount = 0.25 * fusion
-                    detailAmount = 0.75 * fusion
+                    sharpnessAmount = 0.20 * fusion
+                    detailAmount = 0.65 * fusion
                 case .appleAutoEnhance:
                     boostAmount = 0.35 + 0.60 * fusion
                     localToneMapAmount = 0.85 * fusion
                     exposure = 0.0
-                    sharpnessAmount = 0.20 * fusion
-                    detailAmount = 0.65 * fusion
-                case .appleNeutralMono:
-                    boostAmount = 0.35 + 0.65 * fusion
-                    localToneMapAmount = 0.88 * fusion
-                    exposure = 0.0
-                    sharpnessAmount = 0.26 * fusion
-                    detailAmount = 0.72 * fusion
+                    sharpnessAmount = 0.16 * fusion
+                    detailAmount = 0.55 * fusion
                 default:
                     boostAmount = 1.0
                     localToneMapAmount = pipeline.prefersSceneReferredRAW ? 0.34 : 0.48
@@ -86,16 +80,11 @@ public struct RAWDecodeProfile: Equatable, Sendable {
                 }
             } else {
                 switch pipeline {
-                case .appleNatural, .appleNeutralMono:
-                    boostAmount = 0.30 + 0.65 * fusion
+                case .appleNatural, .appleAutoEnhance, .appleNeutralMono:
+                    boostAmount = 0.85
                     exposure = 0.0
                     sharpnessAmount = 0.0
-                    detailAmount = 0.45 * fusion
-                case .appleAutoEnhance:
-                    boostAmount = 0.30 + 0.60 * fusion
-                    exposure = 0.0
-                    sharpnessAmount = 0.0
-                    detailAmount = 0.40 * fusion
+                    detailAmount = 0.0
                 default:
                     boostAmount = pipeline.prefersSceneReferredRAW ? 0.25 : 0.50
                     exposure = pipeline.prefersSceneReferredRAW ? 0.12 : 0.0

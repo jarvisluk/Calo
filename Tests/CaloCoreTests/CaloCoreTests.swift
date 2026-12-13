@@ -1180,7 +1180,12 @@ struct CaloCoreTests {
                 let (eA, outA) = signatures[i]
                 let (eB, outB) = signatures[j]
                 let maxDiff = zip(outA, outB).map { simd_distance($0, $1) }.max() ?? 0
-                #expect(maxDiff > 0.015, "管线 \(eA.asciiIdentifier) 与 \(eB.asciiIdentifier) 在相同中性参数下差异过小: \(maxDiff)")
+                let isNativePassthroughPair = (eA == .standard && eB == .appleNatural) || (eA == .appleNatural && eB == .standard)
+                if isNativePassthroughPair {
+                    #expect(maxDiff < 1e-5, "Apple Natural 在纯 LUT 映射下应为原生零叠加直通: \(maxDiff)")
+                } else {
+                    #expect(maxDiff > 0.015, "管线 \(eA.asciiIdentifier) 与 \(eB.asciiIdentifier) 在相同中性参数下差异过小: \(maxDiff)")
+                }
             }
         }
     }
@@ -1812,7 +1817,7 @@ struct CaloCoreTests {
         #expect(cnSkinHueDeg > 36.0 && cnSkinHueDeg < 66.0, "Classic Neg. 人像肤色应停留在自然区间内: \(cnSkinHueDeg)°")
     }
 
-    @Test("Apple 原生系统管线：去风格化中性无色偏、Natural/Contrast/Mono 物理特征、Auto Enhance 自适应扩展与用户滑块叠加")
+    @Test("Apple 原生系统管线：Natural 零二次滤镜直通、Auto Enhance 强度可调、Mono 纯正黑白与 ProRAW/Bayer RAW 原生解码")
     func appleNativeSystemPipelinesBehaveDestylizedAndAdaptive() throws {
         let p3 = CGColorSpace(name: CGColorSpace.displayP3)!
         let pipeline = FilmRenderPipeline()
@@ -1833,6 +1838,8 @@ struct CaloCoreTests {
         let whiteCG = try makeSolidP3CG(1.0, 1.0, 1.0)
         let vividRedCG = try makeSolidP3CG(0.86, 0.20, 0.18)
 
+        let rawDark = sampleRGBA(of: darkGrayCG, x: 16, y: 16)
+        let rawMid = sampleRGBA(of: midGrayCG, x: 16, y: 16)
         let natDark = sampleRGBA(of: try #require(pipeline.renderGradedCGImage(from: darkGrayCG, recipe: BuiltinPresets.appleNatural.recipe)), x: 16, y: 16)
         let natMid = sampleRGBA(of: try #require(pipeline.renderGradedCGImage(from: midGrayCG, recipe: BuiltinPresets.appleNatural.recipe)), x: 16, y: 16)
         let natWhite = sampleRGBA(of: try #require(pipeline.renderGradedCGImage(from: whiteCG, recipe: BuiltinPresets.appleNatural.recipe)), x: 16, y: 16)
@@ -1841,7 +1848,8 @@ struct CaloCoreTests {
             let spread = max(abs(Int(px.r) - Int(px.g)), abs(Int(px.g) - Int(px.b)))
             #expect(spread <= 1, "Apple 去风格化管线中性灰不应产生色偏: \(px)")
         }
-        #expect(Int(natDark.g) > 46, "Apple Natural 应温和提亮暗部细节: \(natDark)")
+        #expect(abs(Int(natDark.g) - Int(rawDark.g)) <= 1, "Apple Natural 对已完成硬件 Deep Fusion 的 HEIF/SDR 应零二次滤镜直通: \(natDark) vs \(rawDark)")
+        #expect(abs(Int(natMid.g) - Int(rawMid.g)) <= 1, "Apple Natural 中灰应保持原生无二次叠加: \(natMid) vs \(rawMid)")
         #expect(natWhite.g >= 253, "Apple 管线应保持纯净亮白")
 
         var monoWithSpatial = BuiltinPresets.appleNeutralMono.recipe
@@ -1907,7 +1915,8 @@ struct CaloCoreTests {
         #expect(proApple50.sharpnessAmount > proApple0.sharpnessAmount && proApple100.sharpnessAmount > proApple50.sharpnessAmount)
         #expect(proApple100.localToneMapAmount == proApple100HDR.localToneMapAmount)
         #expect(proApple100.localToneMapAmount > proGR.localToneMapAmount + 0.40)
-        #expect(bayerApple100.boostAmount > bayerApple0.boostAmount + 0.55)
+        #expect(abs(bayerApple0.boostAmount - 0.85) < 1e-5 && abs(bayerApple100.boostAmount - 0.85) < 1e-5)
+        #expect(bayerApple100.localToneMapAmount == 0.0 && bayerApple100.detailAmount == 0.0 && bayerApple100.sharpnessAmount == 0.0)
         #expect(proApple100.boostShadowAmount == 1.0)
         #expect(pureApple.localToneMapAmount == 0.0 && pureApple.boostAmount == 0.0 && pureApple.detailAmount == 0.0)
 
@@ -1916,11 +1925,9 @@ struct CaloCoreTests {
         var natFull = BuiltinPresets.appleNatural.recipe
         natFull.appleFusionStrength = 1.0
         #expect(natZero.appleUserAdjustmentDeltaRecipe == nil && natFull.appleUserAdjustmentDeltaRecipe == nil)
-        let pxRawDark = sampleRGBA(of: darkGrayCG, x: 16, y: 16)
         let pxNatZero = sampleRGBA(of: try #require(pipeline.renderGradedCGImage(from: darkGrayCG, recipe: natZero)), x: 16, y: 16)
         let pxNatFull = sampleRGBA(of: try #require(pipeline.renderGradedCGImage(from: darkGrayCG, recipe: natFull)), x: 16, y: 16)
-        #expect(abs(Int(pxNatZero.g) - Int(pxRawDark.g)) <= 1, "0% Deep Fusion 应接近零干预直通: \(pxNatZero) vs \(pxRawDark)")
-        #expect(Int(pxNatFull.g) > Int(natDark.g) && Int(natDark.g) > Int(pxNatZero.g), "Deep Fusion 强度 0% -> 60% -> 100% 应单调增强局部影调: \(pxNatZero.g) -> \(natDark.g) -> \(pxNatFull.g)")
+        #expect(abs(Int(pxNatZero.g) - Int(rawDark.g)) <= 1 && abs(Int(pxNatFull.g) - Int(rawDark.g)) <= 1, "Apple Natural 对 SDR 输入始终保持纯原生直通: \(pxNatZero) / \(pxNatFull) vs \(rawDark)")
 
         var autoZero = BuiltinPresets.appleAutoEnhance.recipe
         autoZero.appleFusionStrength = 0.0
@@ -1931,12 +1938,12 @@ struct CaloCoreTests {
         let zeroSpan = Int(sampleRGBA(of: autoZeroOut, x: 123, y: 48).r) - Int(sampleRGBA(of: autoZeroOut, x: 4, y: 48).r)
         let fullSpan = Int(sampleRGBA(of: autoFullOut, x: 123, y: 48).r) - Int(sampleRGBA(of: autoFullOut, x: 4, y: 48).r)
         #expect(abs(zeroSpan - flatSpan) <= 2, "Auto 0% 强度不应拉伸反差: \(zeroSpan) vs \(flatSpan)")
-        #expect(fullSpan > autoSpan && autoSpan > zeroSpan, "Auto Deep Fusion 强度 0% -> 70% -> 100% 应单调扩展动态范围: \(zeroSpan) -> \(autoSpan) -> \(fullSpan)")
+        #expect(fullSpan > autoSpan && autoSpan > zeroSpan, "Apple Auto Enhance 强度 0% -> 70% -> 100% 应单调扩展动态范围: \(zeroSpan) -> \(autoSpan) -> \(fullSpan)")
 
         var monoZero = BuiltinPresets.appleNeutralMono.recipe
         monoZero.appleFusionStrength = 0.0
         let monoZeroRed = sampleRGBA(of: try #require(pipeline.renderGradedCGImage(from: vividRedCG, recipe: monoZero)), x: 16, y: 16)
-        #expect(max(abs(Int(monoZeroRed.r) - Int(monoZeroRed.g)), abs(Int(monoZeroRed.g) - Int(monoZeroRed.b))) <= 1, "Apple Mono 0% 融合强度仍应保持纯净黑白")
+        #expect(max(abs(Int(monoZeroRed.r) - Int(monoZeroRed.g)), abs(Int(monoZeroRed.g) - Int(monoZeroRed.b))) <= 1, "Apple Mono 仍应保持纯净黑白")
 
         let legacyAppleJSON = #"{"pipeline":"apple_natural"}"#.data(using: .utf8)!
         let decodedLegacyApple = try JSONDecoder().decode(FilmRecipe.self, from: legacyAppleJSON)
@@ -1945,6 +1952,20 @@ struct CaloCoreTests {
         let retiredContrastJSON = #"{"pipeline":"apple_rich_contrast"}"#.data(using: .utf8)!
         let decodedRetiredContrast = try JSONDecoder().decode(FilmRecipe.self, from: retiredContrastJSON)
         #expect(decodedRetiredContrast.pipeline == .appleNatural)
+
+        let proRAWComment = PhotoCaptureMetadata(
+            presetName: BuiltinPresets.appleNatural.name,
+            recipe: BuiltinPresets.appleNatural.recipe,
+            captureFormat: .proRAW
+        ).makeUserComment()
+        #expect(proRAWComment.contains("DeepFusion: 60%"))
+
+        let heifNaturalComment = PhotoCaptureMetadata(
+            presetName: BuiltinPresets.appleNatural.name,
+            recipe: BuiltinPresets.appleNatural.recipe,
+            captureFormat: .heif
+        ).makeUserComment()
+        #expect(!heifNaturalComment.contains("DeepFusion:") && !heifNaturalComment.contains("AutoEnhance:"))
 
         let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("CaloAppleTest_\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: tempDir) }
@@ -1962,7 +1983,7 @@ struct CaloCoreTests {
         ))
         let inspected = PhotoFileInspector.inspect(data: bundle.bakedData, fileName: "apple_auto.\(bundle.bakedFileExtension)")
         #expect(inspected.userComment?.contains("Engine: Apple-CoreImage-AutoEnhance") == true)
-        #expect(inspected.userComment?.contains("DeepFusion: 45%") == true)
+        #expect(inspected.userComment?.contains("AutoEnhance: 45%") == true)
         #expect(pipeline.photoCIContext !== pipeline.ciContext, "拍照后台渲染与实时取景必须隔离独立 CIContext 以避免 GPU 队列死锁")
         if let q1 = pipeline.commandQueue, let q2 = pipeline.photoCommandQueue {
             #expect(q1 !== q2, "拍照与实时取景必须使用独立 MTLCommandQueue")

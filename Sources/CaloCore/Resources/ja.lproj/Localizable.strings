@@ -67,9 +67,9 @@
 
 "preset.neutral.name" = "オリジナル";
 "preset.neutral.subtitle" = "標準 Display P3 カラー";
-"preset.apple_natural.subtitle" = "Apple ナチュラル · 局所トーンと自然な肌色";
-"preset.apple_auto_enhance.subtitle" = "Apple スマート補正 · 自動ヒストグラム最適化";
-"preset.apple_neutral_mono.subtitle" = "Apple ニュートラルモノ · 素直な白黒階調";
+"preset.apple_natural.subtitle" = "ハードウェア Deep Fusion 直通 · 二次加工なし";
+"preset.apple_auto_enhance.subtitle" = "Apple 自動補正 · 強度調整対応の適応トーン";
+"preset.apple_neutral_mono.subtitle" = "ハードウェア Deep Fusion + 純正ニュートラル白黒";
 "preset.ricoh_positive.subtitle" = "高コントラスト・リバーサル";
 "preset.ricoh_negative.subtitle" = "柔らかな階調と暖色トーン";
 "preset.ricoh_hibw.subtitle" = "硬調モノクローム";
@@ -85,13 +85,13 @@
 "pipeline.standard.desc" = "ロスレス直通と標準 OKLab 知覚カラーパイプライン";
 "pipeline.apple_natural.name" = "Apple ネイティブ自然";
 "pipeline.apple_natural.badge" = "Apple · Deep Fusion";
-"pipeline.apple_natural.desc" = "強度調整対応 Apple Deep Fusion / ProRAW 局所トーン + 肌色保護鮮やかさ + 輝度シャープ";
+"pipeline.apple_natural.desc" = "ハードウェア Deep Fusion / Photonic Engine 原生出力。ProRAW 時は局所トーン強度を調整可能";
 "pipeline.apple_auto_enhance.name" = "Apple 自動最適化";
-"pipeline.apple_auto_enhance.badge" = "Apple · Auto Fusion";
-"pipeline.apple_auto_enhance.desc" = "強度調整対応 Deep Fusion + Core Image autoAdjustmentFilters 自動トーン補正";
+"pipeline.apple_auto_enhance.badge" = "Apple · 自動補正";
+"pipeline.apple_auto_enhance.desc" = "ハードウェア Deep Fusion + Core Image autoAdjustmentFilters（強度調整対応）";
 "pipeline.apple_neutral_mono.name" = "Apple ピュアモノクロ";
-"pipeline.apple_neutral_mono.badge" = "Apple · Mono Fusion";
-"pipeline.apple_neutral_mono.desc" = "強度調整対応 Deep Fusion 局所階調 + Apple 標準 CIPhotoEffectMono 中性白黒";
+"pipeline.apple_neutral_mono.badge" = "Apple · 純正モノクロ";
+"pipeline.apple_neutral_mono.desc" = "ハードウェア Deep Fusion + Apple 純正 Core Image CIPhotoEffectMono 中性白黒";
 "pipeline.ricoh_positive.name" = "Ricoh GR ポジ ISP";
 "pipeline.ricoh_positive.badge" = "GR ISP · 輝度連動";
 "pipeline.ricoh_positive.desc" = "輝度3次多項式 + 輝度正規化RGB再構成 + 非対称中低域彩度 + GR先鋭度";

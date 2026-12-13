@@ -599,7 +599,9 @@ public struct PhotoInfoSheetView: View {
     private func buildRecipeBadges(_ r: FilmRecipe) -> [RecipeBadgeItem] {
         var list: [RecipeBadgeItem] = []
         list.append(RecipeBadgeItem(title: L10n.tr("info.pipeline"), value: r.pipeline.shortBadge))
-        if r.pipeline.isAppleNative {
+        if r.pipeline == .appleAutoEnhance {
+            list.append(RecipeBadgeItem(title: L10n.tr("ctrl.auto_enhance"), value: String(format: "%.0f%%", r.appleFusionStrength * 100)))
+        } else if r.pipeline.isAppleNative, info?.userComment?.contains("DeepFusion:") == true {
             list.append(RecipeBadgeItem(title: L10n.tr("ctrl.deep_fusion"), value: String(format: "%.0f%%", r.appleFusionStrength * 100)))
         }
         if r.isMonochrome || r.pipeline.isInherentMonochrome {

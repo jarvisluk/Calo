@@ -206,14 +206,7 @@ public enum StabilizationController {
             case .quality: desired = .quality
             }
             if let recipe, recipe.pipeline.isAppleNative {
-                let fusion = min(1.0, max(0.0, recipe.appleFusionStrength))
-                if fusion <= 0.05 && !expectsProRAW {
-                    desired = .speed
-                } else if fusion > 0.55 {
-                    desired = .quality
-                } else if desired == .speed {
-                    desired = .balanced
-                }
+                desired = .quality
             }
             if (zoomPlan?.captureTier == .full48MP || config.hdrMode.isEnabled) && desired == .speed {
                 desired = .balanced

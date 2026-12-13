@@ -639,6 +639,35 @@
         }
       }
     },
+    "ctrl.auto_enhance": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto Enhance"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动增强"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動增強"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動補正"
+          }
+        }
+      }
+    },
     "ctrl.deep_fusion": {
       "extractionState": "manual",
       "localizations": {
@@ -7102,6 +7131,35 @@
           "stringUnit": {
             "state": "translated",
             "value": "緑フィルタ"
+          }
+        }
+      }
+    },
+    "lab.detail.auto_enhance": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Auto Enhance Strength"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 自动增强强度"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 自動增強強度"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 自動補正強度"
           }
         }
       }

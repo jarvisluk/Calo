@@ -7,6 +7,7 @@ public struct PresetPickerSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @Bindable var presetStore: PresetStore
+    let isProRAWActive: Bool
     let onOpenFullPhotoLab: () -> Void
     let onQuickSaveLivePreset: () -> Void
 
@@ -14,10 +15,12 @@ public struct PresetPickerSheet: View {
 
     public init(
         presetStore: PresetStore,
+        isProRAWActive: Bool = false,
         onOpenFullPhotoLab: @escaping () -> Void,
         onQuickSaveLivePreset: @escaping () -> Void
     ) {
         self.presetStore = presetStore
+        self.isProRAWActive = isProRAWActive
         self.onOpenFullPhotoLab = onOpenFullPhotoLab
         self.onQuickSaveLivePreset = onQuickSaveLivePreset
     }
@@ -66,7 +69,7 @@ public struct PresetPickerSheet: View {
                         presetRow(preset)
                     }
 
-                    if presetStore.liveRecipe.pipeline.isAppleNative {
+                    if showsAppleStrengthSlider {
                         appleDeepFusionSliderRow
                     }
                 }
@@ -252,14 +255,22 @@ public struct PresetPickerSheet: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
+    private var showsAppleStrengthSlider: Bool {
+        let pipeline = presetStore.liveRecipe.pipeline
+        return pipeline == .appleAutoEnhance || (pipeline.isAppleNative && isProRAWActive)
+    }
+
     private var appleDeepFusionSliderRow: some View {
         let current = presetStore.liveRecipe.appleFusionStrength
         let base = presetStore.activePreset.recipe.appleFusionStrength
         let isModified = abs(current - base) > 0.015
+        let isAutoEnhance = (presetStore.liveRecipe.pipeline == .appleAutoEnhance)
+        let titleKey = isAutoEnhance ? "lab.detail.auto_enhance" : "lab.detail.deep_fusion"
+        let shortKey = isAutoEnhance ? "ctrl.auto_enhance" : "ctrl.deep_fusion"
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Label(L10n.tr("lab.detail.deep_fusion"), systemImage: "square.3.layers.3d")
+                Label(L10n.tr(titleKey), systemImage: isAutoEnhance ? "wand.and.stars" : "square.3.layers.3d")
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(.primary)
 
@@ -283,7 +294,7 @@ public struct PresetPickerSheet: View {
                     .foregroundStyle(isModified ? Color.appleCameraYellow : .secondary)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(L10n.fmt("camera.reset_single_fmt", L10n.tr("ctrl.deep_fusion")))
+                .accessibilityLabel(L10n.fmt("camera.reset_single_fmt", L10n.tr(shortKey)))
             }
 
             PrecisionRulerSlider(
@@ -298,7 +309,7 @@ public struct PresetPickerSheet: View {
                     presetStore.updateLiveRecipe { $0.appleFusionStrength = base }
                 }
             )
-            .accessibilityLabel(L10n.tr("ctrl.deep_fusion"))
+            .accessibilityLabel(L10n.tr(shortKey))
             .accessibilityValue(String(format: "%.0f%%", current * 100.0))
         }
         .padding(.vertical, 4)

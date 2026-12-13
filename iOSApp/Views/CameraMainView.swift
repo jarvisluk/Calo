@@ -115,12 +115,30 @@ public struct CameraMainView: View {
         self.camera = camera
     }
 
+    private var isProRAWActive: Bool {
+        camera.captureConfig.formatMode == .proRAW && camera.telemetry.supportsProRAW
+    }
+
+    private var showsAppleAlgorithmStrength: Bool {
+        let pipeline = camera.presetStore.liveRecipe.pipeline
+        return pipeline == .appleAutoEnhance || (pipeline.isAppleNative && isProRAWActive)
+    }
+
+    private var appleStrengthControlTitle: String {
+        camera.presetStore.liveRecipe.pipeline == .appleAutoEnhance
+            ? L10n.tr("ctrl.auto_enhance")
+            : L10n.tr("ctrl.deep_fusion")
+    }
+
+    private func displayTitle(for control: PrimaryCameraControl) -> String {
+        control == .deepFusion ? appleStrengthControlTitle : control.localizedTitle
+    }
+
     private var visiblePrimaryControls: [PrimaryCameraControl] {
         let recipe = camera.presetStore.liveRecipe
-        let isApple = recipe.pipeline.isAppleNative
         let isMono = recipe.isMonochrome || recipe.pipeline.isInherentMonochrome
         return PrimaryCameraControl.allCases.filter { control in
-            if control == .deepFusion && !isApple { return false }
+            if control == .deepFusion && !showsAppleAlgorithmStrength { return false }
             if control == .saturation && isMono { return false }
             return true
         }
@@ -464,8 +482,8 @@ public struct CameraMainView: View {
         .onChange(of: isShowingSettings) { _, _ in
             syncSessionPauseState()
         }
-        .onChange(of: camera.presetStore.liveRecipe.pipeline.isAppleNative) { _, isApple in
-            if isApple {
+        .onChange(of: showsAppleAlgorithmStrength) { _, shows in
+            if shows {
                 isTwoDPanelExpanded = false
                 selectedControl = .deepFusion
             } else if selectedControl == .deepFusion {
@@ -474,7 +492,7 @@ public struct CameraMainView: View {
         }
         .onChange(of: camera.presetStore.liveRecipe.isMonochrome || camera.presetStore.liveRecipe.pipeline.isInherentMonochrome) { _, isMono in
             if isMono && selectedControl == .saturation {
-                selectedControl = camera.presetStore.liveRecipe.pipeline.isAppleNative ? .deepFusion : .brightness
+                selectedControl = showsAppleAlgorithmStrength ? .deepFusion : .brightness
             }
         }
         .sheet(isPresented: $isShowingSettings) {
@@ -487,6 +505,7 @@ public struct CameraMainView: View {
         .sheet(isPresented: $isShowingPresetSheet) {
             PresetPickerSheet(
                 presetStore: camera.presetStore,
+                isProRAWActive: isProRAWActive,
                 onOpenFullPhotoLab: {
                     isShowingPhotoLabFromPresets = true
                 },
@@ -1275,7 +1294,7 @@ public struct CameraMainView: View {
                                         .font(.footnote.weight(isSelected ? .semibold : .regular))
                                         .symbolRenderingMode(.hierarchical)
 
-                                    Text(control.localizedTitle)
+                                    Text(displayTitle(for: control))
                                         .font(.footnote.weight(isSelected ? .semibold : .medium))
                                         .lineLimit(1)
                                         .fixedSize()
@@ -1316,7 +1335,7 @@ public struct CameraMainView: View {
                                         Haptics.detent()
                                         resetSingleControl(control)
                                     } label: {
-                                        Label(L10n.fmt("camera.reset_single_fmt", control.localizedTitle), systemImage: "arrow.uturn.backward")
+                                        Label(L10n.fmt("camera.reset_single_fmt", displayTitle(for: control)), systemImage: "arrow.uturn.backward")
                                     }
                                 }
                                 if camera.presetStore.hasLiveRecipeModifications {
@@ -1336,7 +1355,7 @@ public struct CameraMainView: View {
                                     }
                                 }
                             }
-                            .accessibilityLabel(control.localizedTitle)
+                            .accessibilityLabel(displayTitle(for: control))
                             .accessibilityValue(accessibilityValue(for: control))
                             .accessibilityAddTraits(isSelected ? .isSelected : [])
                             .id(control)
@@ -1381,7 +1400,7 @@ public struct CameraMainView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(CameraPressButtonStyle(pressedScale: 0.94))
-            .accessibilityLabel(L10n.fmt("camera.reset_single_fmt", selectedControl.localizedTitle))
+            .accessibilityLabel(L10n.fmt("camera.reset_single_fmt", displayTitle(for: selectedControl)))
             .accessibilityValue(formattedValue(for: selectedControl))
 
             PrecisionRulerSlider(
@@ -1394,7 +1413,7 @@ public struct CameraMainView: View {
                 }
             )
             .id(selectedControl)
-            .accessibilityLabel(selectedControl.localizedTitle)
+            .accessibilityLabel(displayTitle(for: selectedControl))
             .accessibilityValue(formattedValue(for: selectedControl))
 
             Color.clear

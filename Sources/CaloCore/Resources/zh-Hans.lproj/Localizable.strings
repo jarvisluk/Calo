@@ -67,9 +67,9 @@
 
 "preset.neutral.name" = "原色";
 "preset.neutral.subtitle" = "标准 Display P3 原色";
-"preset.apple_natural.subtitle" = "苹果原彩自然 · 系统局部影调与真实肤色";
-"preset.apple_auto_enhance.subtitle" = "苹果智能优化 · 系统自适应影调与色彩平衡";
-"preset.apple_neutral_mono.subtitle" = "苹果纯净黑白 · 系统中性灰阶与自然立体感";
+"preset.apple_natural.subtitle" = "硬件 Deep Fusion 直出 · 零二次滤镜叠加";
+"preset.apple_auto_enhance.subtitle" = "Apple 系统智能优化 · 可调强度自适应影调";
+"preset.apple_neutral_mono.subtitle" = "硬件 Deep Fusion + 系统原生中性黑白";
 "preset.ricoh_positive.subtitle" = "理光正片 · 通透高密度";
 "preset.ricoh_negative.subtitle" = "理光负片 · 柔和微暖";
 "preset.ricoh_hibw.subtitle" = "理光高反差黑白";
@@ -85,13 +85,13 @@
 "pipeline.standard.desc" = "零损耗直通与现代 OKLab 感知色彩管线";
 "pipeline.apple_natural.name" = "Apple 原生自然管线";
 "pipeline.apple_natural.badge" = "Apple · Deep Fusion";
-"pipeline.apple_natural.desc" = "可调强度 Apple Deep Fusion / ProRAW 局部影调 + 肤色保护鲜艳度 + 亮度微锐";
+"pipeline.apple_natural.desc" = "硬件 Deep Fusion / 光像引擎原生直出；ProRAW 模式下支持可调局部色调映射";
 "pipeline.apple_auto_enhance.name" = "Apple 系统智能优化";
-"pipeline.apple_auto_enhance.badge" = "Apple · Auto Fusion";
-"pipeline.apple_auto_enhance.desc" = "可调强度 Deep Fusion + Core Image autoAdjustmentFilters 场景自适应影调与平衡";
+"pipeline.apple_auto_enhance.badge" = "Apple · 自动增强";
+"pipeline.apple_auto_enhance.desc" = "硬件 Deep Fusion + Core Image autoAdjustmentFilters 可调强度自适应影调与平衡";
 "pipeline.apple_neutral_mono.name" = "Apple 纯净单色";
-"pipeline.apple_neutral_mono.badge" = "Apple · Mono Fusion";
-"pipeline.apple_neutral_mono.desc" = "可调强度 Deep Fusion 局部层次 + Apple 原生 CIPhotoEffectMono 中性灰阶";
+"pipeline.apple_neutral_mono.badge" = "Apple · 原生单色";
+"pipeline.apple_neutral_mono.desc" = "硬件 Deep Fusion + Apple 原生 Core Image CIPhotoEffectMono 中性黑白";
 "pipeline.ricoh_positive.name" = "理光 GR 正片 ISP";
 "pipeline.ricoh_positive.badge" = "GR ISP · 亮度耦合";
 "pipeline.ricoh_positive.desc" = "亮度三次多项式 + 亮度归一化 RGB 重建 + 非对称低中调饱和 + GR 微反差";

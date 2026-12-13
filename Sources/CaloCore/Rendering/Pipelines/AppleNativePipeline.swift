@@ -51,9 +51,8 @@ internal struct AppleAutoEnhanceParameters: Equatable, Sendable {
         )
     }
 
-    func scaled(by strength: Float, spatialScale: Float = 1.0) -> AppleAutoEnhanceParameters {
+    func scaled(by strength: Float) -> AppleAutoEnhanceParameters {
         let s = min(1.0, max(0.0, strength))
-        let hs = s * min(1.0, max(0.0, spatialScale))
         let sc = CGFloat(s)
         func lerpFromID(_ id: CGPoint, _ target: CGPoint) -> CGPoint {
             CGPoint(x: id.x + (target.x - id.x) * sc, y: id.y + (target.y - id.y) * sc)
@@ -64,8 +63,8 @@ internal struct AppleAutoEnhanceParameters: Equatable, Sendable {
             point2: lerpFromID(CGPoint(x: 0.50, y: 0.50), point2),
             point3: lerpFromID(CGPoint(x: 0.75, y: 0.75), point3),
             point4: lerpFromID(CGPoint(x: 1.0, y: 1.0), point4),
-            shadowAmount: shadowAmount * hs,
-            highlightAmount: 1.0 - (1.0 - highlightAmount) * hs,
+            shadowAmount: shadowAmount * s,
+            highlightAmount: 1.0 - (1.0 - highlightAmount) * s,
             vibranceAmount: vibranceAmount * s
         )
     }
@@ -132,11 +131,6 @@ internal final class AppleAutoEnhancePreviewState: @unchecked Sendable {
 }
 
 internal enum AppleNativePipeline {
-    private static let naturalToneSpline = MonotoneCubicSpline(
-        xs: [0.00, 0.12, 0.25, 0.50, 0.75, 0.90, 1.00],
-        ys: [0.00, 0.158, 0.305, 0.540, 0.764, 0.905, 1.00]
-    )
-
     private static let autoEnhanceReferenceSpline = MonotoneCubicSpline(
         xs: [0.00, 0.12, 0.25, 0.50, 0.75, 0.90, 1.00],
         ys: [0.00, 0.138, 0.278, 0.568, 0.812, 0.934, 1.00]
@@ -144,7 +138,7 @@ internal enum AppleNativePipeline {
 
     private static let neutralMonoToneSpline = MonotoneCubicSpline(
         xs: [0.00, 0.18, 0.50, 0.85, 1.00],
-        ys: [0.008, 0.145, 0.515, 0.898, 0.992]
+        ys: [0.008, 0.153, 0.510, 0.894, 0.992]
     )
 
     static func apply(
@@ -158,37 +152,21 @@ internal enum AppleNativePipeline {
     ) -> CIImage {
         guard !extent.isEmpty, !extent.isInfinite else { return inputImage }
 
-        let s = min(1.0, max(0.0, fusionStrength))
-        let spatialScale: Float = proRAWPreFused ? 0.30 : 1.0
-        let effSpatial = s * spatialScale
-        let safeSDR = clampUnitRange(inputImage, extent: extent)
-
         switch pipeline {
         case .appleNatural:
-            guard s > 1e-4 else { return safeSDR }
-            var out = safeSDR
-            if applySpatialAlgorithms && effSpatial > 1e-4 {
-                out = applyHighlightShadow(
-                    to: out,
-                    shadowAmount: 0.24 * effSpatial,
-                    highlightAmount: 1.0 - 0.11 * effSpatial
-                )
-            }
-            out = applyVibrance(to: out, amount: 0.16 * s)
-            if applySpatialAlgorithms && !proRAWPreFused {
-                out = applySharpenLuminance(to: out, extent: extent, sharpness: 0.24 * s, radius: 1.4)
-            }
-            return out.cropped(to: extent)
+            return inputImage.cropped(to: extent)
 
         case .appleAutoEnhance:
-            guard s > 1e-4 else { return safeSDR }
+            let s = min(1.0, max(0.0, fusionStrength))
+            guard s > 1e-4 else { return inputImage.cropped(to: extent) }
+            let safeSDR = clampUnitRange(inputImage, extent: extent)
             let baseParams: AppleAutoEnhanceParameters
             if let previewState {
                 baseParams = previewState.resolveBaseParameters(for: safeSDR, extent: extent)
             } else {
                 baseParams = analyzeAutoEnhance(image: safeSDR, extent: extent)
             }
-            let params = baseParams.scaled(by: s, spatialScale: spatialScale)
+            let params = baseParams.scaled(by: s)
 
             var out = safeSDR
             if params.hasToneCurveAdjustment {
@@ -211,27 +189,12 @@ internal enum AppleNativePipeline {
             if params.hasVibranceAdjustment {
                 out = applyVibrance(to: out, amount: params.vibranceAmount)
             }
-            if applySpatialAlgorithms && !proRAWPreFused {
-                out = applySharpenLuminance(to: out, extent: extent, sharpness: 0.20 * s, radius: 1.4)
-            }
             return out.cropped(to: extent)
 
         case .appleNeutralMono:
-            var out = safeSDR
-            if applySpatialAlgorithms && effSpatial > 1e-4 {
-                out = applyHighlightShadow(
-                    to: out,
-                    shadowAmount: 0.18 * effSpatial,
-                    highlightAmount: 1.0 - 0.12 * effSpatial
-                )
-            }
             let mono = CIFilter.photoEffectMono()
-            mono.inputImage = out
-            out = (mono.outputImage ?? out).cropped(to: extent)
-            if applySpatialAlgorithms && !proRAWPreFused && s > 1e-4 {
-                out = applySharpenLuminance(to: out, extent: extent, sharpness: 0.30 * s, radius: 1.5)
-            }
-            return out.cropped(to: extent)
+            mono.inputImage = clampUnitRange(inputImage, extent: extent)
+            return (mono.outputImage ?? inputImage).cropped(to: extent)
 
         default:
             return inputImage.cropped(to: extent)
@@ -308,6 +271,10 @@ internal enum AppleNativePipeline {
 
     @inline(__always)
     static func evaluateLUT(encoded input: SIMD3<Float>, compiled c: CubeLUTGenerator.CompiledRecipe) -> SIMD3<Float> {
+        if c.pipeline == .appleNatural {
+            return StandardOKLabPipeline.evaluate(encoded: input, compiled: c)
+        }
+
         var linear = CubeLUTGenerator.srgbToLinear(simd_clamp(input, .zero, SIMD3<Float>(repeating: 1.0)))
         linear = CubeLUTGenerator.applyExposureAndWB(linear, compiled: c)
         linear = CubeLUTGenerator.applyColorMatrix(linear, compiled: c)
@@ -322,20 +289,6 @@ internal enum AppleNativePipeline {
         }
 
         let s = c.appleFusionStrength
-        let toneSpline: MonotoneCubicSpline
-        let vibranceBase: Float
-        switch c.pipeline {
-        case .appleNatural:
-            toneSpline = naturalToneSpline
-            vibranceBase = 0.16
-        case .appleAutoEnhance:
-            toneSpline = autoEnhanceReferenceSpline
-            vibranceBase = 0.22
-        default:
-            toneSpline = naturalToneSpline
-            vibranceBase = 0.0
-        }
-
         var lab = CubeLUTGenerator.linearToOKLab(simd_max(.zero, linear), space: c.space)
         var L = min(1.0, max(0.0, lab.x))
         var a = lab.y
@@ -347,7 +300,7 @@ internal enum AppleNativePipeline {
         L = CubeLUTGenerator.applyColorChromeDensity(L: L, a: a, b: b, chroma: chroma, compiled: c)
 
         let percL = CubeLUTGenerator.encodeTransferScalar(L * L * L)
-        let fullTonePercL = min(1.0, max(0.0, toneSpline.evaluate(percL)))
+        let fullTonePercL = min(1.0, max(0.0, autoEnhanceReferenceSpline.evaluate(percL)))
         let appleTonedPercL = percL + (fullTonePercL - percL) * s
         let mappedPercL = CubeLUTGenerator.applyMonotonicToneCurve(
             appleTonedPercL,
@@ -362,7 +315,7 @@ internal enum AppleNativePipeline {
         let h = chroma > 1e-5 ? atan2f(b, a) : 0.0
         let skinProtect = CubeLUTGenerator.skinToneProtectionWeight(hue: h, chroma: chroma, L: mappedL)
         let mutedWeight = expf(-chroma * 4.5)
-        let vibranceGain = vibranceBase * s
+        let vibranceGain = 0.22 * s
         let appleVibranceScale = 1.0 + vibranceGain * 1.35 * mutedWeight * (1.0 - 0.72 * skinProtect)
 
         let shadowChromaGuard = CubeLUTGenerator.smoothstep(0.03, 0.18, percL)
@@ -387,9 +340,7 @@ internal enum AppleNativePipeline {
     private static func evaluateNeutralMonoLUT(_ linear: SIMD3<Float>, compiled c: CubeLUTGenerator.CompiledRecipe) -> SIMD3<Float> {
         let linMono = min(1.0, max(0.0, simd_dot(linear, c.monoWeights)))
         let percL = CubeLUTGenerator.encodeTransferScalar(linMono)
-        let fullMonoTone = min(1.0, max(0.0, neutralMonoToneSpline.evaluate(percL)))
-        let toneWeight = 0.35 + 0.65 * c.appleFusionStrength
-        let appleMonoTone = percL + (fullMonoTone - percL) * toneWeight
+        let appleMonoTone = min(1.0, max(0.0, neutralMonoToneSpline.evaluate(percL)))
         let mapped = CubeLUTGenerator.applyMonotonicToneCurve(
             appleMonoTone,
             contrast: c.contrast,
@@ -453,19 +404,6 @@ internal enum AppleNativePipeline {
         filter.point3 = p3
         filter.point4 = p4
         return filter.outputImage ?? image
-    }
-
-    private static func applySharpenLuminance(
-        to image: CIImage,
-        extent: CGRect,
-        sharpness: Float,
-        radius: Float
-    ) -> CIImage {
-        let filter = CIFilter.sharpenLuminance()
-        filter.inputImage = image.clampedToExtent()
-        filter.sharpness = sharpness
-        filter.radius = radius
-        return (filter.outputImage ?? image).cropped(to: extent)
     }
 
     private static func makeAnalysisProxy(from image: CIImage, extent: CGRect, maxEdge: CGFloat) -> CIImage {

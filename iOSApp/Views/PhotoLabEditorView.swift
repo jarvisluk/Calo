@@ -758,7 +758,7 @@ public struct PhotoLabEditorView: View {
             .padding(.horizontal, 16)
             .padding(.top, 10)
 
-            if workingRecipe.pipeline.isAppleNative {
+            if workingRecipe.pipeline == .appleAutoEnhance {
                 appleDeepFusionInlineBar
             }
 
@@ -849,9 +849,9 @@ public struct PhotoLabEditorView: View {
 
         return HStack(spacing: 10) {
             HStack(spacing: 4) {
-                Image(systemName: "square.3.layers.3d")
+                Image(systemName: "wand.and.stars")
                     .font(.system(size: 11, weight: .semibold))
-                Text(L10n.tr("ctrl.deep_fusion"))
+                Text(L10n.tr("ctrl.auto_enhance"))
                     .font(.system(size: 11, weight: .medium))
             }
             .foregroundStyle(.white.opacity(0.82))
@@ -871,7 +871,7 @@ public struct PhotoLabEditorView: View {
                 }
             )
             .frame(height: 32)
-            .accessibilityLabel(L10n.tr("ctrl.deep_fusion"))
+            .accessibilityLabel(L10n.tr("ctrl.auto_enhance"))
             .accessibilityValue(String(format: "%.0f%%", current * 100.0))
 
             Button {
@@ -887,7 +887,7 @@ public struct PhotoLabEditorView: View {
                     .frame(width: 38, alignment: .trailing)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(L10n.fmt("camera.reset_single_fmt", L10n.tr("ctrl.deep_fusion")))
+            .accessibilityLabel(L10n.fmt("camera.reset_single_fmt", L10n.tr("ctrl.auto_enhance")))
         }
         .padding(.horizontal, 16)
     }
@@ -1288,7 +1288,7 @@ public struct PhotoLabEditorView: View {
         case .presets, .whiteBalance:
             return []
         case .tone:
-            if workingRecipe.pipeline.isAppleNative {
+            if workingRecipe.pipeline == .appleAutoEnhance {
                 return [.deepFusion, .exposure, .contrast, .highlights, .shadows, .whitePoint, .blackPoint]
             }
             return [.exposure, .contrast, .highlights, .shadows, .whitePoint, .blackPoint]
@@ -2004,7 +2004,7 @@ private enum AdjustmentDialID: String, Identifiable, Hashable {
 
     var shortTitle: String {
         switch self {
-        case .deepFusion:  return L10n.tr("ctrl.deep_fusion")
+        case .deepFusion:  return L10n.tr("ctrl.auto_enhance")
         case .exposure:    return L10n.tr("ctrl.exposure")
         case .contrast:    return L10n.tr("ctrl.contrast")
         case .highlights:  return L10n.tr("ctrl.highlights")
@@ -2029,7 +2029,7 @@ private enum AdjustmentDialID: String, Identifiable, Hashable {
 
     var detailTitle: String {
         switch self {
-        case .deepFusion:  return L10n.tr("lab.detail.deep_fusion")
+        case .deepFusion:  return L10n.tr("lab.detail.auto_enhance")
         case .exposure:    return L10n.tr("lab.detail.exposure")
         case .contrast:    return L10n.tr("lab.detail.contrast")
         case .highlights:  return L10n.tr("lab.detail.highlights")
@@ -2054,7 +2054,7 @@ private enum AdjustmentDialID: String, Identifiable, Hashable {
 
     var symbol: String {
         switch self {
-        case .deepFusion:  return "square.3.layers.3d"
+        case .deepFusion:  return "wand.and.stars"
         case .exposure:    return "plusminus.circle"
         case .contrast:    return "circle.lefthalf.filled"
         case .highlights:  return "sun.haze"
